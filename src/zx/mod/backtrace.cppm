@@ -7,6 +7,7 @@ struct Backtrace {
     static constexpr u8 LEN = 32;
 
     u64 program_counters[LEN];
+    bool truncated;
 
     inline static Backtrace init() {
         Backtrace bt;
@@ -14,7 +15,38 @@ struct Backtrace {
         return bt;
     }
 
-    static void collect(Backtrace *bt);
+    __attribute__((always_inline)) static inline u64 get_pc_() {
+        u64_c pc;
+        __asm__ volatile("leaq 0(%%rip), %[pc]\n\t" : [pc] "=r"(pc) : :);
+        return pc;
+    }
+
+    __attribute__((always_inline)) static inline u64 get_fp_() {
+        u64_c fp;
+        __asm__ volatile("movq %%rbp, %[fp]\n\t" : [fp] "=r"(fp)::);
+        return fp;
+    }
+
+    inline void collect() {
+        __builtin_memset(this, 0, sizeof(Backtrace));
+
+        u64 *pc_out = this->program_counters;
+        u64 fp = get_fp_();
+
+        pc_out[0] = get_pc_();
+        u64 n_written = 1;
+
+        while (fp != 0) {
+            if (n_written == LEN) {
+                this->truncated = true;
+                break;
+            }
+            u64 *frame_ptr = (u64 *)fp;
+            fp = frame_ptr[0];
+            pc_out[n_written] = frame_ptr[1];
+            n_written++;
+        }
+    }
 };
 
 } // namespace zx
