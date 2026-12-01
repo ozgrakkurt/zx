@@ -20,7 +20,7 @@ enum class [[nodiscard]] EncodeStatus : u8_c {
     OutOfCapacity,
 };
 
-inline EncodeStatus encode_u64(Backtrace *__nullable err_bt, u64 num,
+inline EncodeStatus encode_u64(Backtrace *_Nullable err_bt, u64 num,
                                SliceMut<u8> out, u64 *offset) {
     if (offset == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -64,7 +64,7 @@ enum class [[nodiscard]] DecodeStatus : u8_c {
     InvalidInput,
 };
 
-inline DecodeStatus decode_u64(Backtrace *__nullable err_bt, Slice<u8> input,
+inline DecodeStatus decode_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
                                u64 *offset, u64 *num) {
     if (offset == nullptr || num == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -118,7 +118,7 @@ inline DecodeStatus decode_u64(Backtrace *__nullable err_bt, Slice<u8> input,
     return DecodeStatus::InvalidInput;
 }
 
-inline EncodeStatus encode_i64(Backtrace *__nullable err_bt, i64 num,
+inline EncodeStatus encode_i64(Backtrace *_Nullable err_bt, i64 num,
                                SliceMut<u8> out, u64 *offset) {
     if (offset == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -156,7 +156,7 @@ inline EncodeStatus encode_i64(Backtrace *__nullable err_bt, i64 num,
     }
 }
 
-inline DecodeStatus decode_i64(Backtrace *__nullable err_bt, Slice<u8> input,
+inline DecodeStatus decode_i64(Backtrace *_Nullable err_bt, Slice<u8> input,
                                u64 *offset, i64 *num) {
     if (offset == nullptr || num == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);

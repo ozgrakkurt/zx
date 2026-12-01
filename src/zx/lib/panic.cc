@@ -4,7 +4,7 @@ namespace zx {
 
 namespace panic {
 
-[[noreturn]] void handler(Backtrace const *__nullable err_trace,
+[[noreturn]] void handler(Backtrace const *_Nullable err_trace,
                           Backtrace const *panic_trace) {
     // read self binary
     // parse debug_line

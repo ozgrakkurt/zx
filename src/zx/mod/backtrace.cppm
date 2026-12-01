@@ -29,7 +29,7 @@ struct Backtrace {
         return fp;
     }
 
-    static inline void collect_from(Backtrace *__nullable bt, u64 frame_pointer,
+    static inline void collect_from(Backtrace *_Nullable bt, u64 frame_pointer,
                                     u64 program_counter) {
         if (bt == nullptr) {
             return;
@@ -55,7 +55,7 @@ struct Backtrace {
         }
     }
 
-    static inline void collect(Backtrace *__nullable bt) {
+    static inline void collect(Backtrace *_Nullable bt) {
         if (bt == nullptr) {
             return;
         }
@@ -64,7 +64,7 @@ struct Backtrace {
 
 #else // ifdef ZX_DEBUG_INFO
 
-    static inline void collect_from(Backtrace *__nullable bt, u64 frame_pointer,
+    static inline void collect_from(Backtrace *_Nullable bt, u64 frame_pointer,
                                     u64 program_counter) {
         (void)frame_pointer;
         (void)program_counter;
@@ -76,7 +76,7 @@ struct Backtrace {
         __builtin_memset(this, 0, sizeof(Backtrace));
     }
 
-    static inline void collect(Backtrace *__nullable bt) {
+    static inline void collect(Backtrace *_Nullable bt) {
         if (bt == nullptr) {
             return;
         }

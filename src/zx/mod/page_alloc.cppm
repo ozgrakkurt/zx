@@ -18,7 +18,7 @@ enum class [[nodiscard]] AllocStatus : u8_c {
     InvalidInput,
 };
 
-inline AllocStatus alloc_(Backtrace *__nullable err_bt, u64 size, u64 page_size,
+inline AllocStatus alloc_(Backtrace *_Nullable err_bt, u64 size, u64 page_size,
                           i32 huge_page_flags, u8 **out) {
     if (out == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -63,17 +63,17 @@ inline AllocStatus alloc_(Backtrace *__nullable err_bt, u64 size, u64 page_size,
     return AllocStatus::Ok;
 }
 
-inline AllocStatus alloc_4kb(Backtrace *__nullable err_bt, u64 size, u8 **out) {
+inline AllocStatus alloc_4kb(Backtrace *_Nullable err_bt, u64 size, u8 **out) {
     return alloc_(err_bt, size, u64{1} << 12, 0, out);
 }
 
-inline AllocStatus alloc_huge_2mb(Backtrace *__nullable err_bt, u64 size,
+inline AllocStatus alloc_huge_2mb(Backtrace *_Nullable err_bt, u64 size,
                                   u8 **out) {
     return alloc_(err_bt, size, u64{1} << 21,
                   sys::MAP_HUGETLB | sys::MAP_HUGE_2MB, out);
 }
 
-inline AllocStatus alloc_huge_1gb(Backtrace *__nullable err_bt, u64 size,
+inline AllocStatus alloc_huge_1gb(Backtrace *_Nullable err_bt, u64 size,
                                   u8 **out) {
     return alloc_(err_bt, size, u64{1} << 30,
                   sys::MAP_HUGETLB | sys::MAP_HUGE_1GB, out);
@@ -87,7 +87,7 @@ enum class [[nodiscard]] FreeStatus : u8_c {
     UnexpectedErr,
 };
 
-inline FreeStatus free(Backtrace *__nullable err_bt, u8 *mem, u64 size) {
+inline FreeStatus free(Backtrace *_Nullable err_bt, u8 *mem, u64 size) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return FreeStatus::Nullptr;

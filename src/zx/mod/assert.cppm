@@ -20,7 +20,7 @@ inline void assert_dev(bool condition) {
 inline void assert_dev(bool condition) { (void)condition; }
 #endif
 
-inline void assert_with_trace(bool condition, Backtrace *__nullable err_bt) {
+inline void assert_with_trace(bool condition, Backtrace *_Nullable err_bt) {
     if (!condition) [[unlikely]] {
         // This is to see where the failing assertion happened.
         // err_bt will show where the logical error happened.

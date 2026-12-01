@@ -42,7 +42,7 @@ struct TimeInfo {
         InvalidNum,
     };
 
-    inline static InitStatus init(Backtrace *__nullable err_bt, TimeInfo *out) {
+    inline static InitStatus init(Backtrace *_Nullable err_bt, TimeInfo *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return InitStatus::Nullptr;

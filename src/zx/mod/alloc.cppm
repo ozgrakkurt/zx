@@ -44,7 +44,7 @@ struct Alloc {
         this->m_offset = 0;
     }
 
-    inline AllocResizeStatus resize(Backtrace *__nullable err_bt, u64 offset) {
+    inline AllocResizeStatus resize(Backtrace *_Nullable err_bt, u64 offset) {
         if (offset > this->m_mem.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocResizeStatus::OutOfBounds;
@@ -72,7 +72,7 @@ struct Alloc {
     // We refactor the majority of code into this function without a template
     // because we don't want the compiler to mindlessly copy paste the code that
     // doesn't have to be generic.
-    inline AllocStatus alloc_impl_(Backtrace *__nullable err_bt, u16 align,
+    inline AllocStatus alloc_impl_(Backtrace *_Nullable err_bt, u16 align,
                                    u64 len, SliceMut<u8> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -131,7 +131,7 @@ struct Alloc {
     }
 
     template <typename T>
-    inline AllocStatus aligned_alloc(Backtrace *__nullable err_bt, u16 align,
+    inline AllocStatus aligned_alloc(Backtrace *_Nullable err_bt, u16 align,
                                      u64 len, SliceMut<T> *out) {
         if (align < alignof(T)) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -153,13 +153,13 @@ struct Alloc {
     }
 
     template <typename T>
-    inline AllocStatus alloc(Backtrace *__nullable err_bt, u64 len,
+    inline AllocStatus alloc(Backtrace *_Nullable err_bt, u64 len,
                              SliceMut<T> *out) {
         return this->aligned_alloc<T>(err_bt, alignof(T), len, out);
     }
 
     template <typename T>
-    inline AllocStatus create(Backtrace *__nullable err_bt, T **out) {
+    inline AllocStatus create(Backtrace *_Nullable err_bt, T **out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Nullptr;
@@ -176,7 +176,7 @@ struct Alloc {
     }
 
     template <typename T>
-    inline AllocStatus copy_from(Backtrace *__nullable err_bt, Slice<T> data,
+    inline AllocStatus copy_from(Backtrace *_Nullable err_bt, Slice<T> data,
                                  SliceMut<T> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);

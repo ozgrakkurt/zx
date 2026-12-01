@@ -1,4 +1,4 @@
-iexport module zx : cursor;
+export module zx:cursor;
 import :def;
 import :slice;
 import :arith;
@@ -33,7 +33,7 @@ struct Cursor {
     }
 
     template <typename T>
-    inline Status read(Backtrace *__nullable err_bt, T *out) {
+    inline Status read(Backtrace *_Nullable err_bt, T *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Nullptr;
@@ -58,7 +58,7 @@ struct Cursor {
         return Status::Ok;
     }
 
-    inline Status skip(Backtrace *__nullable err_bt, u64 len) {
+    inline Status skip(Backtrace *_Nullable err_bt, u64 len) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, len, &overflow);
         if (overflow) [[unlikely]] {
@@ -114,7 +114,7 @@ struct WriteCursor {
     }
 
     template <typename T>
-    inline Status write(Backtrace *__nullable err_bt, T val) {
+    inline Status write(Backtrace *_Nullable err_bt, T val) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, sizeof(T), &overflow);
         if (overflow) [[unlikely]] {

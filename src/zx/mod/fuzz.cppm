@@ -34,11 +34,11 @@ struct FuzzInput {
     inline u64 consumed_count_() const { return this->m_consumed_count; }
 };
 
-typedef void (*fuzz_one_fn)(void *__nullable usr_ctx, FuzzInput *fuzz_input);
+typedef void (*fuzz_one_fn)(void *_Nullable usr_ctx, FuzzInput *fuzz_input);
 
 struct FuzzParams {
     Alloc *alloc;
-    void *__nullable usr_ctx;
+    void *_Nullable usr_ctx;
     fuzz_one_fn fuzz_one;
 };
 
