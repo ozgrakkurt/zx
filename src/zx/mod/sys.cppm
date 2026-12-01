@@ -734,8 +734,9 @@ inline MMapStatus mmap_err_(Backtrace *__nullable err_bt, u64 errno) {
     }
 }
 
-inline MMapStatus mmap(Backtrace *__nullable err_bt, u8 *addr, u64 length,
-                       i32 prot, i32 flags, i32 fd, i64 offset, u8 **mem) {
+inline MMapStatus mmap(Backtrace *__nullable err_bt, u8 *__nullable addr,
+                       u64 length, i32 prot, i32 flags, i32 fd, i64 offset,
+                       u8 **mem) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MMapStatus::Nullptr;
@@ -965,7 +966,7 @@ enum class [[nodiscard]] StatXStatus : u8_c {
 };
 
 inline StatXStatus statx(Backtrace *__nullable err_bt, i32 dirfd,
-                         u8 const *path, i32 flags, u32 mask,
+                         u8 const *__nullable path, i32 flags, u32 mask,
                          statx::StatX *statxbuf) {
     if (statxbuf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -1109,8 +1110,8 @@ enum class [[nodiscard]] IoUringEnterStatus : u8_c {
 
 inline IoUringEnterStatus io_uring_enter(Backtrace *__nullable err_bt, i32 fd,
                                          u32 to_submit, u32 min_complete,
-                                         u32 flags, void *arg, u64 sz,
-                                         u32 *n_submitted) {
+                                         u32 flags, void *__nullable arg,
+                                         u64 sz, u32 *n_submitted) {
     if (n_submitted == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return IoUringEnterStatus::Nullptr;
@@ -1201,7 +1202,8 @@ enum class [[nodiscard]] IoUringRegisterStatus : u8_c {
 
 inline IoUringRegisterStatus io_uring_register(Backtrace *__nullable err_bt,
                                                i32 fd, u32 opcode,
-                                               void const *arg, u32 nr_args) {
+                                               void const *__nullable arg,
+                                               u32 nr_args) {
     u64 const res =
         syscall4(NR_IO_URING_REGISTER, (u64)fd, opcode, (u64)arg, nr_args);
     u64 const errno = errno_(res);
@@ -1751,10 +1753,10 @@ enum class [[nodiscard]] SigActionStatus : u8_c {
     EInval,
 };
 
-inline SigActionStatus sigaction(Backtrace *__nullable err_bt,
-                                 signal::SIG signum,
-                                 signal::SigAction const *__restrict act,
-                                 signal::SigAction *__restrict oldact) {
+inline SigActionStatus
+sigaction(Backtrace *__nullable err_bt, signal::SIG signum,
+          signal::SigAction const *__restrict __nullable act,
+          signal::SigAction *__restrict __nullable oldact) {
     signal::SigAction_ k_act;
     if (act != nullptr) {
         k_act = signal::SigAction_{
@@ -1807,9 +1809,10 @@ enum class [[nodiscard]] SigAltStackStatus : u8_c {
     EPerm,
 };
 
-inline SigAltStackStatus sigaltstack(Backtrace *__nullable err_bt,
-                                     signal::Stack const *__restrict ss,
-                                     signal::Stack *__restrict old_ss) {
+inline SigAltStackStatus
+sigaltstack(Backtrace *__nullable err_bt,
+            signal::Stack const *__restrict __nullable ss,
+            signal::Stack *__restrict __nullable old_ss) {
     u64 const res = syscall2(NR_RT_SIGALTSTACK, (u64)ss, (u64)old_ss);
     u64 const errno = errno_(res);
 
