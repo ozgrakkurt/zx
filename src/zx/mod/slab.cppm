@@ -40,8 +40,8 @@ template <typename T> struct Slab {
     u32 m_n_occupied;
     u32 m_capacity;
 
-    inline static SlabInitStatus init(Backtrace *err_bt, Alloc *alloc,
-                                      u32 capacity, Slab *slab) {
+    inline static SlabInitStatus init(Backtrace *__nullable err_bt,
+                                      Alloc *alloc, u32 capacity, Slab *slab) {
         if (alloc == nullptr || slab == nullptr) {
             Backtrace::collect(err_bt);
             return SlabInitStatus::Nullptr;
@@ -103,7 +103,8 @@ template <typename T> struct Slab {
         return sub_unsafe_u32(this->m_capacity, this->m_n_occupied);
     }
 
-    inline SlabInsertStatus insert(Backtrace *err_bt, T const *val, u32 *idx) {
+    inline SlabInsertStatus insert(Backtrace *__nullable err_bt, T const *val,
+                                   u32 *idx) {
         if (val == nullptr || idx == nullptr) {
             Backtrace::collect(err_bt);
             return SlabInsertStatus::Nullptr;
@@ -168,7 +169,8 @@ template <typename T> struct Slab {
         return SlabAccessStatus::Found;
     }
 
-    inline SlabAccessStatus get_mut(Backtrace *err_bt, u32 key, T **out) {
+    inline SlabAccessStatus get_mut(Backtrace *__nullable err_bt, u32 key,
+                                    T **out) {
         if (out == nullptr) {
             Backtrace::collect(err_bt);
             return SlabAccessStatus::Nullptr;
@@ -193,7 +195,7 @@ template <typename T> struct Slab {
         return SlabAccessStatus::Found;
     }
 
-    inline SlabAccessStatus get(Backtrace *err_bt, u32 key,
+    inline SlabAccessStatus get(Backtrace *__nullable err_bt, u32 key,
                                 T const **out) const {
         if (out == nullptr) {
             Backtrace::collect(err_bt);
