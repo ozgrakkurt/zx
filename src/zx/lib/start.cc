@@ -53,49 +53,6 @@ static void set_deathsig_() {
 
 #ifdef ZX_DEBUG_INFO
 
-// The curlies are to indicate that these are actual definitions are the
-// variables and not just declarations.
-//
-// We don't run global constructors since we don't use constructors at all in
-// this codebase.
-//
-// These values are expected to be just 0 initialized at the point of program
-// entry into _start.
-extern "C" elf_eh_frame::EhFrame ZX_ELF_EH_FRAME_{};
-extern "C" elf_debug_line::DebugLine ZX_ELF_DEBUG_LINE_{};
-
-static Slice<u8> read_self_exe_panic_(Alloc *alloc) {
-    i32 fd = -1;
-    assert(sys::OpenStatus::Ok == sys::open(nullptr,
-                                            (u8 const *)"/proc/self/exe",
-                                            sys::O_RDONLY, 0, &fd));
-    assert(fd != -1);
-
-    statx::StatX statx;
-    __builtin_memset(&statx, 0, sizeof(statx));
-    assert(sys::StatXStatus::Ok == sys::statx(nullptr, fd, (u8 const *)"",
-                                              sys::AT_EMPTY_PATH,
-                                              statx::STATX_SIZE, &statx));
-    assert((statx.stx_mask & statx::STATX_SIZE) != 0);
-
-    u64 const file_size = statx.stx_size;
-
-    SliceMut<u8> buf;
-    // Need the explicit alignment since we cast pointers into this buffer into
-    // struct pointers while parsing the ELF format.
-    assert(AllocStatus::Ok ==
-           alloc->aligned_alloc<u8>(nullptr, 8, file_size, &buf));
-
-    u64 n_read = 0;
-    assert(sys::ReadStatus::Ok ==
-           sys::read(nullptr, fd, buf.ptr(), buf.len(), &n_read));
-    assert(n_read == file_size);
-
-    assert(sys::CloseStatus::Ok == sys::close(nullptr, fd));
-
-    return buf.as_const();
-}
-
 static void print_lossy_(char const *message) {
     assert(message != nullptr);
 
@@ -280,10 +237,6 @@ __asm__(
     ".type _start, @function\n"
     ".global _start\n"
     "_start:\n\t"
-    ".cfi_startproc\n\t"
-    // stop eh_frame based unwinder from going past this function frame
-    // since there is nothing above.
-    ".cfi_undefined %rip\n\t"
     // mark the first frame by setting rbp to 0
     "xorq %rbp, %rbp\n\t"
     // argc
@@ -301,13 +254,11 @@ __asm__(
     // call main function to actually execute the program
     "callq main\n\t"
     // mov return code of main to syscall argument
-    "movl %eax, %edi\n\t"
+    "movq %rax, %rdi\n\t"
     // syscall code for exit_group is 231
     "movq $231, %rax\n\t"
     // call exit_group with the single argument set to the return code of main
     "syscall\n\t"
     // should never be reached but ..
     "ud2\n\t"
-    // mark function boundary for eh_frame debug info
-    ".cfi_endproc\n\t"
     ".size _start, .-_start\n\t");

@@ -1,4 +1,5 @@
 export module zx:elf_debug_line;
+import :backtrace;
 import :def;
 import :assert;
 import :arith;

@@ -15,6 +15,8 @@ struct Backtrace {
         return bt;
     }
 
+#ifdef ZX_DEBUG_INFO
+
     __attribute__((always_inline)) static inline u64 get_pc_() {
         u64_c pc;
         __asm__ volatile("leaq 0(%%rip), %[pc]\n\t" : [pc] "=r"(pc) : :);
@@ -27,13 +29,13 @@ struct Backtrace {
         return fp;
     }
 
-    inline void collect() {
+    inline void collect_from(u64 frame_pointer, u64 program_counter) {
         __builtin_memset(this, 0, sizeof(Backtrace));
 
         u64 *pc_out = this->program_counters;
-        u64 fp = get_fp_();
+        u64 fp = frame_pointer;
 
-        pc_out[0] = get_pc_();
+        pc_out[0] = program_counter;
         u64 n_written = 1;
 
         while (fp != 0) {
@@ -47,6 +49,15 @@ struct Backtrace {
             n_written++;
         }
     }
+
+    inline void collect() { this->collect_from(get_fp_(), get_pc_()); }
+
+#else // ifdef ZX_DEBUG_INFO
+
+    inline void collect_from() { __builtin_memset(this, 0, sizeof(Backtrace)); }
+    inline void collect() { __builtin_memset(this, 0, sizeof(Backtrace)); }
+
+#endif // ifdef ZX_DEBUG_INFO
 };
 
 } // namespace zx
