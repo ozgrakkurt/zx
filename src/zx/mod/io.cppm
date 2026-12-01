@@ -14,7 +14,18 @@ enum class [[nodiscard]] WriteAllStatus : u8_c {
     Nullptr,
     UnexpectedErr,
     ShortWrite,
-    WriteFail,
+    EAgain,
+    EBadF,
+    EDestAddrReq,
+    EDQuot,
+    EFault,
+    EFBig,
+    EIntr,
+    EInval,
+    EIo,
+    ENoSpc,
+    EPerm,
+    EPipe,
 };
 
 inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
@@ -28,7 +39,47 @@ inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
         sys::WriteStatus const status =
             sys::write(err_bt, fd, buf.ptr(), buf.len(), &nw);
         if (sys::WriteStatus::Ok != status) [[unlikely]] {
-            return WriteAllStatus::WriteFail;
+            switch (status) {
+            case sys::WriteStatus::EAgain: {
+                return WriteAllStatus::EAgain;
+            }
+            case sys::WriteStatus::EBadF: {
+                return WriteAllStatus::EBadF;
+            }
+            case sys::WriteStatus::EDestAddrReq: {
+                return WriteAllStatus::EDestAddrReq;
+            }
+            case sys::WriteStatus::EDQuot: {
+                return WriteAllStatus::EDQuot;
+            }
+            case sys::WriteStatus::EFault: {
+                return WriteAllStatus::EFault;
+            }
+            case sys::WriteStatus::EFBig: {
+                return WriteAllStatus::EFBig;
+            }
+            case sys::WriteStatus::EIntr: {
+                return WriteAllStatus::EIntr;
+            }
+            case sys::WriteStatus::EInval: {
+                return WriteAllStatus::EInval;
+            }
+            case sys::WriteStatus::EIo: {
+                return WriteAllStatus::EIo;
+            }
+            case sys::WriteStatus::ENoSpc: {
+                return WriteAllStatus::ENoSpc;
+            }
+            case sys::WriteStatus::EPerm: {
+                return WriteAllStatus::EPerm;
+            }
+            case sys::WriteStatus::EPipe: {
+                return WriteAllStatus::EPipe;
+            }
+            default: {
+                return WriteAllStatus::UnexpectedErr;
+            }
+            }
         }
 
         if (nw == 0) [[unlikely]] {
@@ -53,7 +104,13 @@ enum class [[nodiscard]] ReadAllStatus : u8_c {
     Nullptr,
     UnexpectedErr,
     ShortRead,
-    ReadFail,
+    EAgain,
+    EBadF,
+    EFault,
+    EIntr,
+    EInval,
+    EIo,
+    EIsDir,
 };
 
 inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
@@ -67,7 +124,32 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
         sys::ReadStatus const status =
             sys::read(err_bt, fd, buf.ptr(), buf.len(), &nr);
         if (sys::ReadStatus::Ok != status) [[unlikely]] {
-            return ReadAllStatus::ReadFail;
+            switch (status) {
+            case sys::ReadStatus::EAgain: {
+                return ReadAllStatus::EAgain;
+            }
+            case sys::ReadStatus::EBadF: {
+                return ReadAllStatus::EBadF;
+            }
+            case sys::ReadStatus::EFault: {
+                return ReadAllStatus::EFault;
+            }
+            case sys::ReadStatus::EIntr: {
+                return ReadAllStatus::EIntr;
+            }
+            case sys::ReadStatus::EInval: {
+                return ReadAllStatus::EInval;
+            }
+            case sys::ReadStatus::EIo: {
+                return ReadAllStatus::EIo;
+            }
+            case sys::ReadStatus::EIsDir: {
+                return ReadAllStatus::EIsDir;
+            }
+            default: {
+                return ReadAllStatus::UnexpectedErr;
+            }
+            }
         }
 
         if (nr == 0) [[unlikely]] {
@@ -93,9 +175,48 @@ enum class [[nodiscard]] WriteFileStatus : u8_c {
     UnexpecedErr,
     OpenFail,
     WriteFail,
-    ShortWrite,
+    AlreadyExists,
+    PermissionDenied,
     CloseFail,
 };
+
+inline WriteFileStatus write_file(Backtrace *err_bt, CString path,
+                                  Slice<u8> buf) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return WriteFileStatus::Nullptr;
+    }
+
+    i32 fd = -1;
+    sys::OpenStatus const open_status = sys::open(
+        err_bt, path.ptr(), sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL,
+        sys::S_IWUSR | sys::S_IRUSR, &fd);
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        if (open_status == sys::OpenStatus::EExist) {
+            return WriteFileStatus::AlreadyExists;
+        } else if (open_status == sys::OpenStatus::EAcces) {
+            return WriteFileStatus::PermissionDenied;
+        } else {
+            return WriteFileStatus::OpenFail;
+        }
+    }
+
+    if (fd == -1) [[unlikely]] {
+        err_bt->collect();
+        return WriteFileStatus::UnexpectedErr;
+    }
+
+    WriteAllStatus const write_all_status = write_all(err_bt, fd, buf);
+    if (WriteAllStatus::Ok != write_all_Status) [[unlikely]] {
+        return WriteFileStatus::WriteFail;
+    }
+
+    sys::CloseStatus const close_status = sys::close(err_bt, fd);
+    if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        return WriteFileStatus::CloseFail;
+    }
+
+    return WriteFileStatus::Ok;
+}
 
 enum class [[nodiscard]] ReadFileStatus : u8_c {
     Ok = 0,
@@ -104,7 +225,6 @@ enum class [[nodiscard]] ReadFileStatus : u8_c {
     OpenFail,
     StatXFail,
     ReadFail,
-    ShortRead,
     CloseFail,
     OutOfMemory,
     AllocFail,
@@ -171,29 +291,9 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
         return ReadFileStatus::UnexpectedErr;
     }
 
-    u64 n_read = 0;
-    while (n_read < file_size) {
-        u64 nr = 0;
-        sys::ReadStatus const read_status =
-            sys::read(err_bt, fd, out->ptr(), file_size, &nr);
-        if (sys::ReadStatus::Ok != read_status) [[unlikely]] {
-            (void)sys::close(nullptr, fd);
-            return ReadFileStatus::ReadFail;
-        }
-
-        if (nr == 0) {
-            (void)sys::close(nullptr, fd);
-            err_bt->collect();
-            return ReadFileStatus::ShortRead;
-        }
-
-        bool overflow = false;
-        n_read = add_u64(n_read, nr, &overflow);
-        if (overflow || n_read > file_size) [[unlikely]] {
-            (void)sys::close(nullptr, fd);
-            err_bt->collect();
-            return ReadFileStatus::UnexpectedErr;
-        }
+    ReadAllStatus const read_all_status = read_all(err_bt, fd, *out);
+    if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
+        return ReadFileStatus::ReadFail;
     }
 
     sys::CloseStatus const close_status = sys::close(err_bt, fd);
