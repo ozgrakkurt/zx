@@ -42,7 +42,7 @@ struct TimeInfo {
         InvalidNum,
     };
 
-    inline static InitStatus init(Backtrace *err_bt, TimeInfo *out) {
+    inline static InitStatus init(Backtrace *__nullable err_bt, TimeInfo *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return InitStatus::Nullptr;
@@ -107,17 +107,17 @@ struct TimeInfo {
     }
 };
 
+inline static u64 now_() {
+    u32_c aux;
+    u64 const ticker = __builtin_ia32_rdtscp(&aux);
+    (void)aux;
+
+    return ticker;
+}
+
 struct Timer {
     TimeInfo m_info;
     u64 m_start;
-
-    inline static u64 now_() {
-        u32_c aux;
-        u64 const ticker = __builtin_ia32_rdtscp(&aux);
-        (void)aux;
-
-        return ticker;
-    }
 
     inline static Timer init(TimeInfo info) {
         u64 const start = now_();
@@ -132,7 +132,7 @@ struct Timer {
     // and resets the lap timer.
     inline u64 lap() {
         u64 const now = now_();
-        u64 const diff = sub_unsafe_u64(now, this->m_start);
+        u64 const diff = saturating_sub_u64(now, this->m_start);
         this->m_start = now;
         return this->m_info.cycles_to_nanos(diff);
     }
@@ -140,9 +140,32 @@ struct Timer {
     // Returns the number of nanoseconds elapsed since last lap.
     inline u64 elapsed() const {
         u64 const now = now_();
-        u64 const diff = sub_unsafe_u64(now, this->m_start);
+        u64 const diff = saturating_sub_u64(now, this->m_start);
         return this->m_info.cycles_to_nanos(diff);
     }
 };
+
+struct CycleCounter {
+    u64 m_start;
+
+    inline static CycleCounter init() {
+        return CycleCounter{
+            .m_start = now_(),
+        };
+    }
+
+    inline u64 lap() {
+        u64 const now = now_();
+        u64 const diff = saturating_sub_u64(now, this->m_start);
+        this->m_start = now;
+        return diff;
+    }
+
+    inline u64 elapsed() const {
+        u64 const now = now_();
+        u64 const diff = saturating_sub_u64(now, this->m_start);
+        return diff;
+    }
+}
 
 } // namespace zx
