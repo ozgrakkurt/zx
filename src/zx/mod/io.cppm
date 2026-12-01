@@ -87,7 +87,7 @@ inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
         }
 
         if (nw == 0) [[unlikely]] {
-            err_bt->collect();
+            Backtrace::collect(err_bt);
             return WriteAllStatus::ShortWrite;
         }
 
@@ -95,7 +95,7 @@ inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
         n_written = add_u64(nw, n_written, &overflow);
 
         if (overflow || n_written > buf.len()) [[unlikely]] {
-            err_bt->collect();
+            Backtrace::collect(err_bt);
             return WriteAllStatus::UnexpectedErr;
         }
     }
@@ -160,7 +160,7 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
         }
 
         if (nr == 0) [[unlikely]] {
-            err_bt->collect();
+            Backtrace::collect(err_bt);
             return ReadAllStatus::ShortRead;
         }
 
@@ -168,7 +168,7 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
         n_read = add_u64(nr, n_read, &overflow);
 
         if (overflow || n_read > buf.len()) [[unlikely]] {
-            err_bt->collect();
+            Backtrace::collect(err_bt);
             return ReadAllStatus::UnexpectedErr;
         }
     }
@@ -208,7 +208,7 @@ inline WriteFileStatus write_file(Backtrace *err_bt, CString path,
     }
 
     if (fd == -1) [[unlikely]] {
-        err_bt->collect();
+        Backtrace::collect(err_bt);
         return WriteFileStatus::UnexpectedErr;
     }
 
@@ -245,7 +245,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
     }
 
     if (alloc == nullptr || out == nullptr) [[unlikely]] {
-        err_bt->collect();
+        Backtrace::collect(err_bt);
         return ReadFileStatus::Nullptr;
     }
 
@@ -256,7 +256,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
         return ReadFileStatus::OpenFail;
     }
     if (fd == -1) [[unlikely]] {
-        err_bt->collect();
+        Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
 
@@ -272,7 +272,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
 
     if ((statx.stx_mask & statx::STATX_SIZE) == 0) [[unlikely]] {
         (void)sys::close(nullptr, fd);
-        err_bt->collect();
+        Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
 
@@ -296,7 +296,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
 
     if (file_size != buf.len()) [[unlikely]] {
         (void)sys::close(nullptr, fd);
-        err_bt->collect();
+        Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
 

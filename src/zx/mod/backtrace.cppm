@@ -29,7 +29,12 @@ struct Backtrace {
         return fp;
     }
 
-    inline void collect_from(u64 frame_pointer, u64 program_counter) {
+    static inline void collect_from(Backtrace *__nullable bt, u64 frame_pointer,
+                                    u64 program_counter) {
+        if (bt == nullptr) {
+            return;
+        }
+
         __builtin_memset(this, 0, sizeof(Backtrace));
 
         u64 *pc_out = this->program_counters;
@@ -50,12 +55,34 @@ struct Backtrace {
         }
     }
 
-    inline void collect() { this->collect_from(get_fp_(), get_pc_()); }
+    static inline void collect(Backtrace *__nullable bt) {
+        if (bt == nullptr) {
+            return;
+        }
+        this->collect_from(get_fp_(), get_pc_());
+    }
 
 #else // ifdef ZX_DEBUG_INFO
 
-    inline void collect_from() { __builtin_memset(this, 0, sizeof(Backtrace)); }
-    inline void collect() { __builtin_memset(this, 0, sizeof(Backtrace)); }
+    static inline void collect_from(Backtrace *__nullable bt, u64 frame_pointer,
+                                    u64 program_counter) {
+        (void)frame_pointer;
+        (void)program_counter;
+
+        if (bt == nullptr) {
+            return;
+        }
+
+        __builtin_memset(this, 0, sizeof(Backtrace));
+    }
+
+    static inline void collect(Backtrace *__nullable bt) {
+        if (bt == nullptr) {
+            return;
+        }
+
+        __builtin_memset(this, 0, sizeof(Backtrace));
+    }
 
 #endif // ifdef ZX_DEBUG_INFO
 };
