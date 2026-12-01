@@ -176,6 +176,13 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
     return ReadAllStatus::Ok;
 }
 
+inline void cleanup_file_(i32 fd) {
+    if (fd != -1) {
+        sys::CloseStatus const status = sys::close(nullptr, fd);
+        assert_dev(sys::CloseStatus::Ok == status);
+    }
+}
+
 enum class [[nodiscard]] WriteFileStatus : u8_c {
     Ok = 0,
     Nullptr,
@@ -214,7 +221,7 @@ inline WriteFileStatus write_file(Backtrace *err_bt, CString path,
 
     WriteAllStatus const write_all_status = write_all(err_bt, fd, buf);
     if (WriteAllStatus::Ok != write_all_status) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
         return WriteFileStatus::WriteFail;
     }
 
@@ -266,12 +273,12 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
                                               sys::AT_EMPTY_PATH,
                                               statx::STATX_SIZE, &statx));
     if (sys::StatXStatus::Ok != statx_status) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
         return ReadFileStatus::StatXFail;
     }
 
     if ((statx.stx_mask & statx::STATX_SIZE) == 0) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
         Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
@@ -282,7 +289,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
     AllocStatus const alloc_status =
         alloc->aligned_alloc<u8>(err_bt, align, file_size, &buf);
     if (AllocStatus::Ok != alloc_status) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
 
         switch (alloc_status) {
         case AllocStatus::OutOfMemory: {
@@ -295,14 +302,14 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
     }
 
     if (file_size != buf.len()) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
         Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
 
     ReadAllStatus const read_all_status = read_all(err_bt, fd, buf);
     if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
-        (void)sys::close(nullptr, fd);
+        cleanup_file_(fd);
         return ReadFileStatus::ReadFail;
     }
 
