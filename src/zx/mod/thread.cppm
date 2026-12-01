@@ -38,7 +38,7 @@ enum class [[nodiscard]] SetupStackStatus : u8_c {
     AllocFail,
 };
 
-inline void free_stack_mem_(u8 *stack_mem) {
+inline void free_stack_mem_(u8 *__nullable stack_mem) {
     if (stack_mem != nullptr) {
         page_alloc::FreeStatus const status =
             page_alloc::free(nullptr, stack_mem, STACK_ALLOC_SIZE);

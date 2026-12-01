@@ -69,6 +69,9 @@ struct Alloc {
 
     inline u64 offset() const { return this->m_offset; }
 
+    // We refactor the majority of code into this function without a template
+    // because we don't want the compiler to mindlessly copy paste the code that
+    // doesn't have to be generic.
     inline AllocStatus alloc_impl_(Backtrace *__nullable err_bt, u16 align,
                                    u64 len, SliceMut<u8> *out) {
         if (out == nullptr) [[unlikely]] {
