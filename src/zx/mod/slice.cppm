@@ -1189,6 +1189,10 @@ struct CString {
 
     inline Slice<u8> as_slice() const { return this->m_slice; }
 
+    inline u8 const *ptr() const { return this->m_slice.ptr(); }
+
+    inline u64 len() const { return this->m_slice.len(); }
+
     inline char const *as_cstr() const {
         return (char const *)this->m_slice.ptr();
     }

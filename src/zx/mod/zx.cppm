@@ -34,3 +34,4 @@ export import :queue;
 export import :de_alloc;
 export import :thread;
 export import :ucontext;
+export import :io;
