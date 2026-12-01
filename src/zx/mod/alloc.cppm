@@ -44,7 +44,7 @@ struct Alloc {
         this->m_offset = 0;
     }
 
-    inline AllocResizeStatus resize(Backtrace *err_bt, u64 offset) {
+    inline AllocResizeStatus resize(Backtrace *__nullable err_bt, u64 offset) {
         if (offset > this->m_mem.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocResizeStatus::OutOfBounds;
@@ -69,9 +69,8 @@ struct Alloc {
 
     inline u64 offset() const { return this->m_offset; }
 
-    template <typename T>
-    inline AllocStatus aligned_alloc(Backtrace *err_bt, u16 align, u64 len,
-                                     SliceMut<T> *out) {
+    inline AllocStatus alloc_impl_(Backtrace *__nullable err_bt, u16 align,
+                                   u64 len, SliceMut<u8> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Nullptr;
@@ -83,11 +82,6 @@ struct Alloc {
         }
 
         if (align > 128) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return AllocStatus::InvalidAlign;
-        }
-
-        if (align < alignof(T)) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::InvalidAlign;
         }
@@ -128,20 +122,41 @@ struct Alloc {
 #endif
 
         this->m_offset = new_offset;
-        // safe since we precisely construct the out_mem to be a valid slice of
-        // T
-        *out = out_mem.cast_unsafe<T>();
+        *out = out_mem;
 
         return AllocStatus::Ok;
     }
 
     template <typename T>
-    inline AllocStatus alloc(Backtrace *err_bt, u64 len, SliceMut<T> *out) {
+    inline AllocStatus aligned_alloc(Backtrace *__nullable err_bt, u16 align,
+                                     u64 len, SliceMut<T> *out) {
+        if (align < alignof(T)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return AllocStatus::InvalidAlign;
+        }
+
+        SliceMut<u8> qwe;
+
+        AllocStatus const status = this->alloc_impl_(err_bt, align, len, &qwe);
+        if (AllocStatus::Ok != status) {
+            return status;
+        }
+
+        // safe since we precisely construct the out_mem to be a valid slice of
+        // T
+        *out = qwe.cast_unsafe<T>();
+
+        return AllocStatus::Ok;
+    }
+
+    template <typename T>
+    inline AllocStatus alloc(Backtrace *__nullable err_bt, u64 len,
+                             SliceMut<T> *out) {
         return this->aligned_alloc<T>(err_bt, alignof(T), len, out);
     }
 
     template <typename T>
-    inline AllocStatus create(Backtrace *err_bt, T **out) {
+    inline AllocStatus create(Backtrace *__nullable err_bt, T **out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Nullptr;
@@ -158,7 +173,7 @@ struct Alloc {
     }
 
     template <typename T>
-    inline AllocStatus copy_from(Backtrace *err_bt, Slice<T> data,
+    inline AllocStatus copy_from(Backtrace *__nullable err_bt, Slice<T> data,
                                  SliceMut<T> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
