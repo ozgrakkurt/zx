@@ -1,5 +1,6 @@
 export module zx:io;
 import :def;
+import :arith;
 import :backtrace;
 import :sys;
 import :slice;
@@ -8,15 +9,103 @@ export namespace zx {
 
 namespace io {
 
+enum class [[nodiscard]] WriteAllStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    ShortWrite,
+    WriteFail,
+};
+
+inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return WriteAllStatus::Nullptr;
+    }
+
+    u64 n_written = 0;
+    while (n_written < buf.len()) {
+        u64 nw = 0;
+        sys::WriteStatus const status =
+            sys::write(err_bt, fd, buf.ptr(), buf.len(), &nw);
+        if (sys::WriteStatus::Ok != status) [[unlikely]] {
+            return WriteAllStatus::WriteFail;
+        }
+
+        if (nw == 0) [[unlikely]] {
+            err_bt->collect();
+            return WriteAllStatus::ShortWrite;
+        }
+
+        bool overflow = false;
+        n_written = add_u64(nw, n_written, &overflow);
+
+        if (overflow || n_written > buf.len()) [[unlikely]] {
+            err_bt->collect();
+            return WriteAllStatus::UnexpectedErr;
+        }
+    }
+
+    return WriteAllStatus::Ok;
+}
+
+enum class [[nodiscard]] ReadAllStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    ShortRead,
+    ReadFail,
+};
+
+inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return ReadAllStatus::Nullptr;
+    }
+
+    u64 n_read = 0;
+    while (n_read < buf.len()) {
+        u64 nr = 0;
+        sys::ReadStatus const status =
+            sys::read(err_bt, fd, buf.ptr(), buf.len(), &nr);
+        if (sys::ReadStatus::Ok != status) [[unlikely]] {
+            return ReadAllStatus::ReadFail;
+        }
+
+        if (nr == 0) [[unlikely]] {
+            err_bt->collect();
+            return ReadAllStatus::ShortRead;
+        }
+
+        bool overflow = false;
+        n_read = add_u64(nr, n_read, &overflow);
+
+        if (overflow || n_read > buf.len()) [[unlikely]] {
+            err_bt->collect();
+            return ReadAllStatus::UnexpectedErr;
+        }
+    }
+
+    return ReadAllStatus::Ok;
+}
+
+enum class [[nodiscard]] WriteFileStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpecedErr,
+    OpenFail,
+    WriteFail,
+    ShortWrite,
+    CloseFail,
+};
+
 enum class [[nodiscard]] ReadFileStatus : u8_c {
     Ok = 0,
     Nullptr,
+    UnexpectedErr,
     OpenFail,
     StatXFail,
     ReadFail,
     ShortRead,
     CloseFail,
-    UnexpectedErr,
     OutOfMemory,
     AllocFail,
 };
@@ -90,6 +179,12 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
         if (sys::ReadStatus::Ok != read_status) [[unlikely]] {
             (void)sys::close(nullptr, fd);
             return ReadFileStatus::ReadFail;
+        }
+
+        if (nr == 0) {
+            (void)sys::close(nullptr, fd);
+            err_bt->collect();
+            return ReadFileStatus::ShortRead;
         }
 
         bool overflow = false;
