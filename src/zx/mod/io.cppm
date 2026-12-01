@@ -35,9 +35,13 @@ inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
 
     u64 n_written = 0;
     while (n_written < buf.len()) {
+        u8 const *p = buf.offset_unsafe(n_written);
+        u64 const to_write = sub_unsafe_u64(buf.len(), n_written);
+        assert_dev(to_write > 0);
+
         u64 nw = 0;
         sys::WriteStatus const status =
-            sys::write(err_bt, fd, buf.ptr(), buf.len(), &nw);
+            sys::write(err_bt, fd, p, to_write, &nw);
         if (sys::WriteStatus::Ok != status) [[unlikely]] {
             switch (status) {
             case sys::WriteStatus::EAgain: {
@@ -120,9 +124,12 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
 
     u64 n_read = 0;
     while (n_read < buf.len()) {
+        u8 *p = buf.offset_unsafe_mut(n_read);
+        u64 to_read = sub_unsafe_u64(buf.len(), n_read);
+        assert_dev(to_read > 0);
+
         u64 nr = 0;
-        sys::ReadStatus const status =
-            sys::read(err_bt, fd, buf.ptr(), buf.len(), &nr);
+        sys::ReadStatus const status = sys::read(err_bt, fd, p, to_read, &nr);
         if (sys::ReadStatus::Ok != status) [[unlikely]] {
             switch (status) {
             case sys::ReadStatus::EAgain: {
@@ -172,7 +179,7 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
 enum class [[nodiscard]] WriteFileStatus : u8_c {
     Ok = 0,
     Nullptr,
-    UnexpecedErr,
+    UnexpectedErr,
     OpenFail,
     WriteFail,
     AlreadyExists,
@@ -206,7 +213,8 @@ inline WriteFileStatus write_file(Backtrace *err_bt, CString path,
     }
 
     WriteAllStatus const write_all_status = write_all(err_bt, fd, buf);
-    if (WriteAllStatus::Ok != write_all_Status) [[unlikely]] {
+    if (WriteAllStatus::Ok != write_all_status) [[unlikely]] {
+        (void)sys::close(nullptr, fd);
         return WriteFileStatus::WriteFail;
     }
 
@@ -270,8 +278,9 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
 
     u64 const file_size = statx.stx_size;
 
+    SliceMut<u8> buf;
     AllocStatus const alloc_status =
-        alloc->aligned_alloc<u8>(err_bt, align, file_size, out);
+        alloc->aligned_alloc<u8>(err_bt, align, file_size, &buf);
     if (AllocStatus::Ok != alloc_status) [[unlikely]] {
         (void)sys::close(nullptr, fd);
 
@@ -285,14 +294,15 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
         }
     }
 
-    if (file_size != out.len()) [[unlikely]] {
+    if (file_size != buf.len()) [[unlikely]] {
         (void)sys::close(nullptr, fd);
         err_bt->collect();
         return ReadFileStatus::UnexpectedErr;
     }
 
-    ReadAllStatus const read_all_status = read_all(err_bt, fd, *out);
+    ReadAllStatus const read_all_status = read_all(err_bt, fd, buf);
     if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
+        (void)sys::close(nullptr, fd);
         return ReadFileStatus::ReadFail;
     }
 
@@ -301,6 +311,7 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
         return ReadFileStatus::CloseFail;
     }
 
+    *out = buf;
     return ReadFileStatus::Ok;
 }
 

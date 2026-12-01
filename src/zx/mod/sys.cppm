@@ -1,6 +1,6 @@
-// The errors sets on this impl should correspond 1-to-1 with the linux manpages
+// The errors sets here should correspond 1-to-1 with the linux manpages
 // section (2). Section (3) is for library functions, section (2) is for the
-// direct systemcalls.
+// direct syscalls.
 
 export module zx:sys;
 import :syscall;
@@ -313,8 +313,12 @@ enum class [[nodiscard]] ReadStatus : u8_c {
 
 inline ReadStatus read(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
                        u64 *n_read) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return ReadStatus::Nullptr;
+    }
+
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return ReadStatus::Nullptr;
     }
 
@@ -332,35 +336,35 @@ inline ReadStatus read(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EAgain;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EBadF;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EFault;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EInval;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EIo;
         }
         case EISDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::EIsDir;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return ReadStatus::UnexpectedErr;
         }
         }
@@ -389,8 +393,12 @@ enum class [[nodiscard]] WriteStatus : u8_c {
 
 inline WriteStatus write(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
                          u64 *n_written) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return WriteStatus::Nullptr;
+    }
+
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return WriteStatus::Nullptr;
     }
 
@@ -401,55 +409,55 @@ inline WriteStatus write(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EAgain;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EBadF;
         }
         case EDESTADDRREQ: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EDestAddrReq;
         }
         case EDQUOT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EDQuot;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EFault;
         }
         case EFBIG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EFBig;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EInval;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EIo;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::ENoSpc;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EPerm;
         }
         case EPIPE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::EPipe;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return WriteStatus::UnexpectedErr;
         }
         }
@@ -493,8 +501,12 @@ enum class [[nodiscard]] OpenStatus : u8_c {
 
 inline OpenStatus open(Backtrace *err_bt, u8 const *path, i32 flags, u32 mode,
                        i32 *fd) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return OpenStatus::Nullptr;
+    }
+
     if (path == nullptr || fd == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return OpenStatus::Nullptr;
     }
 
@@ -505,111 +517,111 @@ inline OpenStatus open(Backtrace *err_bt, u8 const *path, i32 flags, u32 mode,
 
         switch (errno) {
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EAcces;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EBadF;
         }
         case EBUSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EBusy;
         }
         case EDQUOT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EDQuot;
         }
         case EEXIST: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EExist;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EFault;
         }
         case EFBIG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EFBig;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EInval;
         }
         case EISDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EIsDir;
         }
         case ELOOP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ELoop;
         }
         case EMFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EMFile;
         }
         case ENAMETOOLONG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENameTooLong;
         }
         case ENFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENFile;
         }
         case ENODEV: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENoDev;
         }
         case ENOENT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENoEnt;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENoMem;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENoSpc;
         }
         case ENOTDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENotDir;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ENXIo;
         }
         case EOPNOTSUPP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EOpNotSupp;
         }
         case EOVERFLOW: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EOverflow;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EPerm;
         }
         case EROFS: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ERoFs;
         }
         case ETXTBSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::ETxtBsy;
         }
         case EWOULDBLOCK: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::EWouldBlock;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return OpenStatus::UnexpectedErr;
         }
         }
@@ -630,32 +642,36 @@ enum class [[nodiscard]] CloseStatus : u8_c {
 };
 
 inline CloseStatus close(Backtrace *err_bt, i32 fd) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return CloseStatus::Nullptr;
+    }
+
     u64 const res = syscall1(NR_CLOSE, (u64)fd);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::EBadF;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::EIntr;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::EIo;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::ENoSpc;
         }
         case EDQUOT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::EDQuot;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return CloseStatus::UnexpectedErr;
         }
         }
@@ -682,53 +698,57 @@ enum class [[nodiscard]] MMapStatus : u8_c {
 };
 
 inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return MMapStatus::Nullptr;
+    }
+
     switch (errno) {
     case EACCES: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EAcces;
     }
     case EAGAIN: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EAgain;
     }
     case EBADF: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EBadF;
     }
     case EEXIST: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EExist;
     }
     case EINVAL: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EInval;
     }
     case ENFILE: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::ENFile;
     }
     case ENODEV: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::ENoDev;
     }
     case ENOMEM: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::ENoMem;
     }
     case EOVERFLOW: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EOverflow;
     }
     case EPERM: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::EPerm;
     }
     case ETXTBSY: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::ETxtBsy;
     }
     default: {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::UnexpectedErr;
     }
     }
@@ -736,8 +756,12 @@ inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
 
 inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
                        i32 flags, i32 fd, i64 offset, u8 **mem) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return MMapStatus::Nullptr;
+    }
+
     if (mem == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::Nullptr;
     }
 
@@ -755,8 +779,12 @@ inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
 }
 
 inline MMapStatus munmap(Backtrace *err_bt, u8 *mem, u64 length) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return MMapStatus::Nullptr;
+    }
+
     if (mem == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MMapStatus::Nullptr;
     }
 
@@ -781,8 +809,12 @@ enum class [[nodiscard]] MProtectStatus : u8_c {
 
 inline MProtectStatus mprotect(Backtrace *err_bt, u8 *addr, u64 length,
                                i32 prot) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return MProtectStatus::Nullptr;
+    }
+
     if (addr == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return MProtectStatus::Nullptr;
     }
 
@@ -792,19 +824,19 @@ inline MProtectStatus mprotect(Backtrace *err_bt, u8 *addr, u64 length,
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return MProtectStatus::EAcces;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return MProtectStatus::EInval;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return MProtectStatus::ENoMem;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return MProtectStatus::UnexpectedErr;
         }
         }
@@ -856,8 +888,12 @@ inline PerfEventOpenStatus perf_event_open(Backtrace *err_bt,
                                            perf_event::PerfEventAttr *attr,
                                            i32 pid, i32 cpu, i32 group_fd,
                                            u64 flags, i32 *fd) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return PerfEventOpenStatus::Nullptr;
+    }
+
     if (attr == nullptr || fd == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return PerfEventOpenStatus::Nullptr;
     }
 
@@ -869,78 +905,78 @@ inline PerfEventOpenStatus perf_event_open(Backtrace *err_bt,
         *fd = -1;
         switch (errno) {
         case E2BIG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::E2Big;
         }
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EAcces;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EBadF;
         }
         case EBUSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EBusy;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EFault;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EInval;
         }
         case EMFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EMFile;
         }
         case ENODEV: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::ENoDev;
         }
         case ENOENT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::ENoEnt;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::ENoSpc;
         }
         case ENOSYS: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::ENoSys;
         }
         case EOPNOTSUPP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EOpNotSupp;
         }
         case EOVERFLOW: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EOverflow;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::EPerm;
         }
         case ESRCH: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::ESrch;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PerfEventOpenStatus::UnexpectedErr;
         }
         }
     }
     i32 const ret_fd = (i32)res;
     if (ret_fd < 0) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         *fd = -1;
         return PerfEventOpenStatus::InvalidFd;
     }
@@ -966,8 +1002,12 @@ enum class [[nodiscard]] StatXStatus : u8_c {
 
 inline StatXStatus statx(Backtrace *err_bt, i32 dirfd, u8 const *path,
                          i32 flags, u32 mask, statx::StatX *statxbuf) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return StatXStatus::Nullptr;
+    }
+
     if (statxbuf == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return StatXStatus::Nullptr;
     }
     __builtin_memset(statxbuf, 0, sizeof(statx::StatX));
@@ -977,43 +1017,43 @@ inline StatXStatus statx(Backtrace *err_bt, i32 dirfd, u8 const *path,
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::EAcces;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::EBadF;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::EFault;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::EInval;
         }
         case ELOOP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::ELoop;
         }
         case ENAMETOOLONG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::ENameTooLong;
         }
         case ENOENT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::ENoEnt;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::ENoMem;
         }
         case ENOTDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::ENotDir;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return StatXStatus::UnexpectedErr;
         }
         }
@@ -1038,8 +1078,12 @@ enum class [[nodiscard]] IoUringSetupStatus : u8_c {
 inline IoUringSetupStatus io_uring_setup(Backtrace *err_bt, u32 n_entries,
                                          io_uring::IoUringParams *params,
                                          i32 *fd) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return IoUringSetupStatus::Nullptr;
+    }
+
     if (fd == nullptr || params == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return IoUringSetupStatus::Nullptr;
     }
 
@@ -1049,35 +1093,35 @@ inline IoUringSetupStatus io_uring_setup(Backtrace *err_bt, u32 n_entries,
         *fd = -1;
         switch (errno) {
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::EFault;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::EInval;
         }
         case EMFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::EMFile;
         }
         case ENFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::ENFile;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::ENoMem;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::EPerm;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::ENXIo;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringSetupStatus::UnexpectedErr;
         }
         }
@@ -1109,8 +1153,12 @@ inline IoUringEnterStatus io_uring_enter(Backtrace *err_bt, i32 fd,
                                          u32 to_submit, u32 min_complete,
                                          u32 flags, void *arg, u64 sz,
                                          u32 *n_submitted) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return IoUringEnterStatus::Nullptr;
+    }
+
     if (n_submitted == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return IoUringEnterStatus::Nullptr;
     }
 
@@ -1122,55 +1170,55 @@ inline IoUringEnterStatus io_uring_enter(Backtrace *err_bt, i32 fd,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EAgain;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EBadF;
         }
         case EBADFD: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EBadFd;
         }
         case EBADR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EBadR;
         }
         case EBUSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EBusy;
         }
         case EEXIST: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EExist;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EInval;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EFault;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::ENXIo;
         }
         case EOPNOTSUPP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EOpNotSupp;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EIntr;
         }
         case EOWNERDEAD: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::EOwnerDead;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringEnterStatus::UnexpectedErr;
         }
         }
@@ -1200,61 +1248,65 @@ enum class [[nodiscard]] IoUringRegisterStatus : u8_c {
 inline IoUringRegisterStatus io_uring_register(Backtrace *err_bt, i32 fd,
                                                u32 opcode, void const *arg,
                                                u32 nr_args) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return IoUringRegisterStatus::Nullptr;
+    }
+
     u64 const res =
         syscall4(NR_IO_URING_REGISTER, (u64)fd, opcode, (u64)arg, nr_args);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EAcces;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EBadF;
         }
         case EBADFD: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EBadFd;
         }
         case EBUSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EBusy;
         }
         case EEXIST: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EExist;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EFault;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EInval;
         }
         case EMFILE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EMFile;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::ENoMem;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::ENXIo;
         }
         case EOPNOTSUPP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::EOpNotSupp;
         }
         case ENOENT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::ENoEnt;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return IoUringRegisterStatus::UnexpectedErr;
         }
         }
@@ -1284,8 +1336,12 @@ enum class [[nodiscard]] UnlinkAtStatus : u8_c {
 
 inline UnlinkAtStatus unlink_at(Backtrace *err_bt, i32 dirfd,
                                 u8 const *pathname, i32 flags) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return UnlinkAtStatus::Nullptr;
+    }
+
     if (pathname == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return UnlinkAtStatus::Nullptr;
     }
 
@@ -1295,63 +1351,63 @@ inline UnlinkAtStatus unlink_at(Backtrace *err_bt, i32 dirfd,
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EACCES: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EAcces;
         }
         case EBUSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EBusy;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EFault;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EIo;
         }
         case EISDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EIsDir;
         }
         case ELOOP: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ELoop;
         }
         case ENAMETOOLONG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ENameTooLong;
         }
         case ENOENT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ENoEnt;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ENoMem;
         }
         case ENOTDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ENotDir;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EPerm;
         }
         case EROFS: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::ERoFs;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EBadF;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::EInval;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return UnlinkAtStatus::UnexpectedErr;
         }
         }
@@ -1378,8 +1434,12 @@ enum class [[nodiscard]] PReadStatus : u8_c {
 
 inline PReadStatus pread(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
                          i64 offset, u64 *n_read) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return PReadStatus::Nullptr;
+    }
+
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return PReadStatus::Nullptr;
     }
 
@@ -1397,47 +1457,47 @@ inline PReadStatus pread(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EAgain;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EBadF;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EFault;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EInval;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EIo;
         }
         case EISDIR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EIsDir;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::ENXIo;
         }
         case EOVERFLOW: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::EOverflow;
         }
         case ESPIPE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::ESPipe;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PReadStatus::UnexpectedErr;
         }
         }
@@ -1469,8 +1529,12 @@ enum class [[nodiscard]] PWriteStatus : u8_c {
 
 inline PWriteStatus pwrite(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
                            i64 offset, u64 *n_written) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return PWriteStatus::Nullptr;
+    }
+
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return PWriteStatus::Nullptr;
     }
 
@@ -1482,67 +1546,67 @@ inline PWriteStatus pwrite(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EAgain;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EBadF;
         }
         case EDESTADDRREQ: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EDestAddrReq;
         }
         case EDQUOT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EDQuot;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EFault;
         }
         case EFBIG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EFBig;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EInval;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EIo;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::ENoSpc;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EPerm;
         }
         case EPIPE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EPipe;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::ENXIo;
         }
         case EOVERFLOW: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::EOverflow;
         }
         case ESPIPE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::ESPipe;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PWriteStatus::UnexpectedErr;
         }
         }
@@ -1565,8 +1629,12 @@ enum class [[nodiscard]] LSeekStatus : u8_c {
 
 inline LSeekStatus lseek(Backtrace *err_bt, i32 fd, i64 offset, i32 whence,
                          i64 *new_offset) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return LSeekStatus::Nullptr;
+    }
+
     if (new_offset == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return LSeekStatus::Nullptr;
     }
 
@@ -1580,27 +1648,27 @@ inline LSeekStatus lseek(Backtrace *err_bt, i32 fd, i64 offset, i32 whence,
 
         switch (errno) {
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::EBadF;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::EInval;
         }
         case ENXIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::ENXIo;
         }
         case EOVERFLOW: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::EOverflow;
         }
         case ESPIPE: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::ESPipe;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return LSeekStatus::UnexpectedErr;
         }
         }
@@ -1623,8 +1691,12 @@ enum class [[nodiscard]] GetRandomStatus : u8_c {
 
 inline GetRandomStatus getrandom(Backtrace *err_bt, u8 *buf, u64 size,
                                  u32 flags, u64 *n_read) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return GetRandomStatus::Nullptr;
+    }
+
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return GetRandomStatus::Nullptr;
     }
 
@@ -1635,27 +1707,27 @@ inline GetRandomStatus getrandom(Backtrace *err_bt, u8 *buf, u64 size,
 
         switch (errno) {
         case EAGAIN: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::EAgain;
         }
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::EFault;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::EInval;
         }
         case ENOSYS: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::ENoSys;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return GetRandomStatus::UnexpectedErr;
         }
         }
@@ -1680,49 +1752,53 @@ enum class [[nodiscard]] FTruncateStatus : u8_c {
 };
 
 inline FTruncateStatus ftruncate(Backtrace *err_bt, i32 fildes, i64 length) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return FTruncateStatus::Nullptr;
+    }
+
     u64 const res = syscall2(NR_FTRUNCATE, (u64)fildes, (u64)length);
     u64 const errno = errno_(res);
 
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EFBIG: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EFBig;
         }
         case ENOSPC: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::ENoSpc;
         }
         case EINTR: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EIntr;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EInval;
         }
         case EIO: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EIo;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EPerm;
         }
         case EROFS: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::ERoFs;
         }
         case ETXTBSY: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::ETxtBsy;
         }
         case EBADF: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::EBadF;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return FTruncateStatus::UnexpectedErr;
         }
         }
@@ -1751,6 +1827,10 @@ enum class [[nodiscard]] SigActionStatus : u8_c {
 inline SigActionStatus sigaction(Backtrace *err_bt, signal::SIG signum,
                                  signal::SigAction const *__restrict act,
                                  signal::SigAction *__restrict oldact) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return SigActionStatus::Nullptr;
+    }
+
     signal::SigAction_ k_act;
     if (act != nullptr) {
         k_act = signal::SigAction_{
@@ -1769,15 +1849,15 @@ inline SigActionStatus sigaction(Backtrace *err_bt, signal::SIG signum,
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigActionStatus::EFault;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigActionStatus::EInval;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigActionStatus::UnexpectedErr;
         }
         }
@@ -1806,29 +1886,33 @@ enum class [[nodiscard]] SigAltStackStatus : u8_c {
 inline SigAltStackStatus sigaltstack(Backtrace *err_bt,
                                      signal::Stack const *__restrict ss,
                                      signal::Stack *__restrict old_ss) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return SigAltStackStatus::Nullptr;
+    }
+
     u64 const res = syscall2(NR_RT_SIGALTSTACK, (u64)ss, (u64)old_ss);
     u64 const errno = errno_(res);
 
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EFAULT: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigAltStackStatus::EFault;
         }
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigAltStackStatus::EInval;
         }
         case ENOMEM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigAltStackStatus::ENoMem;
         }
         case EPERM: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigAltStackStatus::EPerm;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return SigAltStackStatus::UnexpectedErr;
         }
         }
@@ -2059,8 +2143,12 @@ enum class [[nodiscard]] PrctlStatus : u8_c {
 
 inline PrctlStatus prctl(Backtrace *err_bt, i32 option, u64 arg0, u64 arg1,
                          u64 arg2, u64 arg3, u64 *ret) {
+    if (err_bt == nullptr) [[unlikely]] {
+        return PrctlStatus::Nullptr;
+    }
+
     if (ret == nullptr) {
-        Backtrace::collect(err_bt);
+        err_bt->collect();
         return PrctlStatus::Nullptr;
     }
 
@@ -2069,11 +2157,11 @@ inline PrctlStatus prctl(Backtrace *err_bt, i32 option, u64 arg0, u64 arg1,
     if (errno != SUCCESS) [[unlikely]] {
         switch (errno) {
         case EINVAL: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PrctlStatus::EInval;
         }
         default: {
-            Backtrace::collect(err_bt);
+            err_bt->collect();
             return PrctlStatus::UnexpectedErr;
         }
         }
