@@ -4,6 +4,7 @@ import :arith;
 import :backtrace;
 import :sys;
 import :slice;
+import :alloc;
 
 export namespace zx {
 
@@ -124,7 +125,7 @@ inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
 
     u64 n_read = 0;
     while (n_read < buf.len()) {
-        u8 *p = buf.offset_unsafe_mut(n_read);
+        u8 *p = buf.offset_mut_unsafe(n_read);
         u64 to_read = sub_unsafe_u64(buf.len(), n_read);
         assert_dev(to_read > 0);
 
@@ -269,9 +270,9 @@ inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
 
     statx::StatX statx;
     __builtin_memset(&statx, 0, sizeof(statx));
-    sys::StatXStatus const statx_status = sys::statx(err_bt, fd, (u8 const *)"",
-                                              sys::AT_EMPTY_PATH,
-                                              statx::STATX_SIZE, &statx));
+    sys::StatXStatus const statx_status =
+        sys::statx(err_bt, fd, (u8 const *)"", sys::AT_EMPTY_PATH,
+                   statx::STATX_SIZE, &statx);
     if (sys::StatXStatus::Ok != statx_status) [[unlikely]] {
         cleanup_file_(fd);
         return ReadFileStatus::StatXFail;

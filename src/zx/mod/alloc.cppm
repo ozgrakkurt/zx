@@ -73,7 +73,7 @@ struct Alloc {
     // because we don't want the compiler to mindlessly copy paste the code that
     // doesn't have to be generic.
     inline AllocStatus alloc_impl_(Backtrace *_Nullable err_bt, u16 align,
-                                   u64 len, SliceMut<u8> *out) {
+                                   u64 size, SliceMut<u8> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Nullptr;
@@ -89,8 +89,8 @@ struct Alloc {
             return AllocStatus::InvalidAlign;
         }
 
-        if (len == 0) {
-            *out = SliceMut<T>::aligned_init_dangling_unsafe(align);
+        if (size == 0) {
+            *out = SliceMut<u8>::aligned_init_dangling_unsafe(align);
             return AllocStatus::Ok;
         }
 
@@ -103,7 +103,6 @@ struct Alloc {
         u64 const mem_aligned = align_up_u64(mem_pos, align, &overflow);
         u64 const padding = sub_u64(mem_aligned, mem_pos, &overflow);
 
-        u64 const size = mul_u64(len, sizeof(T), &overflow);
         u64 const alloc_offset = add_u64(offset, padding, &overflow);
         u64 const new_offset = add_u64(alloc_offset, size, &overflow);
 

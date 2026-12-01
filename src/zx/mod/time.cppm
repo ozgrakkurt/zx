@@ -107,7 +107,7 @@ struct TimeInfo {
     }
 };
 
-inline static u64 now_() {
+inline u64 now_() {
     u32_c aux;
     u64 const ticker = __builtin_ia32_rdtscp(&aux);
     (void)aux;
@@ -166,6 +166,6 @@ struct CycleCounter {
         u64 const diff = saturating_sub_u64(now, this->m_start);
         return diff;
     }
-}
+};
 
 } // namespace zx
