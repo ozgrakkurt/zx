@@ -311,12 +311,8 @@ enum class [[nodiscard]] ReadStatus : u8_c {
     EIsDir,
 };
 
-inline ReadStatus read(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
+inline ReadStatus read(Backtrace *__nullable err_bt, i32 fd, u8 *buf, u64 count,
                        u64 *n_read) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return ReadStatus::Nullptr;
-    }
-
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return ReadStatus::Nullptr;
@@ -391,12 +387,8 @@ enum class [[nodiscard]] WriteStatus : u8_c {
     EPipe,
 };
 
-inline WriteStatus write(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
-                         u64 *n_written) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return WriteStatus::Nullptr;
-    }
-
+inline WriteStatus write(Backtrace *__nullable err_bt, i32 fd, u8 const *buf,
+                         u64 count, u64 *n_written) {
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return WriteStatus::Nullptr;
@@ -499,12 +491,8 @@ enum class [[nodiscard]] OpenStatus : u8_c {
     EWouldBlock,
 };
 
-inline OpenStatus open(Backtrace *err_bt, u8 const *path, i32 flags, u32 mode,
-                       i32 *fd) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return OpenStatus::Nullptr;
-    }
-
+inline OpenStatus open(Backtrace *__nullable err_bt, u8 const *path, i32 flags,
+                       u32 mode, i32 *fd) {
     if (path == nullptr || fd == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return OpenStatus::Nullptr;
@@ -641,11 +629,7 @@ enum class [[nodiscard]] CloseStatus : u8_c {
     EDQuot,
 };
 
-inline CloseStatus close(Backtrace *err_bt, i32 fd) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return CloseStatus::Nullptr;
-    }
-
+inline CloseStatus close(Backtrace *__nullable err_bt, i32 fd) {
     u64 const res = syscall1(NR_CLOSE, (u64)fd);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
@@ -697,11 +681,7 @@ enum class [[nodiscard]] MMapStatus : u8_c {
     ETxtBsy,
 };
 
-inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return MMapStatus::Nullptr;
-    }
-
+inline MMapStatus mmap_err_(Backtrace *__nullable err_bt, u64 errno) {
     switch (errno) {
     case EACCES: {
         Backtrace::collect(err_bt);
@@ -754,12 +734,8 @@ inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
     }
 }
 
-inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
-                       i32 flags, i32 fd, i64 offset, u8 **mem) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return MMapStatus::Nullptr;
-    }
-
+inline MMapStatus mmap(Backtrace *__nullable err_bt, u8 *addr, u64 length,
+                       i32 prot, i32 flags, i32 fd, i64 offset, u8 **mem) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MMapStatus::Nullptr;
@@ -778,11 +754,7 @@ inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
     return MMapStatus::Ok;
 }
 
-inline MMapStatus munmap(Backtrace *err_bt, u8 *mem, u64 length) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return MMapStatus::Nullptr;
-    }
-
+inline MMapStatus munmap(Backtrace *__nullable err_bt, u8 *mem, u64 length) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MMapStatus::Nullptr;
@@ -807,12 +779,8 @@ enum class [[nodiscard]] MProtectStatus : u8_c {
     ENoMem,
 };
 
-inline MProtectStatus mprotect(Backtrace *err_bt, u8 *addr, u64 length,
-                               i32 prot) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return MProtectStatus::Nullptr;
-    }
-
+inline MProtectStatus mprotect(Backtrace *__nullable err_bt, u8 *addr,
+                               u64 length, i32 prot) {
     if (addr == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MProtectStatus::Nullptr;
@@ -884,14 +852,10 @@ enum class [[nodiscard]] PerfEventOpenStatus : u8_c {
     ESrch,
 };
 
-inline PerfEventOpenStatus perf_event_open(Backtrace *err_bt,
+inline PerfEventOpenStatus perf_event_open(Backtrace *__nullable err_bt,
                                            perf_event::PerfEventAttr *attr,
                                            i32 pid, i32 cpu, i32 group_fd,
                                            u64 flags, i32 *fd) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return PerfEventOpenStatus::Nullptr;
-    }
-
     if (attr == nullptr || fd == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return PerfEventOpenStatus::Nullptr;
@@ -1000,12 +964,9 @@ enum class [[nodiscard]] StatXStatus : u8_c {
     ENotDir,
 };
 
-inline StatXStatus statx(Backtrace *err_bt, i32 dirfd, u8 const *path,
-                         i32 flags, u32 mask, statx::StatX *statxbuf) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return StatXStatus::Nullptr;
-    }
-
+inline StatXStatus statx(Backtrace *__nullable err_bt, i32 dirfd,
+                         u8 const *path, i32 flags, u32 mask,
+                         statx::StatX *statxbuf) {
     if (statxbuf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return StatXStatus::Nullptr;
@@ -1075,13 +1036,10 @@ enum class [[nodiscard]] IoUringSetupStatus : u8_c {
     ENXIo,
 };
 
-inline IoUringSetupStatus io_uring_setup(Backtrace *err_bt, u32 n_entries,
+inline IoUringSetupStatus io_uring_setup(Backtrace *__nullable err_bt,
+                                         u32 n_entries,
                                          io_uring::IoUringParams *params,
                                          i32 *fd) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return IoUringSetupStatus::Nullptr;
-    }
-
     if (fd == nullptr || params == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return IoUringSetupStatus::Nullptr;
@@ -1149,14 +1107,10 @@ enum class [[nodiscard]] IoUringEnterStatus : u8_c {
     EOwnerDead,
 };
 
-inline IoUringEnterStatus io_uring_enter(Backtrace *err_bt, i32 fd,
+inline IoUringEnterStatus io_uring_enter(Backtrace *__nullable err_bt, i32 fd,
                                          u32 to_submit, u32 min_complete,
                                          u32 flags, void *arg, u64 sz,
                                          u32 *n_submitted) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return IoUringEnterStatus::Nullptr;
-    }
-
     if (n_submitted == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return IoUringEnterStatus::Nullptr;
@@ -1245,13 +1199,9 @@ enum class [[nodiscard]] IoUringRegisterStatus : u8_c {
     ENoEnt,
 };
 
-inline IoUringRegisterStatus io_uring_register(Backtrace *err_bt, i32 fd,
-                                               u32 opcode, void const *arg,
-                                               u32 nr_args) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return IoUringRegisterStatus::Nullptr;
-    }
-
+inline IoUringRegisterStatus io_uring_register(Backtrace *__nullable err_bt,
+                                               i32 fd, u32 opcode,
+                                               void const *arg, u32 nr_args) {
     u64 const res =
         syscall4(NR_IO_URING_REGISTER, (u64)fd, opcode, (u64)arg, nr_args);
     u64 const errno = errno_(res);
@@ -1334,12 +1284,8 @@ enum class [[nodiscard]] UnlinkAtStatus : u8_c {
     EInval,
 };
 
-inline UnlinkAtStatus unlink_at(Backtrace *err_bt, i32 dirfd,
+inline UnlinkAtStatus unlink_at(Backtrace *__nullable err_bt, i32 dirfd,
                                 u8 const *pathname, i32 flags) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return UnlinkAtStatus::Nullptr;
-    }
-
     if (pathname == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return UnlinkAtStatus::Nullptr;
@@ -1432,12 +1378,8 @@ enum class [[nodiscard]] PReadStatus : u8_c {
     ESPipe,
 };
 
-inline PReadStatus pread(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
-                         i64 offset, u64 *n_read) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return PReadStatus::Nullptr;
-    }
-
+inline PReadStatus pread(Backtrace *__nullable err_bt, i32 fd, u8 *buf,
+                         u64 count, i64 offset, u64 *n_read) {
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return PReadStatus::Nullptr;
@@ -1527,12 +1469,8 @@ enum class [[nodiscard]] PWriteStatus : u8_c {
     ESPipe,
 };
 
-inline PWriteStatus pwrite(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
-                           i64 offset, u64 *n_written) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return PWriteStatus::Nullptr;
-    }
-
+inline PWriteStatus pwrite(Backtrace *__nullable err_bt, i32 fd, u8 const *buf,
+                           u64 count, i64 offset, u64 *n_written) {
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return PWriteStatus::Nullptr;
@@ -1627,12 +1565,8 @@ enum class [[nodiscard]] LSeekStatus : u8_c {
     ESPipe,
 };
 
-inline LSeekStatus lseek(Backtrace *err_bt, i32 fd, i64 offset, i32 whence,
-                         i64 *new_offset) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return LSeekStatus::Nullptr;
-    }
-
+inline LSeekStatus lseek(Backtrace *__nullable err_bt, i32 fd, i64 offset,
+                         i32 whence, i64 *new_offset) {
     if (new_offset == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return LSeekStatus::Nullptr;
@@ -1689,12 +1623,8 @@ enum class [[nodiscard]] GetRandomStatus : u8_c {
     ENoSys,
 };
 
-inline GetRandomStatus getrandom(Backtrace *err_bt, u8 *buf, u64 size,
-                                 u32 flags, u64 *n_read) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return GetRandomStatus::Nullptr;
-    }
-
+inline GetRandomStatus getrandom(Backtrace *__nullable err_bt, u8 *buf,
+                                 u64 size, u32 flags, u64 *n_read) {
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return GetRandomStatus::Nullptr;
@@ -1751,11 +1681,8 @@ enum class [[nodiscard]] FTruncateStatus : u8_c {
     EBadF,
 };
 
-inline FTruncateStatus ftruncate(Backtrace *err_bt, i32 fildes, i64 length) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return FTruncateStatus::Nullptr;
-    }
-
+inline FTruncateStatus ftruncate(Backtrace *__nullable err_bt, i32 fildes,
+                                 i64 length) {
     u64 const res = syscall2(NR_FTRUNCATE, (u64)fildes, (u64)length);
     u64 const errno = errno_(res);
 
@@ -1824,13 +1751,10 @@ enum class [[nodiscard]] SigActionStatus : u8_c {
     EInval,
 };
 
-inline SigActionStatus sigaction(Backtrace *err_bt, signal::SIG signum,
+inline SigActionStatus sigaction(Backtrace *__nullable err_bt,
+                                 signal::SIG signum,
                                  signal::SigAction const *__restrict act,
                                  signal::SigAction *__restrict oldact) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return SigActionStatus::Nullptr;
-    }
-
     signal::SigAction_ k_act;
     if (act != nullptr) {
         k_act = signal::SigAction_{
@@ -1883,13 +1807,9 @@ enum class [[nodiscard]] SigAltStackStatus : u8_c {
     EPerm,
 };
 
-inline SigAltStackStatus sigaltstack(Backtrace *err_bt,
+inline SigAltStackStatus sigaltstack(Backtrace *__nullable err_bt,
                                      signal::Stack const *__restrict ss,
                                      signal::Stack *__restrict old_ss) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return SigAltStackStatus::Nullptr;
-    }
-
     u64 const res = syscall2(NR_RT_SIGALTSTACK, (u64)ss, (u64)old_ss);
     u64 const errno = errno_(res);
 
@@ -2141,12 +2061,8 @@ enum class [[nodiscard]] PrctlStatus : u8_c {
     EInval,
 };
 
-inline PrctlStatus prctl(Backtrace *err_bt, i32 option, u64 arg0, u64 arg1,
-                         u64 arg2, u64 arg3, u64 *ret) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return PrctlStatus::Nullptr;
-    }
-
+inline PrctlStatus prctl(Backtrace *__nullable err_bt, i32 option, u64 arg0,
+                         u64 arg1, u64 arg2, u64 arg3, u64 *ret) {
     if (ret == nullptr) {
         Backtrace::collect(err_bt);
         return PrctlStatus::Nullptr;
