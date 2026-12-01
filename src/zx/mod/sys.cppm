@@ -1110,8 +1110,8 @@ enum class [[nodiscard]] IoUringEnterStatus : u8_c {
 
 inline IoUringEnterStatus io_uring_enter(Backtrace *_Nullable err_bt, i32 fd,
                                          u32 to_submit, u32 min_complete,
-                                         u32 flags, void *_Nullable arg,
-                                         u64 sz, u32 *n_submitted) {
+                                         u32 flags, void *_Nullable arg, u64 sz,
+                                         u32 *n_submitted) {
     if (n_submitted == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return IoUringEnterStatus::Nullptr;
@@ -1625,8 +1625,8 @@ enum class [[nodiscard]] GetRandomStatus : u8_c {
     ENoSys,
 };
 
-inline GetRandomStatus getrandom(Backtrace *_Nullable err_bt, u8 *buf,
-                                 u64 size, u32 flags, u64 *n_read) {
+inline GetRandomStatus getrandom(Backtrace *_Nullable err_bt, u8 *buf, u64 size,
+                                 u32 flags, u64 *n_read) {
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return GetRandomStatus::Nullptr;
