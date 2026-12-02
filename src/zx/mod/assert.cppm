@@ -31,7 +31,7 @@ inline void assert_with_trace(bool condition, Backtrace *_Nullable err_bt) {
         // printed. Panicing doesn't let us transmit the error trace (err_bt).
         // And the effect of calling the handler directly is same as panicking
         // here, it just prints some stuff and exits the program.
-        panic_handler(err_bt, &panic_trace);
+        panic_handler(1, err_bt, &panic_trace);
     }
 }
 

@@ -72,10 +72,7 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
                                      tid, false, __ATOMIC_ACQ_REL,
                                      __ATOMIC_ACQUIRE)) {
         if (owner_tid == tid) {
-            // We panicked inside the signal handler, most likely in the ELF
-            // code. Don't try to print another stack trace or unwind again,
-            // just exit directly. These functions will be made fallible later.
-            print_lossy_("Recursive panic inside signal handler. Exiting the "
+            print_lossy_("Panic inside signal handler. Exiting the "
                          "process..\n");
             sys::exit_group(exit_code);
         } else {
@@ -102,10 +99,9 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
 
     Backtrace bt = Backtrace::init();
-    Backtrace::collect_from(&bt, uctx->uc_mcontext->rbp,
-                            uctx->uc_mcontext->rip);
+    Backtrace::collect_from(&bt, uctx->uc_mcontext.rbp, uctx->uc_mcontext.rip);
 
-    panic_handler(nullptr, &bt);
+    panic_handler(exit_code, nullptr, &bt);
 }
 
 extern "C" void zx_setup_() {

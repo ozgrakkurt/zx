@@ -50,7 +50,8 @@ struct Backtrace {
             }
             u64 *frame_ptr = (u64 *)fp;
             fp = frame_ptr[0];
-            pc_out[n_written] = frame_ptr[1];
+            pc_out[n_written] =
+                __builtin_elementwise_sub_sat(frame_ptr[1], u64{1});
             n_written++;
         }
     }
