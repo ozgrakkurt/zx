@@ -1,19 +1,18 @@
 export module zx:elf;
+import :backtrace;
 import :def;
-import :assert;
 import :arith;
 import :slice;
 import :alloc;
-import :panic;
-import :fmt;
-import :list;
-import :elf_debug_line;
-import :sys;
-import :backtrace;
 
 export namespace zx {
 
 namespace elf {
+
+enum class [[nodiscard]] Status : u8_c {
+    Ok = 0,
+    Fail,
+};
 
 constexpr u32 SHT_NOBITS = 0x8__wbu;
 
@@ -52,18 +51,30 @@ extern "C" struct ElfHeader {
     u16 shstrndx;
 };
 
-inline void parse_section_name_table_panic_(Slice<SectionHeader> headers,
-                                            Slice<u8> data,
-                                            SliceMut<Slice<u8>> out) {
-    assert(headers.len() == out.len());
-    if (out.len() == 0) {
-        return;
+inline Status parse_section_name_table_(Backtrace *_Nullable err_bt,
+                                        Slice<SectionHeader> headers,
+                                        Slice<u8> data,
+                                        SliceMut<Slice<u8>> out) {
+    if (headers.len() != out.len()) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::Fail;
     }
 
-    u8 starting_byte = 0xaa;
-    assert(SliceStatus::Ok == data.read(nullptr, 0, &starting_byte));
-    assert(starting_byte == 0);
+    if (out.len() == 0) {
+        return Status::Ok;
+    }
 
+    u8 starting_byte = 69;
+    if (SliceStatus::Ok != data.read(err_bt, 0, &starting_byte)) [[unlikely]] {
+        return Status::Fail;
+    }
+    if (starting_byte != 0) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::Fail;
+    }
+
+    // data starts with a null byte (we verified this right above), so there is
+    // at least one null in it.
     u64 last_null_pos = 0;
     for (u64 i = 0; i < data.len(); i++) {
         if (data.read_unsafe(i) == 0) {
@@ -72,13 +83,28 @@ inline void parse_section_name_table_panic_(Slice<SectionHeader> headers,
     }
 
     for (u64 i = 0; i < headers.len(); i++) {
+        // this is supposed to be the index into `data` that the name of that
+        // headers starts at.
         u64 const pos = headers.offset_unsafe(i)->name;
-        assert(pos <= last_null_pos);
-        out.write_unsafe(
-            i,
-            data.slice_unsafe(
-                pos, __builtin_strlen((char const *)data.offset_unsafe(pos))));
+
+        // This guarantees that the name is null terminated. `last_null_pos`
+        // is a valid index because data starts with a null byte.
+        if (pos > last_null_pos) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        u8 const *start = data.offset_unsafe(pos);
+        u64 const len = __builtin_strlen((char const *)start);
+
+        if (SliceStatus::Ok !=
+            out.write(err_bt, i, Slice<u8>::init_unsafe(start, len)))
+            [[unlikely]] {
+            return Status::Fail;
+        }
     }
+
+    return Status::Ok;
 }
 
 struct Section {
@@ -92,44 +118,77 @@ struct File {
     Slice<Slice<u8>> m_section_names;
     Slice<SectionHeader> m_section_headers;
 
-    // Parses the buffer as an elf file, panics if there is a problem.
+    // Parses the buffer as an elf file.
+    //
     // The resulting structure's lifetime is tied to `alloc` and `buf`.
-    inline static File init_panic(Alloc *alloc, Slice<u8> buf) {
-        assert(alloc != nullptr);
+    inline static Status init(Backtrace *_Nullable err_bt, Alloc *alloc,
+                              Slice<u8> buf, File *out) {
+        if (alloc == nullptr || out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         Slice<u8> header_bytes;
-        assert(SliceStatus::Ok ==
-               buf.slice(nullptr, 0, sizeof(ElfHeader), &header_bytes));
+        if (SliceStatus::Ok != buf.slice(err_bt, 0, sizeof(ElfHeader),
+                                         &header_bytes)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         Slice<ElfHeader> header_list;
-        assert(SliceCastStatus::Ok ==
-               header_bytes.cast<ElfHeader>(nullptr, &header_list));
-        assert(header_list.len() == 1);
+        if (SliceCastStatus::Ok !=
+            header_bytes.cast<ElfHeader>(err_bt, &header_list)) [[unlikely]] {
+            return Status::Fail;
+        }
+        if (header_list.len() != 1) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         ElfHeader const *header = nullptr;
-        assert(SliceStatus::Ok == header_list.offset(nullptr, 0, &header));
-        assert(header != nullptr);
+        if (SliceStatus::Ok != header_list.offset(err_bt, 0, &header))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
-        assert(header->ident[0] == 0x7f && header->ident[1] == 'E' &&
-               header->ident[2] == 'L' && header->ident[3] == 'F');
+        if (header->ident[0] != 0x7f || header->ident[1] != 'E' ||
+            header->ident[2] != 'L' || header->ident[3] != 'F') [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        assert(header->ehsize == sizeof(ElfHeader));
-        assert(header->shentsize == sizeof(SectionHeader));
+        if (header->ehsize != sizeof(ElfHeader)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+        if (header->shentsize != sizeof(SectionHeader)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         bool overflow = false;
         u64 const section_headers_nbytes =
             mul_u64(sizeof(SectionHeader), header->shnum, &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         Slice<u8> section_header_bytes;
-        assert(SliceStatus::Ok == buf.slice(nullptr, header->shoff,
-                                            section_headers_nbytes,
-                                            &section_header_bytes));
+        if (SliceStatus::Ok != buf.slice(err_bt, header->shoff,
+                                         section_headers_nbytes,
+                                         &section_header_bytes)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         Slice<SectionHeader> section_headers;
-        assert(SliceCastStatus::Ok == section_header_bytes.cast<SectionHeader>(
-                                          nullptr, &section_headers));
-        assert(section_headers.len() == header->shnum);
+        if (SliceCastStatus::Ok != section_header_bytes.cast<SectionHeader>(
+                                       err_bt, &section_headers)) [[unlikely]] {
+            return Status::Fail;
+        }
+        if (section_headers.len() != header->shnum) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         Slice<u8> dummy;
         for (u64 i = 0; i < section_headers.len(); i++) {
@@ -139,155 +198,115 @@ struct File {
                 continue;
             }
 
-            assert(SliceStatus::Ok ==
-                   buf.slice(nullptr, hdr->offset, hdr->size, &dummy));
+            if (SliceStatus::Ok != buf.slice(err_bt, hdr->offset, hdr->size,
+                                             &dummy)) [[unlikely]] {
+                return Status::Fail;
+            }
         }
 
         SectionHeader const *names_header = nullptr;
-        assert(SliceStatus::Ok == section_headers.offset(nullptr,
-                                                         header->shstrndx,
-                                                         &names_header));
+        if (SliceStatus::Ok !=
+            section_headers.offset(err_bt, header->shstrndx, &names_header))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         SliceMut<Slice<u8>> section_names;
-        assert(AllocStatus::Ok ==
-               alloc->alloc<Slice<u8>>(nullptr, header->shnum, &section_names));
+        if (AllocStatus::Ok !=
+            alloc->alloc<Slice<u8>>(err_bt, header->shnum, &section_names))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         Slice<u8> section_names_data;
-        assert(SliceStatus::Ok == buf.slice(nullptr, names_header->offset,
-                                            names_header->size,
-                                            &section_names_data));
+        if (SliceStatus::Ok != buf.slice(err_bt, names_header->offset,
+                                         names_header->size,
+                                         &section_names_data)) [[unlikely]] {
+            return Status::Fail;
+        }
 
-        parse_section_name_table_panic_(section_headers, section_names_data,
-                                        section_names);
-        assert(section_names.len() == section_headers.len());
+        if (Status::Ok != parse_section_name_table_(
+                              err_bt, section_headers, section_names_data,
+                              section_names)) [[unlikely]] {
+            return Status::Fail;
+        }
+        if (section_names.len() != section_headers.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        return File{
+        *out = File{
+            .m_buf = buf,
+            .m_header = header,
             .m_section_names = section_names.as_const(),
             .m_section_headers = section_headers,
-            .m_header = header,
-            .m_buf = buf,
         };
+        return Status::Ok;
     }
 
-    inline u64 get_section_index_panic_(Slice<u8> name) const {
+    inline Status get_section_index_(Backtrace *_Nullable err_bt,
+                                     Slice<u8> name, u64 *out) const {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         Slice<Slice<u8>> section_names = this->m_section_names;
 
         for (u64 i = 0; i < section_names.len(); i++) {
             Slice<u8> nm = section_names.read_unsafe(i);
 
             if (nm.len() == name.len() && nm.memcmp_unsafe(name) == 0) {
-                return i;
+                *out = i;
+                return Status::Ok;
             }
         }
 
-        panic();
+        Backtrace::collect(err_bt);
+        return Status::Fail;
     }
 
-    inline Section get_section_panic(Slice<u8> name) const {
-        u64 const index = this->get_section_index_panic_(name);
+    inline Status get_section(Backtrace *_Nullable err_bt, Slice<u8> name,
+                              Section *out) const {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        u64 index = 0;
+        if (Status::Ok != this->get_section_index_(err_bt, name, &index))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         SectionHeader const *header = nullptr;
-        assert(SliceStatus::Ok ==
-               this->m_section_headers.offset(nullptr, index, &header));
+        if (SliceStatus::Ok != this->m_section_headers.offset(
+                                   err_bt, index, &header)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         if (header->type == SHT_NOBITS) {
-            return Section{
+            *out = Section{
                 .header = header,
                 .body = Slice<u8>::init_dangling(),
             };
+            return Status::Ok;
         }
 
         Slice<u8> body;
-        assert(SliceStatus::Ok ==
-               this->m_buf.slice(nullptr, header->offset, header->size, &body));
+        if (SliceStatus::Ok !=
+            this->m_buf.slice(err_bt, header->offset, header->size, &body))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
-        return Section{
+        *out = Section{
             .header = header,
             .body = body,
         };
+        return Status::Ok;
     }
 };
-
-#ifdef ZX_DEBUG_INFO
-
-// this is implemented in start.cc
-extern "C" elf_debug_line::DebugLine ZX_ELF_DEBUG_LINE_;
-
-inline void print_stack_trace_panic(Backtrace const *bt) {
-    assert(bt != nullptr);
-
-    constexpr u64 FMT_SIZE = u64{1} << 14;
-    u8 fmt_mem[FMT_SIZE];
-    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_mem, FMT_SIZE));
-
-    bool fmt_overflow = false;
-
-    fmt.push_str(CString::init_unsafe("STACK TRACE:\n").as_slice(),
-                 &fmt_overflow);
-
-    constexpr u64 N_LINE_INFO = 8;
-    elf_debug_line::DebugLine::LineInfo line_info_mem[N_LINE_INFO];
-    List<elf_debug_line::DebugLine::LineInfo> line_infos =
-        List<elf_debug_line::DebugLine::LineInfo>::init(
-            SliceMut<elf_debug_line::DebugLine::LineInfo>::init_unsafe(
-                line_info_mem, N_LINE_INFO));
-
-    for (u64 i = 0; i < Backtrace::LEN; i++) {
-        u64 const pc = bt->program_counters[i];
-
-        if (pc == 0) {
-            break;
-        }
-        line_infos.reset();
-        elf_debug_line::DebugLine::GetLineInfosStatus const gl_status =
-            ZX_ELF_DEBUG_LINE_.get_line_infos(pc, &line_infos);
-
-        switch (gl_status) {
-        case elf_debug_line::DebugLine::GetLineInfosStatus::Ok: {
-            break;
-        }
-        case elf_debug_line::DebugLine::GetLineInfosStatus::OutOfCapacity: {
-            // don't matter if it truncated, it will be obvious from seeing the
-            // trace as it won't contain `main`.
-            break;
-        }
-        case elf_debug_line::DebugLine::GetLineInfosStatus::NotFound: {
-            assert(line_infos.n_written() == 0);
-            fmt.push_str(CString::init_unsafe("-??\n").as_slice(),
-                         &fmt_overflow);
-            break;
-        }
-        default: {
-            panic();
-        }
-        }
-
-        for (u64 j = 0; j < line_infos.n_written(); j++) {
-            elf_debug_line::DebugLine::LineInfo const line_info =
-                line_infos.written().read_unsafe(j);
-            fmt.push_char('-', &fmt_overflow);
-            if (line_infos.n_written() > 1) {
-                fmt.push_char('-', &fmt_overflow);
-            }
-            fmt.push_str(line_info.file_path.as_slice(), &fmt_overflow);
-            fmt.push_char(':', &fmt_overflow);
-            fmt.push_u64(line_info.line_no, &fmt_overflow);
-            fmt.push_char(':', &fmt_overflow);
-            fmt.push_u64(line_info.column_no, &fmt_overflow);
-            fmt.push_char('\n', &fmt_overflow);
-        }
-    }
-
-    assert(!fmt_overflow);
-
-    u64 n_written = 0;
-    assert(sys::WriteStatus::Ok == sys::write(nullptr, sys::STDERR,
-                                              fmt.written().ptr(),
-                                              fmt.n_written(), &n_written));
-    assert(n_written == fmt.n_written());
-}
-
-#endif // ifdef ZX_DEBUG_INFO
 
 } // namespace elf
 

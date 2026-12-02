@@ -150,9 +150,9 @@ struct DebugLine {
     //
     // Lifetimes of paths might be tied to debug_line_str data too.
     inline static Status
-    parse_filepaths(Backtrace *_Nullable err_bt, Alloc *alloc, Alloc *tmp_alloc,
-                    Slice<u8> debug_line_str, Cursor *input,
-                    List<CString> *file_paths, Slice<u16> *out) {
+    parse_filepaths_(Backtrace *_Nullable err_bt, Alloc *alloc,
+                     Alloc *tmp_alloc, Slice<u8> debug_line_str, Cursor *input,
+                     List<CString> *file_paths, Slice<u16> *out) {
         if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
             file_paths == nullptr || out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -784,8 +784,8 @@ struct DebugLine {
         return Status::Ok;
     }
 
-    inline static Status run_instructions(Backtrace *_Nullable err_bt,
-                                          RunArgs args) {
+    inline static Status run_instructions_(Backtrace *_Nullable err_bt,
+                                           RunArgs args) {
         if (args.input == nullptr || args.rows == nullptr ||
             args.sequences == nullptr || args.sequence_ends == nullptr)
             [[unlikely]] {
@@ -1065,13 +1065,13 @@ struct DebugLine {
         return Status::Ok;
     }
 
-    inline static Status parse_compilation_unit(Backtrace *_Nullable err_bt,
-                                                Alloc *alloc, Alloc *tmp_alloc,
-                                                Slice<u8> debug_line_str,
-                                                Cursor *input, List<Row> *rows,
-                                                List<Sequence> *sequences,
-                                                List<u32> *sequence_ends,
-                                                List<CString> *file_paths) {
+    inline static Status parse_compilation_unit_(Backtrace *_Nullable err_bt,
+                                                 Alloc *alloc, Alloc *tmp_alloc,
+                                                 Slice<u8> debug_line_str,
+                                                 Cursor *input, List<Row> *rows,
+                                                 List<Sequence> *sequences,
+                                                 List<u32> *sequence_ends,
+                                                 List<CString> *file_paths) {
         if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
             rows == nullptr || sequences == nullptr ||
             sequence_ends == nullptr || file_paths == nullptr) [[unlikely]] {
@@ -1220,9 +1220,9 @@ struct DebugLine {
         }
 
         Slice<u16> file_path_map;
-        if (Status::Ok != parse_filepaths(err_bt, alloc, tmp_alloc,
-                                          debug_line_str, input, file_paths,
-                                          &file_path_map)) [[unlikely]] {
+        if (Status::Ok != parse_filepaths_(err_bt, alloc, tmp_alloc,
+                                           debug_line_str, input, file_paths,
+                                           &file_path_map)) [[unlikely]] {
             return Status::Fail;
         }
 
@@ -1246,7 +1246,7 @@ struct DebugLine {
             .minimum_instruction_length = minimum_instruction_length,
             .expected_unit_end_offset = expected_unit_end_offset,
         };
-        if (Status::Ok != run_instructions(err_bt, run_args)) [[unlikely]] {
+        if (Status::Ok != run_instructions_(err_bt, run_args)) [[unlikely]] {
             return Status::Fail;
         }
 
@@ -1342,7 +1342,7 @@ struct DebugLine {
 
         // iterate over compilation units
         while (!input.is_finished()) {
-            if (Status::Ok != parse_compilation_unit(
+            if (Status::Ok != parse_compilation_unit_(
                                   err_bt, alloc, tmp_alloc, debug_line_str,
                                   &input, &rows, &sequences, &sequence_ends,
                                   &file_paths)) [[unlikely]] {
