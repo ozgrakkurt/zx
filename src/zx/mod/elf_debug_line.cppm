@@ -671,113 +671,79 @@ struct DebugLine {
         }
     };
 
-    inline static Status flush_pending_rows_(Backtrace *_Nullable err_bt,
-                                             RunArgs args, u64 last_pc_end) {
-        if (args.rows == nullptr || args.row_infos == nullptr ||
-            pending_rows == nullptr) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
-        Slice<PendingRow> pending = args.pending_rows->written();
-        u64 const n = pending.len();
-        for (u64 i = 0; i < n; i++) {
-            PendingRow const pending_row = pending.read_unsafe(i);
-            u64 row_pc_end = last_pc_end;
-            if (i + 1 < n) {
-                row_pc_end = pending.read_unsafe(i + 1).pc_begin;
-            }
-
-            Row const row = Row{
-                .pc_begin = pending_row.pc_begin,
-                .pc_end = row_pc_end,
-            };
-            if (ListPushStatus::Ok != args.rows->push(err_bt, row))
-                [[unlikely]] {
-                return Status::Fail;
-            }
-            if (ListPushStatus::Ok !=
-                args.row_infos->push(err_bt, pending_row.info)) [[unlikely]] {
-                return Status::Fail;
-            }
-        }
-
-        args.pending_rows->reset();
-        return Status::Ok;
-    }
-
     inline static Status push_row_(Backtrace *_Nullable err_bt, RunArgs args,
-                                   RunState state,
-                                   List<PendingRow> *pending_rows) {
-        if (args.file_path_map.ptr() == nullptr || pending_rows == nullptr)
-            [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
+                                   RunState *state) {
         u16 file_no = 0;
-        if (SliceStatus::Ok != args.file_path_map.read(err_bt, state.file,
+        if (SliceStatus::Ok != args.file_path_map.read(err_bt, state->file,
                                                        &file_no)) [[unlikely]] {
             return Status::Fail;
         }
 
         RowInfo const info = RowInfo{
             .file_no = file_no,
-            .line_no = state.line,
-            .column_no = state.column,
+            .line_no = state->line,
+            .column_no = state->column,
         };
         PendingRow const pending_row = PendingRow{
-            .pc_begin = state.address,
+            .pc_begin = state->address,
             .info = info,
+            .is_valid = true,
         };
 
-        u64 const n = args.pending_rows->n_written();
-        if (n > 0) {
-            PendingRow const prev =
-                args.pending_rows->written().read_unsafe(sub_unsafe_u64(n, 1));
-            if (prev.pc_begin > pending_row.pc_begin) [[unlikely]] {
+        if (state->pending_row.is_valid) {
+            // don't allow inverted range row. this should never happen.
+            if (state->pending_row.pc_begin > pending_row.pc_begin)
+                [[unlikely]] {
                 Backtrace::collect(err_bt);
                 return Status::Fail;
             }
-        }
 
-        if (args.pending_rows->is_full()) {
-            if (Status::Ok !=
-                flush_pending_rows_(err_bt, args, pending_row.pc_begin))
+            Row const row = Row{
+                .pc_begin = state->pending_row.pc_begin,
+                .pc_end = pending_row.pc_begin,
+            };
+            if (ListPushStatus::Ok != args.rows->push(err_bt, row))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+            if (ListPushStatus::Ok !=
+                args.row_infos->push(err_bt, state->pending_row.info))
                 [[unlikely]] {
                 return Status::Fail;
             }
         }
 
-        if (ListPushStatus::Ok != args.pending_rows->push(err_bt, pending_row))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
+        state->pending_row = pending_row;
         return Status::Ok;
     }
 
     inline static Status end_sequence_(Backtrace *_Nullable err_bt,
                                        RunArgs args, RunState *state) {
-        u64 const n = args.pending_rows->n_written();
-        if (n == 0) {
+        if (!state->pending_row.is_valid) {
             return Status::Ok;
         }
 
-        PendingRow const last = args.pending_rows->written().read_last_unsafe();
-
-        bool overflow = false;
-        u64 const min_pc_end = add_u64(last.pc_begin, 1, &overflow);
-        if (overflow) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-        if (min_pc_end > pc_end) [[unlikely]] {
+        // don't allow inverted range row. this should never happen.
+        if (state->pending_row.pc_begin > state->address) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
         }
 
-        return flush_pending_rows_(err_bt, args, pc_end);
+        Row const row = Row{
+            .pc_begin = state->pending_row.pc_begin,
+            .pc_end = state->address,
+        };
+        if (ListPushStatus::Ok != args.rows->push(err_bt, row)) [[unlikely]] {
+            return Status::Fail;
+        }
+        if (ListPushStatus::Ok !=
+            args.row_infos->push(err_bt, state->pending_row.info))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+
+        state->pending_row.is_valid = false;
+        return Status::Ok;
     }
 
     inline static Status run_instructions_(Backtrace *_Nullable err_bt,
