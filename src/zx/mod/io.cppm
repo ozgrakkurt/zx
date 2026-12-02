@@ -183,7 +183,6 @@ enum class [[nodiscard]] WriteFileStatus : u8_c {
     UnexpectedErr,
     OpenFail,
     WriteFail,
-    AlreadyExists,
     PermissionDenied,
     CloseFail,
 };
@@ -191,13 +190,11 @@ enum class [[nodiscard]] WriteFileStatus : u8_c {
 inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
                                   Slice<u8> buf) {
     i32 fd = -1;
-    sys::OpenStatus const open_status = sys::open(
-        err_bt, path.ptr(), sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL,
-        sys::S_IWUSR | sys::S_IRUSR, &fd);
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(),
+                  sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC, 0666, &fd);
     if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
-        if (open_status == sys::OpenStatus::EExist) {
-            return WriteFileStatus::AlreadyExists;
-        } else if (open_status == sys::OpenStatus::EAcces) {
+        if (open_status == sys::OpenStatus::EAcces) {
             return WriteFileStatus::PermissionDenied;
         } else {
             return WriteFileStatus::OpenFail;
