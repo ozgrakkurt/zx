@@ -94,10 +94,6 @@ static void print_raw_trace_(Backtrace const *trace) {
 
     for (u64 i = 0; i < Backtrace::LEN; i++) {
         u64 const pc = trace->program_counters[i];
-        if (pc == 0) {
-            break;
-        }
-
         fmt.push_char('-', &overflow);
         fmt.push_u64_hex(pc, &overflow);
         fmt.push_char('\n', &overflow);
@@ -134,17 +130,14 @@ print_trace_with_line_info_(Backtrace const *trace,
 
     for (u64 i = 0; i < Backtrace::LEN; i++) {
         u64 const pc = trace->program_counters[i];
-        if (pc == 0) {
-            break;
-        }
 
         fmt.push_char('-', &overflow);
         fmt.push_u64_hex(pc, &overflow);
         fmt.push_char('-', &overflow);
 
         elf_debug_line::DebugLine::LineInfo line_info;
-        if (elf_debug_line::Status::Ok ==
-            debug_line->get_line_info(nullptr, pc, &line_info)) {
+        if (pc != 0 && elf_debug_line::Status::Ok ==
+                           debug_line->get_line_info(nullptr, pc, &line_info)) {
             fmt.push_str(line_info.file_path.as_slice(), &overflow);
             fmt.push_char(':', &overflow);
             fmt.push_u64(line_info.line_no, &overflow);
