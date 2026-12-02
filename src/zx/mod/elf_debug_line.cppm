@@ -1,11 +1,9 @@
 export module zx:elf_debug_line;
 import :backtrace;
 import :def;
-import :assert;
 import :arith;
 import :slice;
 import :alloc;
-import :panic;
 import :leb128;
 import :cursor;
 import :list;
@@ -63,11 +61,33 @@ inline Status read_uleb128(Backtrace *_Nullable err_bt, Cursor *input,
     Slice<u8> buf = input->buf();
 
     if (leb128::DecodeStatus::Ok !=
-        leb128::decode_u64(err_bt, buf, &offset, out)) {
+        leb128::decode_u64(err_bt, buf, &offset, out)) [[unlikely]] {
         return Status::Fail;
     }
 
-    if (Cursor::Status::Ok != input->seek(err_bt, offset)) {
+    if (Cursor::Status::Ok != input->seek(err_bt, offset)) [[unlikely]] {
+        return Status::Fail;
+    }
+
+    return Status::Ok;
+}
+
+inline Status read_sleb128(Backtrace *_Nullable err_bt, Cursor *input,
+                           i64 *out) {
+    if (input == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::Fail;
+    }
+
+    u64 offset = input->offset();
+    Slice<u8> buf = input->buf();
+
+    if (leb128::DecodeStatus::Ok !=
+        leb128::decode_i64(err_bt, buf, &offset, out)) [[unlikely]] {
+        return Status::Fail;
+    }
+
+    if (Cursor::Status::Ok != input->seek(err_bt, offset)) [[unlikely]] {
         return Status::Fail;
     }
 
@@ -128,14 +148,17 @@ struct DebugLine {
     // go into the global `file_paths` list.
     //
     // Lifetimes of paths might be tied to debug_line_str data too.
-    inline static Status parse_filepaths_panic_(Backtrace *_Nullable err_bt,
-                                                Alloc *alloc, Alloc *tmp_alloc,
-                                                Slice<u8> debug_line_str,
-                                                Cursor *input,
-                                                List<CString> *file_paths,
-                                                Slice<u16> *out) {
+    inline static Status
+    parse_filepaths(Backtrace *_Nullable err_bt, Alloc *alloc, Alloc *tmp_alloc,
+                    Slice<u8> debug_line_str, Cursor *input,
+                    List<CString> *file_paths, Slice<u16> *out) {
         if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
             file_paths == nullptr || out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        if (alloc == tmp_alloc) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
         }
@@ -250,7 +273,7 @@ struct DebugLine {
             // Rest of the paths should be relative.
             //
             // read_unsafe(0) is safe because we don't allow empty paths at all.
-            if (direcotry_paths.read_unsafe(i).read_unsafe(0) == '/')
+            if (directory_paths.read_unsafe(i).read_unsafe(0) == '/')
                 [[unlikely]] {
                 Backtrace::collect(err_bt);
                 return Status::Fail;
@@ -438,12 +461,13 @@ struct DebugLine {
                     }
                 }
 
-                if (offset >= debug_line_str.len()) {
+                if (offset >= debug_line_str.len()) [[unlikely]] {
                     Backtrace::collect(err_bt);
                     return Status::Fail;
                 }
                 u8 const *start = nullptr;
-                if (SliceStatus::Ok != debug_line_str.offset(err_bt, offset))
+                if (SliceStatus::Ok !=
+                    debug_line_str.offset(err_bt, offset, &start))
                     [[unlikely]] {
                     return Status::Fail;
                 }
@@ -465,7 +489,8 @@ struct DebugLine {
 
                 // sanity check
                 if (path_cstr.len() != len) [[unlikely]] {
-                    Backtrace::collect(err_bt) : return Status::Fail;
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
                 }
 
                 Slice<u8> path = path_cstr.as_slice();
@@ -583,17 +608,18 @@ struct DebugLine {
                         file_paths->push(err_bt, abs_file_path)) [[unlikely]] {
                         return Status::Fail;
                     }
-                    u8 const global_idx = u64_to_u64(w_idx, &overflow);
+                    u16 const new_global_idx = u64_to_u16(w_idx, &overflow);
                     if (overflow) [[unlikely]] {
                         Backtrace::collect(err_bt);
                         return Status::Fail;
                     }
-                    file_path_map.write_unsafe(file_name_index, global_idx);
+                    file_path_map.write_unsafe(file_name_index, new_global_idx);
                 }
             }
         }
 
-        return file_path_map.as_const();
+        *out = file_path_map.as_const();
+        return Status::Ok;
     }
 
     struct RunArgs {
@@ -625,10 +651,19 @@ struct DebugLine {
         }
     };
 
-    inline static void push_row_panic_(RunArgs args, RunState state) {
+    inline static Status push_row_(Backtrace *_Nullable err_bt, RunArgs args,
+                                   RunState state) {
+        if (args.file_path_map.ptr() == nullptr || args.rows == nullptr)
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         u16 file_no = 0;
-        assert(SliceStatus::Ok ==
-               args.file_path_map.read(nullptr, state.file, &file_no));
+        if (SliceStatus::Ok != args.file_path_map.read(err_bt, state.file,
+                                                       &file_no)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         Row const row = Row{
             .pc = state.address,
@@ -636,72 +671,127 @@ struct DebugLine {
             .line_no = state.line,
             .file_no = file_no,
         };
-        assert(ListPushStatus::Ok == args.rows->push(nullptr, row));
+        if (ListPushStatus::Ok != args.rows->push(err_bt, row)) [[unlikely]] {
+            return Status::Fail;
+        }
+
+        return Status::Ok;
     }
 
-    inline static void end_sequence_panic_(RunArgs args, u64 pc_end) {
+    inline static Status end_sequence_(Backtrace *_Nullable err_bt,
+                                       RunArgs args, u64 pc_end) {
+        if (args.rows == nullptr || args.sequences == nullptr ||
+            args.sequence_ends == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         bool overflow = false;
 
         u64 const sequence_index = args.sequences->n_written();
 
         u32 const rows_end = u64_to_u32(args.rows->n_written(), &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u32 rows_start = 0;
         if (sequence_index > 0) {
             u64 const before_index = sub_unsafe_u64(sequence_index, 1);
-            assert(SliceStatus::Ok == args.sequence_ends->written().read(
-                                          nullptr, before_index, &rows_start));
+            if (SliceStatus::Ok != args.sequence_ends->written().read(
+                                       err_bt, before_index, &rows_start))
+                [[unlikely]] {
+                return Status::Fail;
+            }
         }
 
         // ignore if empty
         if (rows_start == rows_end) {
-            return;
+            return Status::Ok;
         }
 
-        assert(rows_end > rows_start);
+        if (rows_end <= rows_start) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        // assert row pc in this sequence are strictly increasing
+        // row pc in this sequence should be non-decreasing
         {
             u64 prev_pc = 0;
             for (u64 i = rows_start; i < rows_end; i++) {
                 Row row;
-                assert(SliceStatus::Ok ==
-                       args.rows->written().read(nullptr, i, &row));
+                if (SliceStatus::Ok !=
+                    args.rows->written().read(err_bt, i, &row)) [[unlikely]] {
+                    return Status::Fail;
+                }
 
-                assert(prev_pc <= row.pc);
+                if (prev_pc > row.pc) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
 
                 prev_pc = row.pc;
             }
         }
 
         Row begin_row;
-        assert(SliceStatus::Ok ==
-               args.rows->written().read(nullptr, rows_start, &begin_row));
+        if (SliceStatus::Ok !=
+            args.rows->written().read(err_bt, rows_start, &begin_row))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         u64 const last_row_index = sub_u64(rows_end, 1, &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         Row last_row;
-        assert(SliceStatus::Ok ==
-               args.rows->written().read(nullptr, last_row_index, &last_row));
+        if (SliceStatus::Ok !=
+            args.rows->written().read(err_bt, last_row_index, &last_row))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         u64 const pc_begin = begin_row.pc;
         u64 const min_pc_end = add_u64(last_row.pc, 1, &overflow);
-        assert(!overflow);
-        assert(min_pc_end <= pc_end);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+        if (min_pc_end > pc_end) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        assert(ListPushStatus::Ok ==
-               args.sequences->push(nullptr, Sequence{
-                                                 .pc_begin = pc_begin,
-                                                 .pc_end = pc_end,
-                                             }));
+        Sequence const sequence = Sequence{
+            .pc_begin = pc_begin,
+            .pc_end = pc_end,
+        };
+        if (ListPushStatus::Ok != args.sequences->push(err_bt, sequence))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
-        assert(ListPushStatus::Ok ==
-               args.sequence_ends->push(nullptr, rows_end));
+        if (ListPushStatus::Ok != args.sequence_ends->push(err_bt, rows_end))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+
+        return Status::Ok;
     }
 
-    inline static void run_instructions_panic_(RunArgs args) {
+    inline static Status run_instructions(Backtrace *_Nullable err_bt,
+                                          RunArgs args) {
+        if (args.input == nullptr || args.rows == nullptr ||
+            args.sequences == nullptr || args.sequence_ends == nullptr)
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         RunState state = RunState::init();
 
         bool overflow = false;
@@ -719,52 +809,75 @@ struct DebugLine {
             end_sequence = false;
 
             u8 opcode = 0;
-            assert(Cursor::Status::Ok ==
-                   args.input->read<u8>(nullptr, &opcode));
+            if (Cursor::Status::Ok != args.input->read<u8>(err_bt, &opcode))
+                [[unlikely]] {
+                return Status::Fail;
+            }
 
             switch (opcode) {
             case DW_LNS_copy: {
-                push_row_panic_(args, state);
+                if (Status::Ok != push_row_(err_bt, args, state)) [[unlikely]] {
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_advance_pc: {
                 u64 operand = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       args.input->read_uleb128(nullptr, &operand));
+                if (Status::Ok != read_uleb128(err_bt, args.input, &operand))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
-                state.address = add_u64(state.address,
-                                        mul_u64(args.minimum_instruction_length,
-                                                operand, &overflow),
-                                        &overflow);
-                assert(!overflow);
+                u64 const operation_advance = mul_u64(
+                    args.minimum_instruction_length, operand, &overflow);
+                state.address =
+                    add_u64(state.address, operation_advance, &overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_advance_line: {
                 i64 operand = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       args.input->read_sleb128(nullptr, &operand));
+                if (Status::Ok != read_sleb128(err_bt, args.input, &operand))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
                 i64 const l = add_i64(operand, state.line, &overflow);
-                assert(!overflow);
                 state.line = i64_to_u16(l, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_set_file: {
                 u64 operand = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       args.input->read_uleb128(nullptr, &operand));
+                if (Status::Ok != read_uleb128(err_bt, args.input, &operand))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 state.file = u64_to_u16(operand, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_set_column: {
                 u64 operand = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       args.input->read_uleb128(nullptr, &operand));
+                if (Status::Ok != read_uleb128(err_bt, args.input, &operand))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 state.column = u64_to_u16(operand, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_negate_stmt: {
@@ -780,19 +893,27 @@ struct DebugLine {
                     sub_u8(u8{255}, args.opcode_base, &overflow);
                 u64 const operation_advance =
                     div_u8(adjusted_opcode, args.line_range, &overflow);
-                state.address = add_u64(state.address,
-                                        mul_u64(args.minimum_instruction_length,
-                                                operation_advance, &overflow),
-                                        &overflow);
-                assert(!overflow);
+                u64 const advance = mul_u64(args.minimum_instruction_length,
+                                            operation_advance, &overflow);
+                state.address = add_u64(state.address, advance, &overflow);
+
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_fixed_advance_pc: {
                 u16 param = 0;
-                assert(Cursor::Status::Ok ==
-                       args.input->read<u16>(nullptr, &param));
+                if (Cursor::Status::Ok != args.input->read<u16>(err_bt, &param))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
                 state.address = add_u64(state.address, param, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
                 break;
             }
             case DW_LNS_set_prologue_end: {
@@ -804,189 +925,315 @@ struct DebugLine {
                 break;
             }
             case DW_LNS_set_isa: {
-                // shouldn't happen
-                //
-                // If want to change this to ignoring this opcode:
-                // - Add code to actually skip the leb128 operand so it doesn't
-                //   misalign the input stream.
-                panic();
-                break;
+                // Unsupported. If we want to ignore this opcode we also need
+                // to skip its leb128 operand so we don't misalign the input
+                // stream.
+                Backtrace::collect(err_bt);
+                return Status::Fail;
             }
             case 0: {
                 u64 len = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       args.input->read_uleb128(nullptr, &len));
+                if (Status::Ok != read_uleb128(err_bt, args.input, &len))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 u64 const exit_offset =
                     add_u64(args.input->offset(), len, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
 
                 u8 extended_opcode = 0;
-                assert(Cursor::Status::Ok ==
-                       args.input->read<u8>(nullptr, &extended_opcode));
+                if (Cursor::Status::Ok !=
+                    args.input->read<u8>(err_bt, &extended_opcode))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 switch (extended_opcode) {
                 case DW_LNE_end_sequence: {
-                    end_sequence_panic_(args, state.address);
+                    if (Status::Ok !=
+                        end_sequence_(err_bt, args, state.address))
+                        [[unlikely]] {
+                        return Status::Fail;
+                    }
                     state = RunState::init();
                     end_sequence = true;
                     break;
                 }
                 case DW_LNE_set_address: {
                     u64 new_addr = 0;
-                    assert(Cursor::Status::Ok ==
-                           args.input->read<u64>(nullptr, &new_addr));
+                    if (Cursor::Status::Ok !=
+                        args.input->read<u64>(err_bt, &new_addr)) [[unlikely]] {
+                        return Status::Fail;
+                    }
 
                     state.address = new_addr;
 
                     break;
-                };
+                }
                 case DW_LNE_set_discriminator: {
                     u64 operand = 0;
-                    assert(leb128::DecodeStatus::Ok ==
-                           args.input->read_uleb128(nullptr, &operand));
+                    if (Status::Ok != read_uleb128(err_bt, args.input,
+                                                   &operand)) [[unlikely]] {
+                        return Status::Fail;
+                    }
 
                     (void)operand;
                     break;
-                };
+                }
                 case DW_LNE_reserved_: {
-                    panic();
-                    break;
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
                 }
                 default: {
-                    panic();
-                    break;
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
                 }
                 }
 
-                assert(args.input->offset() == exit_offset);
-                // Not 100% sure about the assert above, if that fails then
-                // uncomment the line below and comment the assert line.
+                if (args.input->offset() != exit_offset) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+                // Not 100% sure about the check above, if that fails then
+                // implement the check below (without panic) and comment the
+                // above check.
                 //
-                // The assert should probably fine as long as we don't
+                // The check should probably fine as long as we don't
                 // allow/ignore instructions that we don't know of by removing
-                // the panic in the default arm of the switch statement.
+                // the check in the default arm of the above switch statement.
                 //
                 // assert(Cursor::Status::Ok == args.input->seek(exit_offset));
+
                 break;
             }
             default: {
-                assert(opcode >= args.opcode_base);
+                if (opcode < args.opcode_base) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
 
                 u8 const adjusted_opcode =
                     sub_u8(opcode, args.opcode_base, &overflow);
+
                 u64 const operation_advance =
                     div_u8(adjusted_opcode, args.line_range, &overflow);
-                state.address = add_u64(state.address,
-                                        mul_u64(args.minimum_instruction_length,
-                                                operation_advance, &overflow),
-                                        &overflow);
+
+                u64 const advance = mul_u64(args.minimum_instruction_length,
+                                            operation_advance, &overflow);
+
+                state.address = add_u64(state.address, advance, &overflow);
 
                 i32 const line_increment =
                     add_i32(args.line_base,
                             mod_u8(adjusted_opcode, args.line_range, &overflow),
                             &overflow);
-                state.line = i32_to_u16(
-                    add_i32(state.line, line_increment, &overflow), &overflow);
-                assert(!overflow);
+                i32 const new_line =
+                    add_i32(state.line, line_increment, &overflow);
 
-                push_row_panic_(args, state);
+                state.line = i32_to_u16(new_line, &overflow);
+
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+
+                if (Status::Ok != push_row_(err_bt, args, state)) [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 break;
             }
             }
         }
 
-        assert(end_sequence);
-        assert(args.sequence_ends->n_written() == args.sequences->n_written());
+        if (!end_sequence) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        if (args.sequence_ends->n_written() != args.sequences->n_written())
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        return Status::Ok;
     }
 
-    inline static void parse_compilation_unit_panic_(
-        Alloc *alloc, Alloc *tmp_alloc, Slice<u8> debug_line_str, Cursor *input,
-        List<Row> *rows, List<Sequence> *sequences, List<u32> *sequence_ends,
-        List<CString> *file_paths) {
-        assert(alloc != tmp_alloc);
+    inline static Status parse_compilation_unit(Backtrace *_Nullable err_bt,
+                                                Alloc *alloc, Alloc *tmp_alloc,
+                                                Slice<u8> debug_line_str,
+                                                Cursor *input, List<Row> *rows,
+                                                List<Sequence> *sequences,
+                                                List<u32> *sequence_ends,
+                                                List<CString> *file_paths) {
+        if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
+            rows == nullptr || sequences == nullptr ||
+            sequence_ends == nullptr || file_paths == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        if (alloc == tmp_alloc) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         bool overflow = false;
 
         u64 const tmp_alloc_initial_offset = tmp_alloc->offset();
 
         u32 unit_length = 0;
-        assert(Cursor::Status::Ok == input->read<u32>(nullptr, &unit_length));
+        if (Cursor::Status::Ok != input->read<u32>(err_bt, &unit_length))
+            [[unlikely]] {
+            return Status::Fail;
+        }
         // this means DWARF 64bit version, we only support parsing the 32bit
         // version.
-        assert(unit_length != U32_MAX);
+        if (unit_length == U32_MAX) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
         u64 const expected_unit_end_offset =
             add_u64(input->offset(), unit_length, &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u16 version = 0;
-        assert(Cursor::Status::Ok == input->read<u16>(nullptr, &version));
-        assert(version == 5);
+        if (Cursor::Status::Ok != input->read<u16>(err_bt, &version))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+        if (version != 5) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u8 address_size = 0;
-        assert(Cursor::Status::Ok == input->read<u8>(nullptr, &address_size));
-        assert(address_size == 8);
+        if (Cursor::Status::Ok != input->read<u8>(err_bt, &address_size))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+        if (address_size != 8) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u8 segment_selector_size = 0;
-        assert(Cursor::Status::Ok ==
-               input->read<u8>(nullptr, &segment_selector_size));
-        assert(segment_selector_size == 0);
+        if (Cursor::Status::Ok !=
+            input->read<u8>(err_bt, &segment_selector_size)) [[unlikely]] {
+            return Status::Fail;
+        }
+        if (segment_selector_size != 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u32 header_length = 0;
-        assert(Cursor::Status::Ok == input->read<u32>(nullptr, &header_length));
+        if (Cursor::Status::Ok != input->read<u32>(err_bt, &header_length))
+            [[unlikely]] {
+            return Status::Fail;
+        }
         // We don't support 64bit dwarf format. Only 32bit is supported.
-        assert(header_length != U32_MAX);
+        if (header_length == U32_MAX) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u64 const expected_instructions_start_offset =
             add_u64(input->offset(), header_length, &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u8 minimum_instruction_length = 0;
-        assert(Cursor::Status::Ok ==
-               input->read<u8>(nullptr, &minimum_instruction_length));
+        if (Cursor::Status::Ok !=
+            input->read<u8>(err_bt, &minimum_instruction_length)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         u8 maximum_operations_per_instruction = 0;
-        assert(Cursor::Status::Ok ==
-               input->read<u8>(nullptr, &maximum_operations_per_instruction));
+        if (Cursor::Status::Ok !=
+            input->read<u8>(err_bt, &maximum_operations_per_instruction))
+            [[unlikely]] {
+            return Status::Fail;
+        }
         // We are not on a VLIW architecture.
-        assert(maximum_operations_per_instruction == 1);
+        if (maximum_operations_per_instruction != 1) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         // unused, we don't care about breakpoints since we are not implementing
         // a debugger.
         {
             u8 default_is_stmt = 0;
-            assert(Cursor::Status::Ok ==
-                   input->read<u8>(nullptr, &default_is_stmt));
+            if (Cursor::Status::Ok != input->read<u8>(err_bt, &default_is_stmt))
+                [[unlikely]] {
+                return Status::Fail;
+            }
             (void)default_is_stmt;
         }
 
         i8 line_base = 0;
-        assert(Cursor::Status::Ok == input->read<i8>(nullptr, &line_base));
+        if (Cursor::Status::Ok != input->read<i8>(err_bt, &line_base))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         u8 line_range = 0;
-        assert(Cursor::Status::Ok == input->read<u8>(nullptr, &line_range));
-        assert(line_range > 0);
+        if (Cursor::Status::Ok != input->read<u8>(err_bt, &line_range))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+        if (line_range == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         u8 opcode_base = 0;
-        assert(Cursor::Status::Ok == input->read<u8>(nullptr, &opcode_base));
+        if (Cursor::Status::Ok != input->read<u8>(err_bt, &opcode_base))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         // unused, we will error if we encounter an unknown opcode
         overflow = false;
         u8 const num_standard_opcodes = sub_u8(opcode_base, 1, &overflow);
-        assert(!overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        assert(Cursor::Status::Ok ==
-               input->skip(nullptr, num_standard_opcodes * sizeof(u8)));
+        if (Cursor::Status::Ok !=
+            input->skip(err_bt, num_standard_opcodes * sizeof(u8)))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
-        Slice<u16> file_path_map = parse_filepaths_panic_(
-            alloc, tmp_alloc, debug_line_str, input, file_paths);
+        Slice<u16> file_path_map;
+        if (Status::Ok != parse_filepaths(err_bt, alloc, tmp_alloc,
+                                          debug_line_str, input, file_paths,
+                                          &file_path_map)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         // parsing file paths should have consumed the right number of bytes at
         // this point.
-        assert(input->offset() == expected_instructions_start_offset);
+        if (input->offset() != expected_instructions_start_offset)
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        run_instructions_panic_(RunArgs{
+        RunArgs const run_args = RunArgs{
             .input = input,
             .rows = rows,
             .sequences = sequences,
@@ -997,95 +1244,159 @@ struct DebugLine {
             .opcode_base = opcode_base,
             .minimum_instruction_length = minimum_instruction_length,
             .expected_unit_end_offset = expected_unit_end_offset,
-        });
+        };
+        if (Status::Ok != run_instructions(err_bt, run_args)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         // we should have reached the unit end by now.
-        assert(input->offset() == expected_unit_end_offset);
+        if (input->offset() != expected_unit_end_offset) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
-        assert(AllocResizeStatus::Ok ==
-               tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
+        if (AllocResizeStatus::Ok !=
+            tmp_alloc->resize(err_bt, tmp_alloc_initial_offset)) [[unlikely]] {
+            return Status::Fail;
+        }
+
+        return Status::Ok;
     }
 
     template <typename T>
-    inline static List<T> make_tmp_list_panic_(Alloc *tmp_alloc, u64 len) {
+    inline static Status make_tmp_list_(Backtrace *_Nullable err_bt,
+                                        Alloc *tmp_alloc, u64 len,
+                                        List<T> *out) {
+        if (tmp_alloc == nullptr || out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         SliceMut<T> mem;
-        assert(AllocStatus::Ok == tmp_alloc->alloc<T>(nullptr, len, &mem));
-        return List<T>::init(mem);
+        if (AllocStatus::Ok != tmp_alloc->alloc<T>(err_bt, len, &mem))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+        *out = List<T>::init(mem);
+        return Status::Ok;
     }
 
-    inline static DebugLine init_panic(Alloc *alloc, Alloc *tmp_alloc,
-                                       Slice<u8> input_bytes,
-                                       Slice<u8> debug_line_str) {
-        assert(alloc != nullptr);
-        assert(tmp_alloc != nullptr);
-        assert(alloc != tmp_alloc);
+    inline static Status init(Backtrace *_Nullable err_bt, Alloc *alloc,
+                              Alloc *tmp_alloc, Slice<u8> input_bytes,
+                              Slice<u8> debug_line_str, DebugLine *out) {
+        if (alloc == nullptr || tmp_alloc == nullptr || out == nullptr)
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        if (alloc == tmp_alloc) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         if (input_bytes.len() == 0) {
-            return DebugLine{
+            *out = DebugLine{
                 .file_paths = Slice<CString>::init_dangling(),
                 .rows = Slice<Row>::init_dangling(),
                 .sequences = Slice<Sequence>::init_dangling(),
                 .sequence_ends = Slice<u32>::init_dangling(),
             };
+            return Status::Ok;
         }
 
         u64 const tmp_alloc_initial_offset = tmp_alloc->offset();
 
         constexpr u64 max_num_files = 1024;
-        List<CString> file_paths =
-            make_tmp_list_panic_<CString>(tmp_alloc, max_num_files);
+        List<CString> file_paths;
+        if (Status::Ok != make_tmp_list_<CString>(err_bt, tmp_alloc,
+                                                  max_num_files, &file_paths))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         constexpr u64 max_num_sequences = u64{1} << 16;
-        List<Sequence> sequences =
-            make_tmp_list_panic_<Sequence>(tmp_alloc, max_num_sequences);
-        List<u32> sequence_ends =
-            make_tmp_list_panic_<u32>(tmp_alloc, max_num_sequences);
+        List<Sequence> sequences;
+        if (Status::Ok != make_tmp_list_<Sequence>(
+                              err_bt, tmp_alloc, max_num_sequences, &sequences))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+
+        List<u32> sequence_ends;
+        if (Status::Ok != make_tmp_list_<u32>(err_bt, tmp_alloc,
+                                              max_num_sequences,
+                                              &sequence_ends)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         constexpr u64 max_num_rows = u64{1} << 18;
-        List<Row> rows = make_tmp_list_panic_<Row>(tmp_alloc, max_num_rows);
+        List<Row> rows;
+        if (Status::Ok != make_tmp_list_<Row>(err_bt, tmp_alloc, max_num_rows,
+                                              &rows)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         Cursor input = Cursor::init(input_bytes);
 
         // iterate over compilation units
         while (!input.is_finished()) {
-            parse_compilation_unit_panic_(alloc, tmp_alloc, debug_line_str,
-                                          &input, &rows, &sequences,
-                                          &sequence_ends, &file_paths);
-            assert(sequences.n_written() == sequence_ends.n_written());
+            if (Status::Ok != parse_compilation_unit(
+                                  err_bt, alloc, tmp_alloc, debug_line_str,
+                                  &input, &rows, &sequences, &sequence_ends,
+                                  &file_paths)) [[unlikely]] {
+                return Status::Fail;
+            }
+            if (sequences.n_written() != sequence_ends.n_written())
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
         }
 
         // ## move parsed data to regular alloc since we will discard the tmp
         // alloc.
 
         SliceMut<CString> file_paths_out;
-        assert(AllocStatus::Ok ==
-               alloc->copy_from<CString>(nullptr, file_paths.written(),
-                                         &file_paths_out));
+        if (AllocStatus::Ok !=
+            alloc->copy_from<CString>(err_bt, file_paths.written(),
+                                      &file_paths_out)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         SliceMut<Sequence> sequences_out;
-        assert(AllocStatus::Ok ==
-               alloc->copy_from<Sequence>(nullptr, sequences.written(),
-                                          &sequences_out));
+        if (AllocStatus::Ok != alloc->copy_from<Sequence>(
+                                   err_bt, sequences.written(), &sequences_out))
+            [[unlikely]] {
+            return Status::Fail;
+        }
 
         SliceMut<u32> sequence_ends_out;
-        assert(AllocStatus::Ok == alloc->copy_from<u32>(nullptr,
-                                                        sequence_ends.written(),
-                                                        &sequence_ends_out));
+        if (AllocStatus::Ok !=
+            alloc->copy_from<u32>(err_bt, sequence_ends.written(),
+                                  &sequence_ends_out)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         SliceMut<Row> rows_out;
-        assert(AllocStatus::Ok ==
-               alloc->copy_from<Row>(nullptr, rows.written(), &rows_out));
+        if (AllocStatus::Ok != alloc->copy_from<Row>(err_bt, rows.written(),
+                                                     &rows_out)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         // discard tmp memory
-        assert(AllocResizeStatus::Ok ==
-               tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
+        if (AllocResizeStatus::Ok !=
+            tmp_alloc->resize(err_bt, tmp_alloc_initial_offset)) [[unlikely]] {
+            return Status::Fail;
+        }
 
-        return DebugLine{
+        *out = DebugLine{
+            .file_paths = file_paths_out.as_const(),
+            .rows = rows_out.as_const(),
             .sequences = sequences_out.as_const(),
             .sequence_ends = sequence_ends_out.as_const(),
-            .rows = rows_out.as_const(),
-            .file_paths = file_paths_out.as_const(),
         };
+        return Status::Ok;
     }
 
     struct LineInfo {
