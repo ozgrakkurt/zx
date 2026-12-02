@@ -2,10 +2,8 @@ module zx;
 
 namespace zx {
 
-namespace panic {
-
-[[noreturn]] void handler(Backtrace const *_Nullable err_trace,
-                          Backtrace const *panic_trace) {
+[[noreturn]] void panic_handler(Backtrace const *_Nullable err_trace,
+                                Backtrace const *panic_trace) {
     // read self binary
     // parse debug_line
 
@@ -15,7 +13,5 @@ namespace panic {
 
     // print panic_trace
 }
-
-} // namespace panic
 
 } // namespace zx

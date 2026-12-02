@@ -525,6 +525,12 @@ template <typename T> struct Slice {
         // This should be ok because overflow condition is checked in the init
         // method.
         u64 const byte_count = mul_unsafe_u64(this->m_len, sizeof(T));
+
+        if (byte_count == 0) {
+            *out = 0;
+            return SliceMemcmpStatus::Ok;
+        }
+
         *out = __builtin_memcmp((u8 const *)this->m_ptr,
                                 (u8 const *)other.m_ptr, byte_count);
         return SliceMemcmpStatus::Ok;
@@ -536,6 +542,11 @@ template <typename T> struct Slice {
         // This should be ok because overflow condition is checked in the init
         // method.
         u64 const byte_count = mul_unsafe_u64(this->m_len, sizeof(T));
+
+        if (byte_count == 0) {
+            return 0;
+        }
+
         return __builtin_memcmp((u8 const *)this->m_ptr,
                                 (u8 const *)other.m_ptr, byte_count);
     }
@@ -1042,6 +1053,12 @@ template <typename T> struct SliceMut {
         // This should be ok because overflow condition is checked in the init
         // method.
         u64 const byte_count = mul_unsafe_u64(this->m_len, sizeof(T));
+
+        if (byte_count == 0) {
+            *out = 0;
+            return SliceMemcmpStatus::Ok;
+        }
+
         *out = __builtin_memcmp((u8 const *)this->m_ptr,
                                 (u8 const *)other.m_ptr, byte_count);
         return SliceMemcmpStatus::Ok;
@@ -1053,6 +1070,11 @@ template <typename T> struct SliceMut {
         // This should be ok because overflow condition is checked in the init
         // method.
         u64 const byte_count = mul_unsafe_u64(this->m_len, sizeof(T));
+
+        if (byte_count == 0) {
+            return 0;
+        }
+
         return __builtin_memcmp((u8 const *)this->m_ptr,
                                 (u8 const *)other.m_ptr, byte_count);
     }
@@ -1123,6 +1145,11 @@ template <typename T> struct SliceMut {
     inline void memset(u8 byte) const {
         // safe since we check overflow in init func
         u64 const n_bytes = mul_unsafe_u64(this->m_len, sizeof(T));
+
+        if (n_bytes == 0) {
+            return;
+        }
+
         __builtin_memset(this->m_ptr, byte, n_bytes);
     }
 
@@ -1142,7 +1169,9 @@ template <typename T> struct SliceMut {
         // method.
         u64 const n_bytes = mul_unsafe_u64(this->m_len, sizeof(T));
 
-        __builtin_memcpy(this->m_ptr, other.m_ptr, n_bytes);
+        if (n_bytes > 0) {
+            __builtin_memcpy(this->m_ptr, other.m_ptr, n_bytes);
+        }
         return SliceMemcpyStatus::Ok;
     }
 
@@ -1154,7 +1183,9 @@ template <typename T> struct SliceMut {
         // method.
         u64 const n_bytes = mul_unsafe_u64(this->m_len, sizeof(T));
 
-        __builtin_memcpy(this->m_ptr, other.m_ptr, n_bytes);
+        if (n_bytes > 0) {
+            __builtin_memcpy(this->m_ptr, other.m_ptr, n_bytes);
+        }
     }
 };
 
