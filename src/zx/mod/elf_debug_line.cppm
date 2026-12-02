@@ -644,6 +644,8 @@ struct DebugLine {
         u16 column;
         u16 line;
         u16 file;
+        // This is to filter garbage-collected (by the linker) info rows out.
+        bool is_tombstone;
         // We need to have the next row in order to know the pc_end of current
         // row. We use this pending_row to buffer one row so we can flush it
         // when we get the next row. We also flush it when we high end_sequence
@@ -666,6 +668,7 @@ struct DebugLine {
                 .column = 0,
                 .line = 1,
                 .file = 1,
+                .is_tombstone = true,
                 .pending_row = pending_row,
             };
         }
@@ -673,6 +676,10 @@ struct DebugLine {
 
     inline static Status push_row_(Backtrace *_Nullable err_bt, RunArgs args,
                                    RunState *state) {
+        if (state->is_tombstone) {
+            return Status::Ok;
+        }
+
         u16 file_no = 0;
         if (SliceStatus::Ok != args.file_path_map.read(err_bt, state->file,
                                                        &file_no)) [[unlikely]] {
@@ -935,7 +942,13 @@ struct DebugLine {
                         return Status::Fail;
                     }
 
-                    state.address = new_addr;
+                    if (new_addr == 0 || new_addr == U64_MAX) {
+                        state.is_tombstone = true;
+                        state.address = 0;
+                    } else {
+                        state.is_tombstone = false;
+                        state.address = new_addr;
+                    }
 
                     break;
                 }

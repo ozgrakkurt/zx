@@ -57,6 +57,10 @@ struct Backtrace {
     }
 
     static inline void collect(Backtrace *_Nullable bt) {
+        if (bt == nullptr) {
+            return;
+        }
+
         collect_from(bt, get_fp_(), get_pc_());
     }
 
