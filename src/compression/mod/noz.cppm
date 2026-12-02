@@ -11,7 +11,7 @@ enum class [[nodiscard]] CompressBoundStatus : zx::u8_c {
     IntegerOverflow,
 };
 
-inline CompressBoundStatus compress_bound(zx::Backtrace *err_bt,
+inline CompressBoundStatus compress_bound(zx::Backtrace *_Nullable err_bt,
                                           zx::u64 input_size, zx::u64 *bound) {
     if (bound == nullptr) [[unlikely]] {
         zx::Backtrace::collect(err_bt);
@@ -45,7 +45,8 @@ enum class [[nodiscard]] CompressStatus : zx::u8_c {
     OutputTooShort,
 };
 
-inline CompressStatus compress(zx::Backtrace *err_bt, zx::Slice<zx::u8> input,
+inline CompressStatus compress(zx::Backtrace *_Nullable err_bt,
+                               zx::Slice<zx::u8> input,
                                zx::SliceMut<zx::u8> output,
                                zx::u64 *n_written) {
     if (n_written == nullptr) [[unlikely]] {
@@ -146,7 +147,7 @@ enum class [[nodiscard]] DecompressStatus : zx::u8_c {
     InputTooShort,
 };
 
-inline DecompressStatus decompress(zx::Backtrace *err_bt,
+inline DecompressStatus decompress(zx::Backtrace *_Nullable err_bt,
                                    zx::Slice<zx::u8> input,
                                    zx::SliceMut<zx::u8> output,
                                    zx::u64 *n_read) {
