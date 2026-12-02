@@ -1303,7 +1303,7 @@ struct DebugLine {
             }
         }
 
-        if (rows.written() != row_infos.written()) [[unlikely]] {
+        if (rows.n_written() != row_infos.n_written()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
         }
