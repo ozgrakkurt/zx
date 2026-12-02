@@ -26,8 +26,6 @@ extern "C" void zx_setup_sigaltstack_() {
 extern "C" void zx_setup_sigaltstack_() {}
 #endif // ifdef ZX_DEBUG_INFO
 
-// extern "C" u64 zx_spawn_thread_(u64 flags, u64 stack_ptr, u64 usr_fn, u64
-// usr_ctx);
 __asm__(".text\n"
         ".type zx_spawn_thread_, @function\n"
         ".global zx_spawn_thread_\n"
@@ -58,13 +56,13 @@ __asm__(".text\n"
         "retq\n\t"
         "1:\n\t"
         // child:
+        // mark the first frame by setting rbp to 0
+        "xorq %rbp, %rbp\n\t"
         // save these for calling user function later.
         // we are pushing 16 bytes here so we will keep the stack alignment for
         // setup call below.
         "pushq %rbx\n\t"
         "pushq %r9\n\t"
-        // mark the first frame by setting rbp to 0
-        "xorq %rbp, %rbp\n\t"
         // setup sigaltstack
         "callq zx_setup_sigaltstack_\n\t"
         // poping values to prep for calling user function, we pop 16 bytes so
