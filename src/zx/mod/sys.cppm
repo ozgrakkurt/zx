@@ -1284,6 +1284,7 @@ enum class [[nodiscard]] UnlinkAtStatus : u8_c {
     ERoFs,
     EBadF,
     EInval,
+    ENotEmpty,
 };
 
 inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
@@ -1353,6 +1354,10 @@ inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
         case EINVAL: {
             Backtrace::collect(err_bt);
             return UnlinkAtStatus::EInval;
+        }
+        case ENOTEMPTY: {
+            Backtrace::collect(err_bt);
+            return UnlinkAtStatus::ENotEmpty;
         }
         default: {
             Backtrace::collect(err_bt);
