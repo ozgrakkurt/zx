@@ -1,5 +1,6 @@
 export module zx:panic;
 import :backtrace;
+import :def;
 
 export namespace zx {
 

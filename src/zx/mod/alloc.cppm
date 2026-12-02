@@ -132,6 +132,11 @@ struct Alloc {
     template <typename T>
     inline AllocStatus aligned_alloc(Backtrace *_Nullable err_bt, u16 align,
                                      u64 len, SliceMut<T> *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return AllocStatus::Nullptr;
+        }
+
         if (align < alignof(T)) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::InvalidAlign;

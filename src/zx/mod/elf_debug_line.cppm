@@ -1258,15 +1258,6 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        if (input_bytes.len() == 0) {
-            *out = DebugLine{
-                .file_paths = Slice<CString>::init_dangling(),
-                .rows = Slice<Row>::init_dangling(),
-                .row_infos = Slice<RowInfo>::init_dangling(),
-            };
-            return Status::Ok;
-        }
-
         u64 const tmp_alloc_initial_offset = tmp_alloc->offset();
 
         constexpr u64 max_num_files = 1024;

@@ -6,6 +6,7 @@ import :sys;
 import :slice;
 import :alloc;
 import :assert;
+import :statx;
 
 export namespace zx {
 
@@ -13,7 +14,6 @@ namespace io {
 
 enum class [[nodiscard]] WriteAllStatus : u8_c {
     Ok = 0,
-    Nullptr,
     UnexpectedErr,
     ShortWrite,
     EAgain,
@@ -32,10 +32,6 @@ enum class [[nodiscard]] WriteAllStatus : u8_c {
 
 inline WriteAllStatus write_all(Backtrace *_Nullable err_bt, i32 fd,
                                 Slice<u8> buf) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return WriteAllStatus::Nullptr;
-    }
-
     u64 n_written = 0;
     while (n_written < buf.len()) {
         u8 const *p = buf.offset_unsafe(n_written);
@@ -108,7 +104,6 @@ inline WriteAllStatus write_all(Backtrace *_Nullable err_bt, i32 fd,
 
 enum class [[nodiscard]] ReadAllStatus : u8_c {
     Ok = 0,
-    Nullptr,
     UnexpectedErr,
     ShortRead,
     EAgain,
@@ -122,10 +117,6 @@ enum class [[nodiscard]] ReadAllStatus : u8_c {
 
 inline ReadAllStatus read_all(Backtrace *_Nullable err_bt, i32 fd,
                               SliceMut<u8> buf) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return ReadAllStatus::Nullptr;
-    }
-
     u64 n_read = 0;
     while (n_read < buf.len()) {
         u8 *p = buf.offset_mut_unsafe(n_read);
@@ -189,7 +180,6 @@ inline void cleanup_file_(i32 fd) {
 
 enum class [[nodiscard]] WriteFileStatus : u8_c {
     Ok = 0,
-    Nullptr,
     UnexpectedErr,
     OpenFail,
     WriteFail,
@@ -200,10 +190,6 @@ enum class [[nodiscard]] WriteFileStatus : u8_c {
 
 inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
                                   Slice<u8> buf) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return WriteFileStatus::Nullptr;
-    }
-
     i32 fd = -1;
     sys::OpenStatus const open_status = sys::open(
         err_bt, path.ptr(), sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL,
@@ -251,10 +237,6 @@ enum class [[nodiscard]] ReadFileStatus : u8_c {
 
 inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
                                 u16 align, Alloc *alloc, SliceMut<u8> *out) {
-    if (err_bt == nullptr) [[unlikely]] {
-        return ReadFileStatus::Nullptr;
-    }
-
     if (alloc == nullptr || out == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return ReadFileStatus::Nullptr;

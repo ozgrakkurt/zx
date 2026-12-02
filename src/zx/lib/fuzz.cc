@@ -86,31 +86,31 @@ struct FuzzCtx {
 
 static FuzzCtx fuzz_ctx_init(Backtrace *err_bt, Alloc *alloc) {
     SliceMut<u32> coverage;
-    testing::assert_with_trace(
-        AllocStatus::Ok ==
-            alloc->alloc<u32>(err_bt, FUZZ_SAN_COV_LEN_, &coverage),
-        err_bt);
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<u32>(err_bt,
+                                                           FUZZ_SAN_COV_LEN_,
+                                                           &coverage),
+                      err_bt);
     coverage.memset(0);
 
     SliceMut<u64> fuzz_input;
-    testing::assert_with_trace(
-        AllocStatus::Ok ==
-            alloc->alloc<u64>(err_bt, FUZZ_INPUT_CAP, &fuzz_input),
-        err_bt);
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<u64>(err_bt,
+                                                           FUZZ_INPUT_CAP,
+                                                           &fuzz_input),
+                      err_bt);
     fuzz_input.memset(0);
 
     SliceMut<FuzzSlotSet> slot_sets;
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok ==
             alloc->alloc<FuzzSlotSet>(err_bt, FUZZ_INPUT_CAP, &slot_sets),
         err_bt);
     slot_sets.memset(0);
 
     SliceMut<bool> total_coverage;
-    testing::assert_with_trace(
-        AllocStatus::Ok ==
-            alloc->alloc<bool>(err_bt, FUZZ_SAN_COV_LEN_, &total_coverage),
-        err_bt);
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<bool>(err_bt,
+                                                            FUZZ_SAN_COV_LEN_,
+                                                            &total_coverage),
+                      err_bt);
     total_coverage.memset(0);
 
     return FuzzCtx{
@@ -206,9 +206,9 @@ void fuzz(FuzzParams params) {
     u64 mut_idx = 0;
 
     TimeInfo time_info;
-    testing::assert_with_trace(TimeInfo::InitStatus::Ok ==
-                                   TimeInfo::init(&err_bt, &time_info),
-                               &err_bt);
+    assert_with_trace(TimeInfo::InitStatus::Ok ==
+                          TimeInfo::init(&err_bt, &time_info),
+                      &err_bt);
 
     Timer const timer = Timer::init(time_info);
 
