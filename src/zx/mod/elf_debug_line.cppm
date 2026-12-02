@@ -114,13 +114,12 @@ inline Status checked_strlen(Backtrace *_Nullable err_bt, u8 const *str,
 }
 
 struct DebugLine {
-    struct Sequence {
+    struct Row {
         u64 pc_begin;
         u64 pc_end;
     };
 
-    struct Row {
-        u64 pc;
+    struct RowInfo {
         u16 file_no;
         u16 line_no;
         u16 column_no;
@@ -128,9 +127,8 @@ struct DebugLine {
 
     Slice<CString> file_paths;
     Slice<Row> rows;
-    Slice<Sequence> sequences;
-    // array[sequence_idx] = (index of the last row in sequence) + 1
-    Slice<u32> sequence_ends;
+    // parallel to rows. row_infos[i] corresponds to rows[i].
+    Slice<RowInfo> row_infos;
 
     // Parses the directory_path and file_path section of the compilation unit
     // header.
@@ -625,9 +623,8 @@ struct DebugLine {
 
     struct RunArgs {
         Cursor *input;
-        List<Sequence> *sequences;
-        List<u32> *sequence_ends;
         List<Row> *rows;
+        List<RowInfo> *row_infos;
         Slice<u16> file_path_map;
         u64 expected_unit_end_offset;
         i8 line_base;
@@ -636,25 +633,83 @@ struct DebugLine {
         u8 minimum_instruction_length;
     };
 
+    struct PendingRow {
+        u64 pc_begin;
+        RowInfo info;
+        bool is_valid;
+    };
+
     struct RunState {
         u64 address;
         u16 column;
         u16 line;
         u16 file;
+        // We need to have the next row in order to know the pc_end of current
+        // row. We use this pending_row to buffer one row so we can flush it
+        // when we get the next row. We also flush it when we high end_sequence
+        // since the end address of the sequence is the end address
+        //   of the last row of the sequence.
+        //
+        // So this should start as is_valid = false and end as is_valid = false
+        // since the last instruction we expect to
+        //   process is end_sequence.
+        PendingRow pending_row;
 
         inline static RunState init() {
+            PendingRow pending_row;
+            __builtin_memset(&pending_row, 0, sizeof(pending_row));
+            // just for emphasis.
+            pending_row.is_valid = false;
+
             return RunState{
                 .address = 0,
                 .column = 0,
                 .line = 1,
                 .file = 1,
+                .pending_row = pending_row,
             };
         }
     };
 
+    inline static Status flush_pending_rows_(Backtrace *_Nullable err_bt,
+                                             RunArgs args, u64 last_pc_end) {
+        if (args.rows == nullptr || args.row_infos == nullptr ||
+            pending_rows == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        Slice<PendingRow> pending = args.pending_rows->written();
+        u64 const n = pending.len();
+        for (u64 i = 0; i < n; i++) {
+            PendingRow const pending_row = pending.read_unsafe(i);
+            u64 row_pc_end = last_pc_end;
+            if (i + 1 < n) {
+                row_pc_end = pending.read_unsafe(i + 1).pc_begin;
+            }
+
+            Row const row = Row{
+                .pc_begin = pending_row.pc_begin,
+                .pc_end = row_pc_end,
+            };
+            if (ListPushStatus::Ok != args.rows->push(err_bt, row))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+            if (ListPushStatus::Ok !=
+                args.row_infos->push(err_bt, pending_row.info)) [[unlikely]] {
+                return Status::Fail;
+            }
+        }
+
+        args.pending_rows->reset();
+        return Status::Ok;
+    }
+
     inline static Status push_row_(Backtrace *_Nullable err_bt, RunArgs args,
-                                   RunState state) {
-        if (args.file_path_map.ptr() == nullptr || args.rows == nullptr)
+                                   RunState state,
+                                   List<PendingRow> *pending_rows) {
+        if (args.file_path_map.ptr() == nullptr || pending_rows == nullptr)
             [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
@@ -666,13 +721,36 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        Row const row = Row{
-            .pc = state.address,
-            .column_no = state.column,
-            .line_no = state.line,
+        RowInfo const info = RowInfo{
             .file_no = file_no,
+            .line_no = state.line,
+            .column_no = state.column,
         };
-        if (ListPushStatus::Ok != args.rows->push(err_bt, row)) [[unlikely]] {
+        PendingRow const pending_row = PendingRow{
+            .pc_begin = state.address,
+            .info = info,
+        };
+
+        u64 const n = args.pending_rows->n_written();
+        if (n > 0) {
+            PendingRow const prev =
+                args.pending_rows->written().read_unsafe(sub_unsafe_u64(n, 1));
+            if (prev.pc_begin > pending_row.pc_begin) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
+        }
+
+        if (args.pending_rows->is_full()) {
+            if (Status::Ok !=
+                flush_pending_rows_(err_bt, args, pending_row.pc_begin))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+        }
+
+        if (ListPushStatus::Ok != args.pending_rows->push(err_bt, pending_row))
+            [[unlikely]] {
             return Status::Fail;
         }
 
@@ -680,84 +758,16 @@ struct DebugLine {
     }
 
     inline static Status end_sequence_(Backtrace *_Nullable err_bt,
-                                       RunArgs args, u64 pc_end) {
-        if (args.rows == nullptr || args.sequences == nullptr ||
-            args.sequence_ends == nullptr) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
-        bool overflow = false;
-
-        u64 const sequence_index = args.sequences->n_written();
-
-        u32 const rows_end = u64_to_u32(args.rows->n_written(), &overflow);
-        if (overflow) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
-        u32 rows_start = 0;
-        if (sequence_index > 0) {
-            u64 const before_index = sub_unsafe_u64(sequence_index, 1);
-            if (SliceStatus::Ok != args.sequence_ends->written().read(
-                                       err_bt, before_index, &rows_start))
-                [[unlikely]] {
-                return Status::Fail;
-            }
-        }
-
-        // ignore if empty
-        if (rows_start == rows_end) {
+                                       RunArgs args, RunState *state) {
+        u64 const n = args.pending_rows->n_written();
+        if (n == 0) {
             return Status::Ok;
         }
 
-        if (rows_end <= rows_start) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
+        PendingRow const last = args.pending_rows->written().read_last_unsafe();
 
-        // row pc in this sequence should be non-decreasing
-        {
-            u64 prev_pc = 0;
-            for (u64 i = rows_start; i < rows_end; i++) {
-                Row row;
-                if (SliceStatus::Ok !=
-                    args.rows->written().read(err_bt, i, &row)) [[unlikely]] {
-                    return Status::Fail;
-                }
-
-                if (prev_pc > row.pc) [[unlikely]] {
-                    Backtrace::collect(err_bt);
-                    return Status::Fail;
-                }
-
-                prev_pc = row.pc;
-            }
-        }
-
-        Row begin_row;
-        if (SliceStatus::Ok !=
-            args.rows->written().read(err_bt, rows_start, &begin_row))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        u64 const last_row_index = sub_u64(rows_end, 1, &overflow);
-        if (overflow) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
-        Row last_row;
-        if (SliceStatus::Ok !=
-            args.rows->written().read(err_bt, last_row_index, &last_row))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        u64 const pc_begin = begin_row.pc;
-        u64 const min_pc_end = add_u64(last_row.pc, 1, &overflow);
+        bool overflow = false;
+        u64 const min_pc_end = add_u64(last.pc_begin, 1, &overflow);
         if (overflow) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
@@ -767,32 +777,11 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        Sequence const sequence = Sequence{
-            .pc_begin = pc_begin,
-            .pc_end = pc_end,
-        };
-        if (ListPushStatus::Ok != args.sequences->push(err_bt, sequence))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        if (ListPushStatus::Ok != args.sequence_ends->push(err_bt, rows_end))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        return Status::Ok;
+        return flush_pending_rows_(err_bt, args, pc_end);
     }
 
     inline static Status run_instructions_(Backtrace *_Nullable err_bt,
                                            RunArgs args) {
-        if (args.input == nullptr || args.rows == nullptr ||
-            args.sequences == nullptr || args.sequence_ends == nullptr)
-            [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
         RunState state = RunState::init();
 
         bool overflow = false;
@@ -817,7 +806,8 @@ struct DebugLine {
 
             switch (opcode) {
             case DW_LNS_copy: {
-                if (Status::Ok != push_row_(err_bt, args, state)) [[unlikely]] {
+                if (Status::Ok != push_row_(err_bt, args, &state))
+                    [[unlikely]] {
                     return Status::Fail;
                 }
                 break;
@@ -955,8 +945,7 @@ struct DebugLine {
 
                 switch (extended_opcode) {
                 case DW_LNE_end_sequence: {
-                    if (Status::Ok !=
-                        end_sequence_(err_bt, args, state.address))
+                    if (Status::Ok != end_sequence_(err_bt, args, &state))
                         [[unlikely]] {
                         return Status::Fail;
                     }
@@ -1042,7 +1031,8 @@ struct DebugLine {
                     return Status::Fail;
                 }
 
-                if (Status::Ok != push_row_(err_bt, args, state)) [[unlikely]] {
+                if (Status::Ok != push_row_(err_bt, args, &state))
+                    [[unlikely]] {
                     return Status::Fail;
                 }
 
@@ -1056,8 +1046,7 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        if (args.sequence_ends->n_written() != args.sequences->n_written())
-            [[unlikely]] {
+        if (state.pending_row.is_valid) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
         }
@@ -1069,12 +1058,11 @@ struct DebugLine {
                                                  Alloc *alloc, Alloc *tmp_alloc,
                                                  Slice<u8> debug_line_str,
                                                  Cursor *input, List<Row> *rows,
-                                                 List<Sequence> *sequences,
-                                                 List<u32> *sequence_ends,
+                                                 List<RowInfo> *row_infos,
                                                  List<CString> *file_paths) {
         if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
-            rows == nullptr || sequences == nullptr ||
-            sequence_ends == nullptr || file_paths == nullptr) [[unlikely]] {
+            rows == nullptr || row_infos == nullptr || file_paths == nullptr)
+            [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Fail;
         }
@@ -1237,8 +1225,7 @@ struct DebugLine {
         RunArgs const run_args = RunArgs{
             .input = input,
             .rows = rows,
-            .sequences = sequences,
-            .sequence_ends = sequence_ends,
+            .row_infos = row_infos,
             .file_path_map = file_path_map,
             .line_base = line_base,
             .line_range = line_range,
@@ -1300,8 +1287,7 @@ struct DebugLine {
             *out = DebugLine{
                 .file_paths = Slice<CString>::init_dangling(),
                 .rows = Slice<Row>::init_dangling(),
-                .sequences = Slice<Sequence>::init_dangling(),
-                .sequence_ends = Slice<u32>::init_dangling(),
+                .row_infos = Slice<RowInfo>::init_dangling(),
             };
             return Status::Ok;
         }
@@ -1316,21 +1302,6 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        constexpr u64 max_num_sequences = u64{1} << 16;
-        List<Sequence> sequences;
-        if (Status::Ok != make_tmp_list_<Sequence>(
-                              err_bt, tmp_alloc, max_num_sequences, &sequences))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        List<u32> sequence_ends;
-        if (Status::Ok != make_tmp_list_<u32>(err_bt, tmp_alloc,
-                                              max_num_sequences,
-                                              &sequence_ends)) [[unlikely]] {
-            return Status::Fail;
-        }
-
         constexpr u64 max_num_rows = u64{1} << 18;
         List<Row> rows;
         if (Status::Ok != make_tmp_list_<Row>(err_bt, tmp_alloc, max_num_rows,
@@ -1338,19 +1309,21 @@ struct DebugLine {
             return Status::Fail;
         }
 
+        List<RowInfo> row_infos;
+        if (Status::Ok != make_tmp_list_<RowInfo>(err_bt, tmp_alloc,
+                                                  max_num_rows, &row_infos))
+            [[unlikely]] {
+            return Status::Fail;
+        }
+
         Cursor input = Cursor::init(input_bytes);
 
         // iterate over compilation units
         while (!input.is_finished()) {
-            if (Status::Ok != parse_compilation_unit_(
-                                  err_bt, alloc, tmp_alloc, debug_line_str,
-                                  &input, &rows, &sequences, &sequence_ends,
-                                  &file_paths)) [[unlikely]] {
-                return Status::Fail;
-            }
-            if (sequences.n_written() != sequence_ends.n_written())
-                [[unlikely]] {
-                Backtrace::collect(err_bt);
+            if (Status::Ok !=
+                parse_compilation_unit_(err_bt, alloc, tmp_alloc,
+                                        debug_line_str, &input, &rows,
+                                        &row_infos, &file_paths)) [[unlikely]] {
                 return Status::Fail;
             }
         }
@@ -1365,23 +1338,16 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        SliceMut<Sequence> sequences_out;
-        if (AllocStatus::Ok != alloc->copy_from<Sequence>(
-                                   err_bt, sequences.written(), &sequences_out))
-            [[unlikely]] {
-            return Status::Fail;
-        }
-
-        SliceMut<u32> sequence_ends_out;
-        if (AllocStatus::Ok !=
-            alloc->copy_from<u32>(err_bt, sequence_ends.written(),
-                                  &sequence_ends_out)) [[unlikely]] {
-            return Status::Fail;
-        }
-
         SliceMut<Row> rows_out;
         if (AllocStatus::Ok != alloc->copy_from<Row>(err_bt, rows.written(),
                                                      &rows_out)) [[unlikely]] {
+            return Status::Fail;
+        }
+
+        SliceMut<RowInfo> row_infos_out;
+        if (AllocStatus::Ok != alloc->copy_from<RowInfo>(
+                                   err_bt, row_infos.written(), &row_infos_out))
+            [[unlikely]] {
             return Status::Fail;
         }
 
@@ -1394,8 +1360,7 @@ struct DebugLine {
         *out = DebugLine{
             .file_paths = file_paths_out.as_const(),
             .rows = rows_out.as_const(),
-            .sequences = sequences_out.as_const(),
-            .sequence_ends = sequence_ends_out.as_const(),
+            .row_infos = row_infos_out.as_const(),
         };
         return Status::Ok;
     }
@@ -1413,60 +1378,22 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        // sanity check
-        assert_dev(this->sequences.len() == this->sequence_ends.len());
+        for (u64 i = 0; i < this->rows.len(); i++) {
+            Row const row = this->rows.read_unsafe(i);
 
-        u64 sequence_index = 0;
-        Sequence sq;
-        bool found = false;
-        for (u64 i = 0; i < this->sequences.len(); i++) {
-            sq = this->sequences.read_unsafe(i);
-            if (sq.pc_begin <= pc && sq.pc_end > pc) {
-                sequence_index = i;
-                found = true;
-                break;
+            if (row.pc_begin <= pc && pc < row.pc_end) {
+                RowInfo const row_info = this->row_infos.read_unsafe(i);
+                *out = LineInfo{
+                    .file_path = this->file_paths.read_unsafe(row_info.file_no),
+                    .line_no = row_info.line_no,
+                    .column_no = row_info.column_no,
+                };
+                return Status::Ok;
             }
         }
 
-        if (!found) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return Status::Fail;
-        }
-
-        u64 rows_begin = 0;
-        if (sequence_index != 0) {
-            rows_begin = this->sequence_ends.read_unsafe(sequence_index - 1);
-        }
-        u64 const rows_end = this->sequence_ends.read_unsafe(sequence_index);
-
-        assert_dev(rows_end > rows_begin);
-
-        assert_dev(this->rows.read_unsafe(rows_begin).pc <= pc);
-        assert_dev(this->rows.read_unsafe(rows_begin).pc == sq.pc_begin);
-
-        u64 row_idx = rows_begin;
-        found = false;
-        for (; row_idx < sub_unsafe_u64(rows_end, 1); row_idx++) {
-            Row const next_row =
-                this->rows.read_unsafe(add_unsafe_u64(row_idx, 1));
-            if (pc < next_row.pc) {
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            row_idx = sub_unsafe_u64(rows_end, 1);
-        }
-
-        Row const row = this->rows.read_unsafe(row_idx);
-        *out = LineInfo{
-            .file_path = this->file_paths.read_unsafe(row.file_no),
-            .line_no = row.line_no,
-            .column_no = row.column_no,
-        };
-
-        return Status::Ok;
+        Backtrace::collect(err_bt);
+        return Status::Fail;
     }
 };
 
