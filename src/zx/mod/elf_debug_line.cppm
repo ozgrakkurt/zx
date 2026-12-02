@@ -47,36 +47,49 @@ constexpr u8 DW_LNE_set_discriminator = 0x04;
 constexpr u8 DW_LNE_lo_user = 0x80;
 constexpr u8 DW_LNE_hi_user = 0xff;
 
-// Macro information entry type encodings (DWARF5, Section 8.23, Table 8.28)
-constexpr u8 DW_MACRO_padding = 0x00;
-constexpr u8 DW_MACRO_define = 0x01;
-constexpr u8 DW_MACRO_undef = 0x02;
-constexpr u8 DW_MACRO_start_file = 0x03;
-constexpr u8 DW_MACRO_end_file = 0x04;
-constexpr u8 DW_MACRO_define_strp = 0x05;
-constexpr u8 DW_MACRO_undef_strp = 0x06;
-constexpr u8 DW_MACRO_import = 0x07;
+enum class [[nodiscard]] Status : u8_c {
+    Ok = 0,
+    Fail,
+};
 
-constexpr u8 DW_MACRO_define_strx = 0x0b;
-constexpr u8 DW_MACRO_undef_strx = 0x0c;
-constexpr u8 DW_MACRO_define_sup4 = 0x0d;
-constexpr u8 DW_MACRO_define_sup8 = 0x0e;
-constexpr u8 DW_MACRO_undef_sup4 = 0x0f;
-constexpr u8 DW_MACRO_undef_sup8 = 0x10;
-constexpr u8 DW_MACRO_import_sup4 = 0x11;
-constexpr u8 DW_MACRO_import_sup8 = 0x12;
+inline Status read_uleb128(Backtrace *_Nullable err_bt, Cursor *input,
+                           u64 *out) {
+    if (input == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::Fail;
+    }
 
-constexpr u8 DW_MACRO_lo_user = 0xe0;
-constexpr u8 DW_MACRO_hi_user = 0xff;
+    u64 offset = input->offset();
+    Slice<u8> buf = input->buf();
 
-inline u64 strnlen_panic_(u8 const *str, u64 max_len) {
+    if (leb128::DecodeStatus::Ok !=
+        leb128::decode_u64(err_bt, buf, &offset, out)) {
+        return Status::Fail;
+    }
+
+    if (Cursor::Status::Ok != input->seek(err_bt, offset)) {
+        return Status::Fail;
+    }
+
+    return Status::Ok;
+}
+
+inline Status checked_strlen(Backtrace *_Nullable err_bt, u8 const *str,
+                             u64 max_len, u64 *len) {
+    if (str == nullptr || len == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::Fail;
+    }
+
     for (u64 i = 0; i < max_len; i++) {
         if (str[i] == 0) {
-            return i;
+            *len = i;
+            return Status::Ok;
         }
     }
 
-    panic();
+    Backtrace::collect(err_bt);
+    return Status::Fail;
 }
 
 struct DebugLine {
@@ -98,7 +111,7 @@ struct DebugLine {
     // array[sequence_idx] = (index of the last row in sequence) + 1
     Slice<u32> sequence_ends;
 
-    // Parses the directory_path and file_path section of the compute unit
+    // Parses the directory_path and file_path section of the compilation unit
     // header.
     //
     // Pushes the found paths into the global `file_path` list.
@@ -115,73 +128,148 @@ struct DebugLine {
     // go into the global `file_paths` list.
     //
     // Lifetimes of paths might be tied to debug_line_str data too.
-    inline static Slice<u16> parse_filepaths_panic_(Alloc *alloc,
-                                                    Alloc *tmp_alloc,
-                                                    Slice<u8> debug_line_str,
-                                                    Cursor *input,
-                                                    List<CString> *file_paths) {
-        assert(alloc != tmp_alloc);
+    inline static Status parse_filepaths_panic_(Backtrace *_Nullable err_bt,
+                                                Alloc *alloc, Alloc *tmp_alloc,
+                                                Slice<u8> debug_line_str,
+                                                Cursor *input,
+                                                List<CString> *file_paths,
+                                                Slice<u16> *out) {
+        if (alloc == nullptr || tmp_alloc == nullptr || input == nullptr ||
+            file_paths == nullptr || out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
 
         bool overflow = false;
 
         SliceMut<Slice<u8>> directory_paths;
         {
             u8 directory_entry_format_count = 0;
-            assert(Cursor::Status::Ok ==
-                   input->read<u8>(nullptr, &directory_entry_format_count));
-            assert(directory_entry_format_count == 1);
+            if (Cursor::Status::Ok !=
+                input->read<u8>(err_bt, &directory_entry_format_count))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+            if (directory_entry_format_count != 1) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
 
             u64 def_content_type = 0;
-            assert(leb128::DecodeStatus::Ok ==
-                   input->read_uleb128(nullptr, &def_content_type));
-            u64 def_form_code = 0;
-            assert(leb128::DecodeStatus::Ok ==
-                   input->read_uleb128(nullptr, &def_form_code));
+            if (Status::Ok != read_uleb128(err_bt, input, &def_content_type)) {
+                return Status::Fail;
+            }
 
-            assert(def_content_type == DW_LNCT_path);
-            // means that the value is an u32 offset into the .debug_line_str
-            // section
-            assert(def_form_code == DW_FORM_line_strp);
+            u64 def_form_code = 0;
+            if (Status::Ok != read_uleb128(err_bt, input, &def_form_code)) {
+                return Status::Fail;
+            }
+
+            if (def_content_type != DW_LNCT_path) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
+
+            if (def_form_code != DW_FORM_line_strp) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
 
             u64 directories_count = 0;
-            assert(leb128::DecodeStatus::Ok ==
-                   input->read_uleb128(nullptr, &directories_count));
-            assert(AllocStatus::Ok ==
-                   tmp_alloc->alloc<Slice<u8>>(nullptr, directories_count,
-                                               &directory_paths));
+            if (Status::Ok != read_uleb128(err_bt, input, &directories_count))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+
+            if (AllocStatus::Ok !=
+                tmp_alloc->alloc<Slice<u8>>(err_bt, directories_count,
+                                            &directory_paths)) [[unlikely]] {
+                return Status::Fail;
+            }
 
             for (u64 i = 0; i < directories_count; i++) {
                 u32 offset = 0;
-                assert(Cursor::Status::Ok ==
-                       input->read<u32>(nullptr, &offset));
-                assert(offset < debug_line_str.len());
-                u8 const *start = debug_line_str.offset_unsafe(offset);
-                u64 const len = strnlen_panic_(
-                    start, sub_unsafe_u64(debug_line_str.len(), offset));
+
+                if (Cursor::Status::Ok != input->read<u32>(err_bt, &offset))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
+                if (offset >= debug_line_str.len()) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+
+                u8 const *start = nullptr;
+                if (SliceStatus::Ok !=
+                    debug_line_str.offset(err_bt, offset, &start))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
+                // obviously safe because of the above checks
+                u64 const len_left =
+                    sub_unsafe_u64(debug_line_str.len(), offset);
+
+                u64 len = 0;
+                if (Status::Ok != checked_strlen(err_bt, start, len_left, &len))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
 
                 Slice<u8> dir_path = Slice<u8>::init_unsafe(start, len);
-                assert(dir_path.len() > 0);
+
+                // a directory path can't be empty
+                if (dir_path.len() == 0) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
 
                 directory_paths.write_unsafe(i, dir_path);
             }
         }
 
         // should at least have the base absolute path at 0 index
-        assert(directory_paths.len() > 0);
-        // first one should be absolute
-        assert(directory_paths.read_unsafe(0).read_unsafe(0) == '/');
+        if (directory_paths.len() == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        // first directory path should be absolute
+        //
+        // The read_unsafe are safe because we checked that the length is at
+        // least one right above,
+        //     and we don't allow empty paths so any path will at least have one
+        //     character.
+        if (directory_paths.read_unsafe(0).read_unsafe(0) != '/') [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
         for (u64 i = 1; i < directory_paths.len(); i++) {
-            // rest should be relative
-            assert(directory_paths.read_unsafe(i).read_unsafe(0) != '/');
+            // Rest of the paths should be relative.
+            //
+            // read_unsafe(0) is safe because we don't allow empty paths at all.
+            if (direcotry_paths.read_unsafe(i).read_unsafe(0) == '/')
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
         }
 
         for (u64 i = 0; i < directory_paths.len(); i++) {
             Slice<u8> path = directory_paths.read_unsafe(i);
             u64 const last_idx = sub_u64(path.len(), 1, &overflow);
-            assert(!overflow);
+            if (overflow) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
             // none of these should end with a '/'.
             // this is important as we assume this while cancatenating them.
-            assert(path.read_unsafe(last_idx) != '/');
+            if (path.read_unsafe(last_idx) == '/') [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
         }
 
         // maps local file_path index to global file path index
@@ -194,108 +282,208 @@ struct DebugLine {
         SliceMut<u16> file_path_map;
         {
             u8 file_name_entry_format_count = 0;
-            assert(Cursor::Status::Ok ==
-                   input->read<u8>(nullptr, &file_name_entry_format_count));
-            assert(file_name_entry_format_count >= 2);
+            if (Cursor::Status::Ok !=
+                input->read<u8>(err_bt, &file_name_entry_format_count))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+            if (file_name_entry_format_count < 2) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
 
             // file path
             {
                 u64 def_content_type = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_content_type));
+                if (Status::Ok !=
+                    read_uleb128(err_bt, input, &def_content_type))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
                 u64 def_form_code = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_form_code));
-                assert(def_content_type == DW_LNCT_path);
-                assert(def_form_code == DW_FORM_line_strp);
+                if (Status::Ok != read_uleb128(err_bt, input, &def_form_code))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
+                if (def_content_type != DW_LNCT_path) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+                if (def_form_code != DW_FORM_line_strp) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
             }
 
             // directory index
             {
                 u64 def_content_type = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_content_type));
+                if (Status::Ok !=
+                    read_uleb128(err_bt, input, &def_content_type))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
                 u64 def_form_code = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_form_code));
-                assert(def_content_type == DW_LNCT_directory_index);
-                assert(def_form_code == DW_FORM_udata);
+                if (Status::Ok != read_uleb128(err_bt, input, &def_form_code))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
+                if (def_content_type != DW_LNCT_directory_index) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+                if (def_form_code != DW_FORM_udata) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
             }
 
+            // safe because it is checked above to be at least 2.
             u8 const num_unknown_formats =
                 sub_unsafe_u8(file_name_entry_format_count, 2);
 
             u8 unk_formats[16];
+            constexpr u64 N_UNK_FMT_SLOTS =
+                sizeof(unk_formats) / sizeof(unk_formats[0]);
 
-            assert(num_unknown_formats <= sizeof(unk_formats));
+            // we can't handle this many unknown formats
+            if (num_unknown_formats > N_UNK_FMT_SLOTS) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
 
+            // we will just read and parse these even though we don't care about
+            // them,
+            //   this is because we want to skip them and their size depends on
+            //   their format.
             for (u8 i = 0; i < num_unknown_formats; i++) {
                 u64 def_content_type = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_content_type));
+                if (Status::Ok !=
+                    read_uleb128(err_bt, input, &def_content_type))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
                 u64 def_form_code = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &def_form_code));
-                // don't care about this as we will just skip this one.
+                if (Status::Ok != read_uleb128(err_bt, input, &def_form_code))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+                // don't care about content type as we will just skip this one.
+                // we care about form code since that determines the size.
                 (void)def_content_type;
+
+                // we just push them as u8 then we will switch on it to
+                // determine the size.
                 overflow = false;
                 unk_formats[i] = u64_to_u8(def_form_code, &overflow);
-                assert(!overflow);
+                if (overflow) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
             }
 
             u64 file_names_count = 0;
-            assert(leb128::DecodeStatus::Ok ==
-                   input->read_uleb128(nullptr, &file_names_count));
+            if (Status::Ok != read_uleb128(err_bt, input, &file_names_count))
+                [[unlikely]] {
+                return Status::Fail;
+            }
 
-            assert(AllocStatus::Ok == tmp_alloc->alloc<u16>(nullptr,
-                                                            file_names_count,
-                                                            &file_path_map));
+            if (AllocStatus::Ok !=
+                tmp_alloc->alloc<u16>(err_bt, file_names_count, &file_path_map))
+                [[unlikely]] {
+                return Status::Fail;
+            }
 
-            for (u64 i = 0; i < file_names_count; i++) {
+            for (u64 file_name_index = 0; file_name_index < file_names_count;
+                 file_name_index++) {
                 u32 offset = 0;
-                assert(Cursor::Status::Ok ==
-                       input->read<u32>(nullptr, &offset));
-                // skip directory index
+                if (Cursor::Status::Ok != input->read<u32>(err_bt, &offset))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
                 u64 directory_index = 0;
-                assert(leb128::DecodeStatus::Ok ==
-                       input->read_uleb128(nullptr, &directory_index));
+                if (Status::Ok != read_uleb128(err_bt, input, &directory_index))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
                 // skip the unknown stuff
                 for (u64 j = 0; j < num_unknown_formats; j++) {
                     switch (unk_formats[j]) {
                     case DW_FORM_line_strp: {
                         u32 dummy = 0;
-                        assert(Cursor::Status::Ok ==
-                               input->read<u32>(nullptr, &dummy));
+                        if (Cursor::Status::Ok !=
+                            input->read<u32>(err_bt, &dummy)) [[unlikely]] {
+                            return Status::Fail;
+                        }
                         break;
                     }
                     case DW_FORM_data16: {
-                        assert(Cursor::Status::Ok == input->skip(nullptr, 16));
+                        if (Cursor::Status::Ok != input->skip(err_bt, 16))
+                            [[unlikely]] {
+                            return Status::Fail;
+                        }
                         break;
                     }
                     default: {
-                        panic();
+                        // We don't expect to get any other formats other than
+                        // the above for now. We can implement new formats above
+                        // if we start getting here while parsing.
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
                     }
                     }
                 }
 
-                assert(offset < debug_line_str.len());
-                u8 const *start = debug_line_str.offset_unsafe(offset);
-                u64 const len = strnlen_panic_(
-                    start, sub_unsafe_u64(debug_line_str.len(), offset));
+                if (offset >= debug_line_str.len()) {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
+                u8 const *start = nullptr;
+                if (SliceStatus::Ok != debug_line_str.offset(err_bt, offset))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+                assert_dev(start != nullptr);
 
+                // safe because of the checks above.
+                u64 const len_left =
+                    sub_unsafe_u64(debug_line_str.len(), offset);
+
+                u64 len = 0;
+                if (Status::Ok != checked_strlen(err_bt, start, len_left, &len))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+
+                // safe since we know start isn't nullptr, we get it using safe
+                // offset method from Slice
                 CString path_cstr = CString::init_unsafe((char const *)start);
-                assert(path_cstr.as_slice().len() == len);
+
+                // sanity check
+                if (path_cstr.len() != len) [[unlikely]] {
+                    Backtrace::collect(err_bt) : return Status::Fail;
+                }
 
                 Slice<u8> path = path_cstr.as_slice();
                 // can't be empty
-                assert(path.len() > 0);
+                if (path.len() == 0) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return Status::Fail;
+                }
 
                 bool const is_absolute = path.read_unsafe(0) == '/';
 
                 CString abs_file_path;
                 if (is_absolute) {
                     // should be 0 for absolute paths
-                    assert(directory_index == 0);
+                    if (directory_index != 0) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
 
                     abs_file_path = path_cstr;
                 } else {
@@ -304,25 +492,40 @@ struct DebugLine {
 
                     // this can't be 0 as 0 is the base compilation directory
                     // path.
-                    assert(directory_index != 0);
+                    if (directory_index == 0) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
 
-                    assert(directory_paths.len() > 0);
+                    if (directory_paths.len() == 0) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
+
                     Slice<u8> base = directory_paths.read_unsafe(0);
                     Slice<u8> dir;
-                    assert(
-                        SliceStatus::Ok ==
-                        directory_paths.read(nullptr, directory_index, &dir));
+                    if (SliceStatus::Ok !=
+                        directory_paths.read(err_bt, directory_index, &dir))
+                        [[unlikely]] {
+                        return Status::Fail;
+                    }
 
                     // 3 is because we have a format like `base / dir / path
                     // NULL_BYTE` 2 for slashes one for the null byte.
                     u64 const needed_len = add_u64(
                         add_u64(base.len(), 3, &overflow),
                         add_u64(dir.len(), path.len(), &overflow), &overflow);
-                    assert(!overflow);
+                    if (overflow) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
 
                     SliceMut<u8> abs_p;
-                    assert(AllocStatus::Ok ==
-                           alloc->alloc<u8>(nullptr, needed_len, &abs_p));
+                    if (AllocStatus::Ok !=
+                        alloc->alloc<u8>(err_bt, needed_len, &abs_p))
+                        [[unlikely]] {
+                        return Status::Fail;
+                    }
                     Fmt fmt = Fmt::init(abs_p);
                     bool fmt_overflow = false;
 
@@ -332,38 +535,60 @@ struct DebugLine {
                     fmt.push_char('/', &fmt_overflow);
                     fmt.push_str(path, &fmt_overflow);
                     fmt.push_char(0, &fmt_overflow);
-                    assert(!fmt_overflow);
+
+                    if (fmt_overflow) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
 
                     abs_file_path =
                         CString::init_unsafe((char const *)fmt.written().ptr());
-                    assert(abs_file_path.as_slice().len() ==
-                           sub_unsafe_u64(needed_len, 1));
+
+                    // Length doesn't include the NULL (0) terminator at the end
+                    // so expect it to equal needed_len-1;
+                    if (abs_file_path.len() != sub_unsafe_u64(needed_len, 1))
+                        [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
                 }
 
                 bool found = false;
-                u16 idx = U16_MAX;
+                u16 global_idx = 0;
+                // Try to find an existing path in the global file paths before
+                // we add a new one.
                 for (u64 j = 0; j < file_paths->n_written(); j++) {
                     Slice<u8> other =
                         file_paths->written().read_unsafe(j).as_slice();
 
                     if (other.len() == abs_file_path.as_slice().len() &&
                         other.memcmp_unsafe(abs_file_path.as_slice()) == 0) {
-                        idx = u64_to_u16(j, &overflow);
-                        assert(!overflow);
+                        global_idx = u64_to_u16(j, &overflow);
+                        if (overflow) [[unlikely]] {
+                            Backtrace::collect(err_bt);
+                            return Status::Fail;
+                        }
                         found = true;
                         break;
                     }
                 }
 
                 if (found) {
-                    assert(idx != U16_MAX);
-                    file_path_map.write_unsafe(i, idx);
+                    // just use the global index we found
+                    file_path_map.write_unsafe(file_name_index, global_idx);
                 } else {
+                    // push a new path to global list and use that index.
                     u64 const w_idx = file_paths->n_written();
-                    assert(ListPushStatus::Ok ==
-                           file_paths->push(nullptr, abs_file_path));
-                    file_path_map.write_unsafe(i, u64_to_u16(w_idx, &overflow));
-                    assert(!overflow);
+                    if (ListPushStatus::Ok !=
+                        file_paths->push(err_bt, abs_file_path)) [[unlikely]] {
+                        return Status::Fail;
+                    }
+                    u8 const global_idx = u64_to_u64(w_idx, &overflow);
+                    if (overflow) [[unlikely]] {
+                        Backtrace::collect(err_bt);
+                        return Status::Fail;
+                    }
+                    file_path_map.write_unsafe(file_name_index, global_idx);
                 }
             }
         }
