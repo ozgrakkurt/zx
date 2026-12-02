@@ -74,7 +74,7 @@ struct Cursor {
         return Status::Ok;
     }
 
-    inline Status seek(Backtrace *err_bt, u64 offset) {
+    inline Status seek(Backtrace *_Nullable err_bt, u64 offset) {
         if (offset > this->m_buf.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::OutOfBounds;

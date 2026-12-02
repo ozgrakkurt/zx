@@ -5,6 +5,7 @@ import :backtrace;
 import :sys;
 import :slice;
 import :alloc;
+import :assert;
 
 export namespace zx {
 
@@ -29,7 +30,8 @@ enum class [[nodiscard]] WriteAllStatus : u8_c {
     EPipe,
 };
 
-inline WriteAllStatus write_all(Backtrace *err_bt, i32 fd, Slice<u8> buf) {
+inline WriteAllStatus write_all(Backtrace *_Nullable err_bt, i32 fd,
+                                Slice<u8> buf) {
     if (err_bt == nullptr) [[unlikely]] {
         return WriteAllStatus::Nullptr;
     }
@@ -118,7 +120,8 @@ enum class [[nodiscard]] ReadAllStatus : u8_c {
     EIsDir,
 };
 
-inline ReadAllStatus read_all(Backtrace *err_bt, i32 fd, SliceMut<u8> buf) {
+inline ReadAllStatus read_all(Backtrace *_Nullable err_bt, i32 fd,
+                              SliceMut<u8> buf) {
     if (err_bt == nullptr) [[unlikely]] {
         return ReadAllStatus::Nullptr;
     }
@@ -195,7 +198,7 @@ enum class [[nodiscard]] WriteFileStatus : u8_c {
     CloseFail,
 };
 
-inline WriteFileStatus write_file(Backtrace *err_bt, CString path,
+inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
                                   Slice<u8> buf) {
     if (err_bt == nullptr) [[unlikely]] {
         return WriteFileStatus::Nullptr;
@@ -246,8 +249,8 @@ enum class [[nodiscard]] ReadFileStatus : u8_c {
     AllocFail,
 };
 
-inline ReadFileStatus read_file(Backtrace *err_bt, CString path, u16 align,
-                                Alloc *alloc, SliceMut<u8> *out) {
+inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
+                                u16 align, Alloc *alloc, SliceMut<u8> *out) {
     if (err_bt == nullptr) [[unlikely]] {
         return ReadFileStatus::Nullptr;
     }

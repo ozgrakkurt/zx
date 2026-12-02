@@ -61,7 +61,7 @@ inline u64 rapidhash_v3_finish_(u64 a, u64 b, u64 seed, u64 i) {
 }
 
 inline u64 rapidhash_v3_16_(Slice<u8> key, u64 seed) {
-    assert(key.len() <= 16);
+    assert_dev(key.len() <= 16);
 
     u64 a = 0;
     u64 b = 0;
@@ -92,7 +92,7 @@ inline u64 rapidhash_v3_16_(Slice<u8> key, u64 seed) {
 }
 
 inline u64 rapidhash_v3_long_(Slice<u8> key, u64 seed) {
-    assert(key.len() > 16);
+    assert_dev(key.len() > 16);
     u64 a = 0;
     u64 b = 0;
     u64 s = seed;

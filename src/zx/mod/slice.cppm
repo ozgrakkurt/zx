@@ -50,8 +50,8 @@ template <typename T> struct Slice {
     u64 m_len;
     T const *m_ptr;
 
-    inline static SliceInitStatus init(Backtrace *err_bt, T const *ptr, u64 len,
-                                       Slice *out) {
+    inline static SliceInitStatus init(Backtrace *_Nullable err_bt,
+                                       T const *ptr, u64 len, Slice *out) {
         if (out == nullptr || ptr == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceInitStatus::Nullptr;
@@ -95,8 +95,8 @@ template <typename T> struct Slice {
     }
 
     template <typename U>
-    inline static SliceInitStatus init_from_ptr(Backtrace *err_bt, U const *ptr,
-                                                Slice *out) {
+    inline static SliceInitStatus init_from_ptr(Backtrace *_Nullable err_bt,
+                                                U const *ptr, Slice *out) {
         static_assert(sizeof(U) % sizeof(T) == 0);
 
         if (ptr == nullptr || out == nullptr) [[unlikely]] {
@@ -147,7 +147,7 @@ template <typename T> struct Slice {
     }
 
     inline static SliceAlignedInitStatus
-    aligned_init_dangling(Backtrace *err_bt, u16 align, Slice *out) {
+    aligned_init_dangling(Backtrace *_Nullable err_bt, u16 align, Slice *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceAlignedInitStatus::Nullptr;
@@ -191,7 +191,7 @@ template <typename T> struct Slice {
     inline T const *ptr() const { return this->m_ptr; }
 
     template <typename U>
-    inline SliceCastStatus cast_truncate(Backtrace *err_bt,
+    inline SliceCastStatus cast_truncate(Backtrace *_Nullable err_bt,
                                          Slice<U> *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -227,7 +227,8 @@ template <typename T> struct Slice {
     }
 
     template <typename U>
-    inline SliceCastStatus cast(Backtrace *err_bt, Slice<U> *out) const {
+    inline SliceCastStatus cast(Backtrace *_Nullable err_bt,
+                                Slice<U> *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceCastStatus::Nullptr;
@@ -314,7 +315,7 @@ template <typename T> struct Slice {
         };
     }
 
-    inline SliceStatus slice(Backtrace *err_bt, u64 offset, u64 len,
+    inline SliceStatus slice(Backtrace *_Nullable err_bt, u64 offset, u64 len,
                              Slice *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -351,7 +352,7 @@ template <typename T> struct Slice {
         };
     }
 
-    inline SliceStatus slice_at(Backtrace *err_bt, u64 offset,
+    inline SliceStatus slice_at(Backtrace *_Nullable err_bt, u64 offset,
                                 Slice *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -383,7 +384,7 @@ template <typename T> struct Slice {
         };
     }
 
-    inline SliceStatus offset(Backtrace *err_bt, u64 offset,
+    inline SliceStatus offset(Backtrace *_Nullable err_bt, u64 offset,
                               T const **out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -405,7 +406,8 @@ template <typename T> struct Slice {
         return &this->m_ptr[offset];
     }
 
-    inline SliceStatus read(Backtrace *err_bt, u64 offset, T *out) const {
+    inline SliceStatus read(Backtrace *_Nullable err_bt, u64 offset,
+                            T *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceStatus::Nullptr;
@@ -426,7 +428,7 @@ template <typename T> struct Slice {
         return this->m_ptr[offset];
     }
 
-    inline SliceStatus read_last(Backtrace *err_bt, T *out) const {
+    inline SliceStatus read_last(Backtrace *_Nullable err_bt, T *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceStatus::Nullptr;
@@ -450,7 +452,7 @@ template <typename T> struct Slice {
     }
 
     template <typename U>
-    inline SliceStatus read_unaligned(Backtrace *err_bt, u64 offset,
+    inline SliceStatus read_unaligned(Backtrace *_Nullable err_bt, u64 offset,
                                       U *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -508,7 +510,7 @@ template <typename T> struct Slice {
                other_start < self_end;
     }
 
-    inline SliceMemcmpStatus memcmp(Backtrace *err_bt, Slice other,
+    inline SliceMemcmpStatus memcmp(Backtrace *_Nullable err_bt, Slice other,
                                     i32 *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -543,8 +545,8 @@ template <typename T> struct SliceMut {
     u64 m_len;
     T *m_ptr;
 
-    inline static SliceInitStatus init(Backtrace *err_bt, T *ptr, u64 len,
-                                       SliceMut *out) {
+    inline static SliceInitStatus init(Backtrace *_Nullable err_bt, T *ptr,
+                                       u64 len, SliceMut *out) {
         if (out == nullptr || ptr == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceInitStatus::Nullptr;
@@ -588,8 +590,8 @@ template <typename T> struct SliceMut {
     }
 
     template <typename U>
-    inline static SliceInitStatus init_from_ptr(Backtrace *err_bt, U *ptr,
-                                                SliceMut *out) {
+    inline static SliceInitStatus init_from_ptr(Backtrace *_Nullable err_bt,
+                                                U *ptr, SliceMut *out) {
         static_assert(sizeof(U) % sizeof(T) == 0);
 
         if (ptr == nullptr || out == nullptr) [[unlikely]] {
@@ -639,7 +641,8 @@ template <typename T> struct SliceMut {
     }
 
     inline static SliceAlignedInitStatus
-    aligned_init_dangling(Backtrace *err_bt, u16 align, SliceMut *out) {
+    aligned_init_dangling(Backtrace *_Nullable err_bt, u16 align,
+                          SliceMut *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceAlignedInitStatus::Nullptr;
@@ -683,7 +686,7 @@ template <typename T> struct SliceMut {
     inline T *ptr() const { return this->m_ptr; }
 
     template <typename U>
-    inline SliceCastStatus cast_truncate(Backtrace *err_bt,
+    inline SliceCastStatus cast_truncate(Backtrace *_Nullable err_bt,
                                          SliceMut<U> *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -719,7 +722,8 @@ template <typename T> struct SliceMut {
     }
 
     template <typename U>
-    inline SliceCastStatus cast(Backtrace *err_bt, SliceMut<U> *out) const {
+    inline SliceCastStatus cast(Backtrace *_Nullable err_bt,
+                                SliceMut<U> *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceCastStatus::Nullptr;
@@ -806,7 +810,7 @@ template <typename T> struct SliceMut {
         };
     }
 
-    inline SliceStatus slice(Backtrace *err_bt, u64 offset, u64 len,
+    inline SliceStatus slice(Backtrace *_Nullable err_bt, u64 offset, u64 len,
                              SliceMut *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -843,7 +847,7 @@ template <typename T> struct SliceMut {
         };
     }
 
-    inline SliceStatus slice_at(Backtrace *err_bt, u64 offset,
+    inline SliceStatus slice_at(Backtrace *_Nullable err_bt, u64 offset,
                                 SliceMut *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -875,7 +879,7 @@ template <typename T> struct SliceMut {
         };
     }
 
-    inline SliceStatus offset(Backtrace *err_bt, u64 offset,
+    inline SliceStatus offset(Backtrace *_Nullable err_bt, u64 offset,
                               T const **out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -897,7 +901,7 @@ template <typename T> struct SliceMut {
         return &this->m_ptr[offset];
     }
 
-    inline SliceStatus offset_mut(Backtrace *err_bt, u64 offset,
+    inline SliceStatus offset_mut(Backtrace *_Nullable err_bt, u64 offset,
                                   T **out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -919,7 +923,8 @@ template <typename T> struct SliceMut {
         return &this->m_ptr[offset];
     }
 
-    inline SliceStatus read(Backtrace *err_bt, u64 offset, T *out) const {
+    inline SliceStatus read(Backtrace *_Nullable err_bt, u64 offset,
+                            T *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceStatus::Nullptr;
@@ -940,7 +945,7 @@ template <typename T> struct SliceMut {
         return this->m_ptr[offset];
     }
 
-    inline SliceStatus read_last(Backtrace *err_bt, T *out) const {
+    inline SliceStatus read_last(Backtrace *_Nullable err_bt, T *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceStatus::Nullptr;
@@ -964,7 +969,7 @@ template <typename T> struct SliceMut {
     }
 
     template <typename U>
-    inline SliceStatus read_unaligned(Backtrace *err_bt, u64 offset,
+    inline SliceStatus read_unaligned(Backtrace *_Nullable err_bt, u64 offset,
                                       U *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -1022,7 +1027,7 @@ template <typename T> struct SliceMut {
                other_start < self_end;
     }
 
-    inline SliceMemcmpStatus memcmp(Backtrace *err_bt, SliceMut other,
+    inline SliceMemcmpStatus memcmp(Backtrace *_Nullable err_bt, SliceMut other,
                                     i32 *out) const {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -1059,7 +1064,8 @@ template <typename T> struct SliceMut {
         };
     }
 
-    inline SliceStatus write(Backtrace *err_bt, u64 offset, T val) const {
+    inline SliceStatus write(Backtrace *_Nullable err_bt, u64 offset,
+                             T val) const {
         if (offset >= this->m_len) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceStatus::OutOfBounds;
@@ -1076,7 +1082,7 @@ template <typename T> struct SliceMut {
     }
 
     template <typename U>
-    inline SliceStatus write_unaligned(Backtrace *err_bt, u64 offset,
+    inline SliceStatus write_unaligned(Backtrace *_Nullable err_bt, u64 offset,
                                        U val) const {
         if (offset >= this->m_len) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -1120,7 +1126,7 @@ template <typename T> struct SliceMut {
         __builtin_memset(this->m_ptr, byte, n_bytes);
     }
 
-    inline SliceMemcpyStatus memcpy_from(Backtrace *err_bt,
+    inline SliceMemcpyStatus memcpy_from(Backtrace *_Nullable err_bt,
                                          Slice<T> other) const {
         if (this->m_len != other.m_len) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -1155,8 +1161,8 @@ template <typename T> struct SliceMut {
 struct CString {
     Slice<u8> m_slice;
 
-    inline static SliceInitStatus init(Backtrace *err_bt, char const *cstr,
-                                       CString *out) {
+    inline static SliceInitStatus init(Backtrace *_Nullable err_bt,
+                                       char const *cstr, CString *out) {
         if (out == nullptr || cstr == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return SliceInitStatus::Nullptr;
