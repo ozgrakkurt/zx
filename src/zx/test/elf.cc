@@ -91,6 +91,18 @@ int main() {
     assert(debug_line.rows.len() > 0);
     assert(debug_line.rows.len() == debug_line.row_infos.len());
 
+    // Tombstone sequences from dead-stripped functions must be filtered out.
+    for (u64 i = 0; i < debug_line.rows.len(); i++) {
+        elf_debug_line::DebugLine::Row const row =
+            debug_line.rows.read_unsafe(i);
+        assert(row.pc_begin > 0);
+        assert(row.pc_begin < row.pc_end);
+    }
+
+    elf_debug_line::DebugLine::LineInfo tombstone_info;
+    assert(elf_debug_line::Status::Fail ==
+           debug_line.get_line_info(nullptr, 0, &tombstone_info));
+
     Backtrace bt = Backtrace::init();
     collect_trace(&bt);
 

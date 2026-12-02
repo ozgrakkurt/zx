@@ -88,6 +88,8 @@ int main() {
     CString const path =
         CString::init_unsafe((char const *)path_fmt.written().ptr());
 
+    (void)sys::unlink_at(nullptr, sys::AT_FDCWD, path.ptr(), 0);
+
     assert(io::WriteFileStatus::Ok == io::write_file(&err, path, data_slice));
     assert(io::WriteFileStatus::AlreadyExists ==
            io::write_file(&err, path, data_slice));
