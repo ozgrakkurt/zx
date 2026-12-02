@@ -702,14 +702,18 @@ struct DebugLine {
                 .pc_begin = state->pending_row.pc_begin,
                 .pc_end = pending_row.pc_begin,
             };
-            if (ListPushStatus::Ok != args.rows->push(err_bt, row))
-                [[unlikely]] {
-                return Status::Fail;
-            }
-            if (ListPushStatus::Ok !=
-                args.row_infos->push(err_bt, state->pending_row.info))
-                [[unlikely]] {
-                return Status::Fail;
+
+            // Don't record empty rows
+            if (row.pc_begin != row.pc_end) {
+                if (ListPushStatus::Ok != args.rows->push(err_bt, row))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
+                if (ListPushStatus::Ok !=
+                    args.row_infos->push(err_bt, state->pending_row.info))
+                    [[unlikely]] {
+                    return Status::Fail;
+                }
             }
         }
 
@@ -733,13 +737,18 @@ struct DebugLine {
             .pc_begin = state->pending_row.pc_begin,
             .pc_end = state->address,
         };
-        if (ListPushStatus::Ok != args.rows->push(err_bt, row)) [[unlikely]] {
-            return Status::Fail;
-        }
-        if (ListPushStatus::Ok !=
-            args.row_infos->push(err_bt, state->pending_row.info))
-            [[unlikely]] {
-            return Status::Fail;
+
+        // don't record the row if it is empty
+        if (row.pc_begin != row.pc_end) {
+            if (ListPushStatus::Ok != args.rows->push(err_bt, row))
+                [[unlikely]] {
+                return Status::Fail;
+            }
+            if (ListPushStatus::Ok !=
+                args.row_infos->push(err_bt, state->pending_row.info))
+                [[unlikely]] {
+                return Status::Fail;
+            }
         }
 
         state->pending_row.is_valid = false;
@@ -1292,6 +1301,11 @@ struct DebugLine {
                                         &row_infos, &file_paths)) [[unlikely]] {
                 return Status::Fail;
             }
+        }
+
+        if (rows.written() != row_infos.written()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
         }
 
         // ## move parsed data to regular alloc since we will discard the tmp
