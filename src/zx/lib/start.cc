@@ -45,45 +45,11 @@ static void print_lossy_(char const *message) {
     (void)n_written;
 }
 
-// Holds the tid of the thread that is currently printing a stack trace. A
-// zero value means that no thread is handling a signal yet.
-static i32_c signal_handler_owner_tid_ = 0;
-
 static void signal_handler(i32_c signum, signal::SigInfo *info,
                            void *ucontext) {
     (void)info;
 
     i32 const exit_code = (i32)wrapping_add_u64(128, (u64)signum);
-
-    // Only one thread should print a stack trace. The other threads that panic
-    // at the same time have to wait for this thread to finish and terminate the
-    // process, otherwise they could interrupt the stack trace by exiting early.
-    i32_c const tid = sys::gettid();
-
-    if (tid <= 0) {
-        print_lossy_("gettid returned an unexpected value, this should never "
-                     "happen. Exiting "
-                     "program.\n");
-        sys::exit_group(exit_code);
-    }
-
-    i32_c owner_tid = 0;
-    if (!__atomic_compare_exchange_n(&signal_handler_owner_tid_, &owner_tid,
-                                     tid, false, __ATOMIC_ACQ_REL,
-                                     __ATOMIC_ACQUIRE)) {
-        if (owner_tid == tid) {
-            print_lossy_("Panic inside signal handler. Exiting the "
-                         "process..\n");
-            sys::exit_group(exit_code);
-        } else {
-            // Another thread owns the stack trace printing. Just print a
-            // message and exit this thread.
-            print_lossy_("Warning: There were multiple panics at the same time "
-                         "and another thread is running the signal handler. "
-                         "This thread will just exit.\n");
-            sys::exit(exit_code);
-        }
-    }
 
     if (signum == (i32)signal::SIG::ILL) {
         print_lossy_("Printing stack trace for SIGILL(4) in signal handler.\n");
