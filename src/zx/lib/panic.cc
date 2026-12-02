@@ -3,12 +3,25 @@ module zx;
 namespace zx {
 
 static void print_lossy_(char const *message) {
-    assert(message != nullptr);
+    if (message == nullptr) {
+        return;
+    }
 
     u64 const len = __builtin_strlen(message);
     u64 n_written = 0;
     (void)sys::write(nullptr, sys::STDERR, (u8 const *)message, len,
                      &n_written);
+    (void)n_written;
+}
+
+static void write_fmt_(Fmt const *fmt) {
+    if (fmt == nullptr || fmt->n_written() == 0) {
+        return;
+    }
+
+    u64 n_written = 0;
+    (void)sys::write(nullptr, sys::STDERR, fmt->written().ptr(),
+                     fmt->n_written(), &n_written);
     (void)n_written;
 }
 
@@ -48,10 +61,124 @@ static void guard_(i32 exit_code) {
     }
 }
 
-void print_raw_trace_(Backtrace const *trace) {}
+static void print_raw_trace_(Backtrace const *trace) {
+    if (trace == nullptr) {
+        return;
+    }
 
-void print_trace_with_line_info_(Backtrace const *trace,
-                                 elf_debug_line::DebugLine const *debug_line) {}
+    constexpr u64 FMT_SIZE = u64{1} << 14;
+    u8 fmt_mem[FMT_SIZE];
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_mem, FMT_SIZE));
+
+    bool overflow = false;
+
+    fmt.push_str(CString::init_unsafe("STACK TRACE:\n").as_slice(), &overflow);
+
+    for (u64 i = 0; i < Backtrace::LEN; i++) {
+        u64 const pc = trace->program_counters[i];
+        if (pc == 0) {
+            break;
+        }
+
+        fmt.push_char('-', &overflow);
+        fmt.push_u64_hex(pc, &overflow);
+        fmt.push_char('\n', &overflow);
+    }
+
+    write_fmt_(&fmt);
+}
+
+static void
+print_trace_with_line_info_(Backtrace const *trace,
+                            elf_debug_line::DebugLine const *debug_line) {
+    if (trace == nullptr || debug_line == nullptr) {
+        return;
+    }
+
+    constexpr u64 FMT_SIZE = u64{1} << 14;
+    u8 fmt_mem[FMT_SIZE];
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_mem, FMT_SIZE));
+
+    bool overflow = false;
+
+    fmt.push_str(CString::init_unsafe("STACK TRACE:\n").as_slice(), &overflow);
+
+    for (u64 i = 0; i < Backtrace::LEN; i++) {
+        u64 const pc = trace->program_counters[i];
+        if (pc == 0) {
+            break;
+        }
+
+        fmt.push_char('-', &overflow);
+
+        elf_debug_line::DebugLine::LineInfo line_info;
+        if (elf_debug_line::Status::Ok ==
+            debug_line->get_line_info(nullptr, pc, &line_info)) {
+            fmt.push_str(line_info.file_path.as_slice(), &overflow);
+            fmt.push_char(':', &overflow);
+            fmt.push_u64(line_info.line_no, &overflow);
+            fmt.push_char(':', &overflow);
+            fmt.push_u64(line_info.column_no, &overflow);
+        } else {
+            fmt.push_str(CString::init_unsafe("??").as_slice(), &overflow);
+        }
+        fmt.push_char('\n', &overflow);
+    }
+
+    write_fmt_(&fmt);
+}
+
+// Reads /proc/self/exe and parses its .debug_line section into `out`.
+static bool load_debug_line_(Backtrace *err_bt, Alloc *alloc, Alloc *tmp_alloc,
+                             elf_debug_line::DebugLine *out) {
+    SliceMut<u8> self_exe;
+    if (io::ReadFileStatus::Ok !=
+        io::read_file(err_bt, CString::init_unsafe("/proc/self/exe"), 16, alloc,
+                      &self_exe)) [[unlikely]] {
+        print_lossy_("Failed to read self exe, can't print source line "
+                     "information.\n");
+        return false;
+    }
+
+    elf::File file;
+    if (elf::Status::Ok !=
+        elf::File::init(err_bt, alloc, self_exe.as_const(), &file))
+        [[unlikely]] {
+        print_lossy_("Failed to parse self exe as an ELF file, can't print "
+                     "source line information.\n");
+        return false;
+    }
+
+    elf::Section debug_line_section;
+    if (elf::Status::Ok !=
+        file.get_section(err_bt, CString::init_unsafe(".debug_line").as_slice(),
+                         &debug_line_section)) [[unlikely]] {
+        print_lossy_("Failed to find the .debug_line section, can't print "
+                     "source line information.\n");
+        return false;
+    }
+
+    elf::Section debug_line_str_section;
+    if (elf::Status::Ok !=
+        file.get_section(err_bt,
+                         CString::init_unsafe(".debug_line_str").as_slice(),
+                         &debug_line_str_section)) [[unlikely]] {
+        print_lossy_("Failed to find the .debug_line_str section, can't print "
+                     "source line information.\n");
+        return false;
+    }
+
+    if (elf_debug_line::Status::Ok !=
+        elf_debug_line::DebugLine::init(
+            err_bt, alloc, tmp_alloc, debug_line_section.body,
+            debug_line_str_section.body, out)) [[unlikely]] {
+        print_lossy_("Failed to parse the .debug_line section, can't print "
+                     "source line information.\n");
+        return false;
+    }
+
+    return true;
+}
 
 [[noreturn]] void panic_handler(i32 exit_code,
                                 Backtrace const *_Nullable err_trace,
@@ -64,22 +191,48 @@ void print_trace_with_line_info_(Backtrace const *trace,
 
     Backtrace trace_bt = Backtrace::init();
 
-    // read self binary
-    SliceMut<u8> self_exe;
-    if (io::ReadFileStatus::Ok !=
-        io::read_file(&trace_bt, "/proc/self/exe", 16, &alloc, &self_exe))
-        [[unlikely]] {
-        print_lossy_(
-            "Failed to read self exe. Exiting without printing backtraces.\n");
+#ifdef ZX_DEBUG_INFO
+
+    // Panics can happen because the program ran out of memory, so don't use
+    // the regular allocator here. Allocate directly from the OS instead.
+    constexpr u64 MEM_SIZE = u64{1} << 25;
+    constexpr u64 ALLOC_SIZE = MEM_SIZE / 2;
+    constexpr u64 TMP_ALLOC_SIZE = MEM_SIZE - ALLOC_SIZE;
+
+    u8 *mem = nullptr;
+    if (page_alloc::AllocStatus::Ok !=
+        page_alloc::alloc_4kb(&trace_bt, MEM_SIZE, &mem)) [[unlikely]] {
+        print_lossy_("Failed to allocate memory for printing stack traces, "
+                     "printing raw stack traces instead.\n");
+        print_raw_trace_(err_trace);
+        print_raw_trace_(panic_trace);
         sys::exit_group(exit_code);
     }
-    // parse debug_line
 
-    if (err_trace != nullptr) {
-        // print err_trace
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, ALLOC_SIZE));
+    Alloc tmp_alloc = Alloc::init(
+        SliceMut<u8>::init_unsafe(&mem[ALLOC_SIZE], TMP_ALLOC_SIZE));
+
+    elf_debug_line::DebugLine debug_line;
+    bool const has_debug_line =
+        load_debug_line_(&trace_bt, &alloc, &tmp_alloc, &debug_line);
+
+    if (has_debug_line) {
+        print_trace_with_line_info_(err_trace, &debug_line);
+        print_trace_with_line_info_(panic_trace, &debug_line);
+    } else {
+        print_raw_trace_(err_trace);
+        print_raw_trace_(panic_trace);
     }
 
-    // print panic_trace
+    (void)page_alloc::free(nullptr, mem, MEM_SIZE);
+
+#else // ifdef ZX_DEBUG_INFO
+
+    print_raw_trace_(err_trace);
+    print_raw_trace_(panic_trace);
+
+#endif // ifdef ZX_DEBUG_INFO
 
     sys::exit_group(exit_code);
 }

@@ -137,16 +137,22 @@ struct Alloc {
             return AllocStatus::InvalidAlign;
         }
 
-        SliceMut<u8> qwe;
+        bool overflow = false;
+        u64 const size = mul_u64(len, sizeof(T), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return AllocStatus::IntegerOverflow;
+        }
 
-        AllocStatus const status = this->alloc_impl_(err_bt, align, len, &qwe);
+        SliceMut<u8> buf;
+        AllocStatus const status = this->alloc_impl_(err_bt, align, size, &buf);
         if (AllocStatus::Ok != status) {
             return status;
         }
 
-        // safe since we precisely construct the out_mem to be a valid slice of
-        // T
-        *out = qwe.cast_unsafe<T>();
+        // safe since we construct the out_mem to be a valid slice of
+        // T in alloc_impl_
+        *out = buf.cast_unsafe<T>();
 
         return AllocStatus::Ok;
     }

@@ -36,7 +36,9 @@ static void run_init_array_() {
 #ifdef ZX_DEBUG_INFO
 
 static void print_lossy_(char const *message) {
-    assert(message != nullptr);
+    if (message == nullptr) {
+        return;
+    }
 
     u64 const len = __builtin_strlen(message);
     u64 n_written = 0;
