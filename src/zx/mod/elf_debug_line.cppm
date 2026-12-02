@@ -8,6 +8,7 @@ import :leb128;
 import :cursor;
 import :list;
 import :fmt;
+import :assert;
 
 export namespace zx {
 
@@ -1405,13 +1406,6 @@ struct DebugLine {
         u16 column_no;
     };
 
-    enum class [[nodiscard]] GetLineInfosStatus : u8_c {
-        Ok = 0,
-        OutOfCapacity,
-        Nullptr,
-        NotFound,
-    };
-
     inline LineInfo row_to_line_info_unsafe_(Row const row) const {
         return LineInfo{
             .file_path = this->file_paths.read_unsafe(row.file_no),
@@ -1420,12 +1414,13 @@ struct DebugLine {
         };
     }
 
-    inline GetLineInfosStatus get_line_infos(u64 pc,
-                                             List<LineInfo> *out) const {
+    inline Status get_line_infos(Backtrace *_Nullable err_bt, u64 pc,
+                                 LineInfo *out) const {
         if (out == nullptr) {
-            return GetLineInfosStatus::Nullptr;
+            return Status::Fail;
         }
 
+        // sanity check
         assert_dev(this->sequences.len() == this->sequence_ends.len());
 
         u64 sequence_index = 0;
@@ -1441,7 +1436,7 @@ struct DebugLine {
         }
 
         if (!found) {
-            return GetLineInfosStatus::NotFound;
+            return Status::Fail;
         }
 
         u64 rows_begin = 0;
@@ -1470,33 +1465,8 @@ struct DebugLine {
             row_idx = sub_unsafe_u64(rows_end, 1);
         }
 
-        u64 const row_pc = this->rows.read_unsafe(row_idx).pc;
-
-        // Keep going backwards while row PC is same.
-        // We do this to collect all source locations that correspond
-        // to this PC.
-        while (row_idx >= rows_begin) {
-            Row const row = this->rows.read_unsafe(row_idx);
-
-            if (row.pc != row_pc) {
-                break;
-            }
-
-            if (out->is_full()) {
-                return GetLineInfosStatus::OutOfCapacity;
-            }
-
-            assert_dev(ListPushStatus::Ok ==
-                       out->push(nullptr, row_to_line_info_unsafe_(row)));
-
-            if (row_idx == 0) {
-                break;
-            } else {
-                row_idx--;
-            }
-        }
-
-        return GetLineInfosStatus::Ok;
+        *out = this->rows.read_unsafe(row_idx);
+        return Status::Ok;
     }
 };
 
