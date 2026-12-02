@@ -1406,14 +1406,6 @@ struct DebugLine {
         u16 column_no;
     };
 
-    inline LineInfo row_to_line_info_unsafe_(Row const row) const {
-        return LineInfo{
-            .file_path = this->file_paths.read_unsafe(row.file_no),
-            .line_no = row.line_no,
-            .column_no = row.column_no,
-        };
-    }
-
     inline Status get_line_infos(Backtrace *_Nullable err_bt, u64 pc,
                                  LineInfo *out) const {
         if (out == nullptr) {
@@ -1465,7 +1457,13 @@ struct DebugLine {
             row_idx = sub_unsafe_u64(rows_end, 1);
         }
 
-        *out = this->rows.read_unsafe(row_idx);
+        Row const row = this->rows.read_unsafe(row_idx);
+        *out = LineInfo{
+            .file_path = this->file_paths.read_unsafe(row.file_no),
+            .line_no = row.line_no,
+            .column_no = row.column_no,
+        };
+
         return Status::Ok;
     }
 };
