@@ -5,13 +5,18 @@ using namespace zx;
 constexpr u64 MEMORY_SIZE = u64{1} << 16;
 
 static void do_test(Backtrace *err_bt, Alloc *alloc) {
+    // null output pointers are rejected before any allocation is attempted.
+    assert(AllocStatus::Nullptr ==
+           alloc->aligned_alloc<u8>(err_bt, 1, 1, nullptr));
+    assert(AllocStatus::Nullptr == alloc->alloc<u8>(err_bt, 1, nullptr));
+
     SliceMut<i32 *> slice;
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok == alloc->alloc<i32 *>(err_bt, 100, &slice), err_bt);
     assert(slice.len() == 100);
 
     for (u64 i = 0; i < 100; i++) {
-        testing::assert_with_trace(
+        assert_with_trace(
             AllocStatus::Ok ==
                 alloc->create<i32>(err_bt, slice.offset_mut_unsafe(i)),
             err_bt);
@@ -23,7 +28,7 @@ static void do_test(Backtrace *err_bt, Alloc *alloc) {
     }
 
     SliceMut<u256> zero_len;
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok == alloc->alloc<u256>(err_bt, 0, &zero_len), err_bt);
     assert(zero_len.len() == 0);
 
@@ -42,9 +47,9 @@ static void do_test(Backtrace *err_bt, Alloc *alloc) {
 
     {
         SliceMut<u8> big = SliceMut<u8>::init_dangling();
-        testing::assert_with_trace(
-            AllocStatus::Ok == alloc->alloc<u8>(err_bt, MEMORY_SIZE, &big),
-            err_bt);
+        assert_with_trace(AllocStatus::Ok ==
+                              alloc->alloc<u8>(err_bt, MEMORY_SIZE, &big),
+                          err_bt);
         assert(big.ptr() != dangling);
         assert(big.len() == MEMORY_SIZE);
     }
@@ -55,8 +60,8 @@ static void do_test(Backtrace *err_bt, Alloc *alloc) {
     assert(small.len() == 0);
 
     SliceMut<u256> zero2 = SliceMut<u256>::init_dangling();
-    testing::assert_with_trace(
-        AllocStatus::Ok == alloc->alloc<u256>(err_bt, 0, &zero2), err_bt);
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<u256>(err_bt, 0, &zero2),
+                      err_bt);
     assert(zero2.ptr() != (u256 *)dangling);
     assert(__builtin_is_aligned(zero2.ptr(), alignof(u256)));
 }
@@ -66,7 +71,7 @@ static void do_test_nocap(Backtrace *err_bt) {
 
     SliceMut<u64> slice;
     AllocStatus const status = alloc.alloc<u64>(err_bt, 0, &slice);
-    testing::assert_with_trace(AllocStatus::Ok == status, err_bt);
+    assert_with_trace(AllocStatus::Ok == status, err_bt);
 
     assert(AllocStatus::OutOfMemory == alloc.alloc<u64>(err_bt, 1, &slice));
     assert(AllocStatus::OutOfMemory == alloc.alloc<u64>(err_bt, 69, &slice));
@@ -80,7 +85,7 @@ static void do_test_resize(Backtrace *err_bt, SliceMut<u8> mem) {
     Alloc alloc = Alloc::init(mem.slice_unsafe(0, CAP));
 
     SliceMut<u8> nums;
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok == alloc.alloc<u8>(err_bt, BUF_LEN, &nums), err_bt);
 
     for (u8 i = 0; i < BUF_LEN; i++) {
@@ -91,7 +96,7 @@ static void do_test_resize(Backtrace *err_bt, SliceMut<u8> mem) {
     assert(resize_offset == nums.len());
 
     SliceMut<u8> nums2;
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok == alloc.alloc<u8>(err_bt, BUF_LEN, &nums2), err_bt);
 
     for (u8 i = 0; i < BUF_LEN; i++) {
@@ -102,10 +107,10 @@ static void do_test_resize(Backtrace *err_bt, SliceMut<u8> mem) {
     assert(AllocStatus::OutOfMemory ==
            alloc.alloc<u8>(err_bt, BUF_LEN, &nums3));
 
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocResizeStatus::Ok == alloc.resize(err_bt, resize_offset), err_bt);
 
-    testing::assert_with_trace(
+    assert_with_trace(
         AllocStatus::Ok == alloc.alloc<u8>(err_bt, BUF_LEN, &nums3), err_bt);
 
     for (u8 i = 0; i < BUF_LEN; i++) {
@@ -121,10 +126,9 @@ int main() {
     Backtrace err_bt = Backtrace::init();
 
     u8 *mem = nullptr;
-    testing::assert_with_trace(
-        page_alloc::AllocStatus::Ok ==
-            page_alloc::alloc_4kb(&err_bt, MEMORY_SIZE, &mem),
-        &err_bt);
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(&err_bt, MEMORY_SIZE, &mem),
+                      &err_bt);
 
     SliceMut<u8> slice = SliceMut<u8>::init_unsafe(mem, MEMORY_SIZE);
 
@@ -135,9 +139,9 @@ int main() {
 
     do_test_resize(&err_bt, slice);
 
-    testing::assert_with_trace(page_alloc::FreeStatus::Ok ==
-                                   page_alloc::free(&err_bt, mem, MEMORY_SIZE),
-                               &err_bt);
+    assert_with_trace(page_alloc::FreeStatus::Ok ==
+                          page_alloc::free(&err_bt, mem, MEMORY_SIZE),
+                      &err_bt);
 
     return 0;
 }

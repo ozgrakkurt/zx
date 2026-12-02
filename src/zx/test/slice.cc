@@ -11,17 +11,17 @@ static void test_slicing_impl(Backtrace *err_bt) {
     S<u16> other;
 
     // SLICE
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice(err_bt, 0, 5, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice(err_bt, 0, 5, &other),
+                      err_bt);
     assert(slice.memcmp_unsafe(other) == 0);
 
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice(err_bt, 4, 0, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice(err_bt, 4, 0, &other),
+                      err_bt);
     assert(other.len() == 0);
 
     // edge
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice(err_bt, 5, 0, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice(err_bt, 5, 0, &other),
+                      err_bt);
     assert(other.len() == 0);
 
     // oob
@@ -40,17 +40,17 @@ static void test_slicing_impl(Backtrace *err_bt) {
     assert(other.len() == 0);
 
     // SLICE_AT
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice_at(err_bt, 0, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice_at(err_bt, 0, &other),
+                      err_bt);
     assert(other.memcmp_unsafe(slice) == 0);
 
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice_at(err_bt, 4, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice_at(err_bt, 4, &other),
+                      err_bt);
     assert(other.len() == 1);
     assert(other.memcmp_unsafe(slice.slice_unsafe(4, 1)) == 0);
 
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.slice_at(err_bt, 5, &other), err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.slice_at(err_bt, 5, &other),
+                      err_bt);
     assert(other.len() == 0);
 
     // oob
@@ -107,11 +107,10 @@ static void test_memfunctions(Backtrace *err_bt) {
 
     data[0] = 1131;
     data[4] = 69;
-    testing::assert_with_trace(
-        SliceMemcpyStatus::Ok ==
-            slice.slice_unsafe(0, 1).memcpy_from(
-                err_bt, slice.slice_unsafe(4, 1).as_const()),
-        err_bt);
+    assert_with_trace(SliceMemcpyStatus::Ok ==
+                          slice.slice_unsafe(0, 1).memcpy_from(
+                              err_bt, slice.slice_unsafe(4, 1).as_const()),
+                      err_bt);
     assert(data[0] == 69);
 
     data[0] = 69;
@@ -131,12 +130,10 @@ static void test_write_access(Backtrace *err_bt) {
     SliceMut<u16> const slice = SliceMut<u16>::init_unsafe(data, data_len);
 
     // WRITE
-    testing::assert_with_trace(SliceStatus::Ok == slice.write(err_bt, 0, 69),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.write(err_bt, 0, 69), err_bt);
     assert(data[0] == 69);
 
-    testing::assert_with_trace(SliceStatus::Ok == slice.write(err_bt, 4, 1131),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.write(err_bt, 4, 1131), err_bt);
     assert(data[4] == 1131);
 
     // oob
@@ -151,17 +148,17 @@ static void test_write_access(Backtrace *err_bt) {
     assert(data[2] == 11);
 
     // WRITE_UNALIGNED
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.template write_unaligned<u8>(err_bt, 1, 255),
-        err_bt);
+    assert_with_trace(SliceStatus::Ok ==
+                          slice.template write_unaligned<u8>(err_bt, 1, 255),
+                      err_bt);
     assert(data[0] == 10);  // unchanged
     assert(data[1] == 255); // low byte should be 255
     assert(data[2] == 11);  // unchanged
 
-    testing::assert_with_trace(SliceStatus::Ok ==
-                                   slice.template write_unaligned<u64>(
-                                       err_bt, 0, 0x0123456789ABCDEF__wbu),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok ==
+                          slice.template write_unaligned<u64>(
+                              err_bt, 0, 0x0123456789ABCDEF__wbu),
+                      err_bt);
     u64 result;
     __builtin_memcpy(&result, &data[0], sizeof(u64));
     assert(result == 0x0123456789ABCDEF__wbu);
@@ -177,9 +174,9 @@ static void test_write_access(Backtrace *err_bt) {
            slice.template write_unaligned<u8>(err_bt, 50, 100));
 
     // Should still work for valid offset
-    testing::assert_with_trace(
-        SliceStatus::Ok == slice.template write_unaligned<u16>(err_bt, 4, 42),
-        err_bt);
+    assert_with_trace(SliceStatus::Ok ==
+                          slice.template write_unaligned<u16>(err_bt, 4, 42),
+                      err_bt);
     assert(data[4] == 42);
 }
 
@@ -197,12 +194,10 @@ static void test_read_access_impl(Backtrace *err_bt) {
     u8 small_val = 211;
 
     // OFFSET
-    testing::assert_with_trace(SliceStatus::Ok == slice.offset(err_bt, 0, &ptr),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.offset(err_bt, 0, &ptr), err_bt);
     assert(*ptr == 1);
 
-    testing::assert_with_trace(SliceStatus::Ok == slice.offset(err_bt, 4, &ptr),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.offset(err_bt, 4, &ptr), err_bt);
     assert(*ptr == 5);
 
     // oob
@@ -217,12 +212,10 @@ static void test_read_access_impl(Backtrace *err_bt) {
     assert(*ptr == 5);
 
     // READ
-    testing::assert_with_trace(SliceStatus::Ok == slice.read(err_bt, 0, &val),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.read(err_bt, 0, &val), err_bt);
     assert(val == 1);
 
-    testing::assert_with_trace(SliceStatus::Ok == slice.read(err_bt, 3, &val),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.read(err_bt, 3, &val), err_bt);
     assert(val == 4);
 
     // READ_UNSAFE
@@ -234,8 +227,7 @@ static void test_read_access_impl(Backtrace *err_bt) {
 
     // READ_LAST
     val = 69;
-    testing::assert_with_trace(SliceStatus::Ok == slice.read_last(err_bt, &val),
-                               err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.read_last(err_bt, &val), err_bt);
     assert(val == 5);
 
     // null out
@@ -252,16 +244,14 @@ static void test_read_access_impl(Backtrace *err_bt) {
     // READ_UNALIGNED
     u64 expected;
     __builtin_memcpy(&expected, &data[1], sizeof(u64));
-    testing::assert_with_trace(
-        SliceStatus::Ok ==
-            slice.template read_unaligned<u64>(err_bt, 1, &big_val),
-        err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.template read_unaligned<u64>(
+                                             err_bt, 1, &big_val),
+                      err_bt);
     assert(big_val == expected);
 
-    testing::assert_with_trace(
-        SliceStatus::Ok ==
-            slice.template read_unaligned<u8>(err_bt, 2, &small_val),
-        err_bt);
+    assert_with_trace(SliceStatus::Ok == slice.template read_unaligned<u8>(
+                                             err_bt, 2, &small_val),
+                      err_bt);
     assert(small_val == 3);
 
     // oob
@@ -332,7 +322,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         Slice<u32> slice = Slice<u32>::init_unsafe(&data, 1);
         Slice<u8> slice8;
         SliceCastStatus status = slice.cast_truncate<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 4);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -343,7 +333,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_unsafe(data, 3);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast_truncate<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice16.len() == 1);
         assert((u64)slice16.ptr() == (u64)slice.ptr());
     }
@@ -363,7 +353,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         SliceMut<u8> slice = SliceMut<u8>::init_unsafe(data, 3);
         SliceMut<u16> slice16;
         SliceCastStatus status = slice.cast_truncate<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice16.len() == 1);
         assert((u64)slice16.ptr() == (u64)slice.ptr());
     }
@@ -391,8 +381,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_unsafe(&data[1], 2);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast_truncate<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::AlignMismatch,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::AlignMismatch, err_bt);
     }
 
     // immut: zero len dangling cast is ok
@@ -400,7 +389,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         Slice<u16> slice = Slice<u16>::init_dangling();
         Slice<u8> slice8;
         SliceCastStatus status = slice.cast_truncate<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 0);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -419,8 +408,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         SliceMut<u8> slice = SliceMut<u8>::init_unsafe(&data[1], 2);
         SliceMut<u16> slice16;
         SliceCastStatus status = slice.cast_truncate<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::AlignMismatch,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::AlignMismatch, err_bt);
     }
 
     // mut: zero len dangling cast is ok
@@ -428,7 +416,7 @@ static void test_cast_truncate(Backtrace *err_bt) {
         SliceMut<u16> slice = SliceMut<u16>::init_dangling();
         SliceMut<u8> slice8;
         SliceCastStatus status = slice.cast_truncate<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 0);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -441,7 +429,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u32> slice = Slice<u32>::init_unsafe(&data, 1);
         Slice<u8> slice8;
         SliceCastStatus status = slice.cast<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 4);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -452,7 +440,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_unsafe(data, 2);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice16.len() == 1);
         assert((u64)slice16.ptr() == (u64)slice.ptr());
     }
@@ -470,8 +458,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_unsafe(data, 3);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Truncation,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::Truncation, err_bt);
     }
 
     // immut: unsafe exact division
@@ -498,7 +485,7 @@ static void test_cast(Backtrace *err_bt) {
         SliceMut<u32> slice = SliceMut<u32>::init_unsafe(&data, 1);
         SliceMut<u8> slice8;
         SliceCastStatus status = slice.cast<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 4);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -509,8 +496,7 @@ static void test_cast(Backtrace *err_bt) {
         SliceMut<u8> slice = SliceMut<u8>::init_unsafe(data, 3);
         SliceMut<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Truncation,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::Truncation, err_bt);
     }
 
     // mut: unsafe exact division
@@ -537,8 +523,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_unsafe(&data[1], 2);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::AlignMismatch,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::AlignMismatch, err_bt);
     }
 
     // immut: zero len dangling cast is ok
@@ -546,7 +531,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u16> slice = Slice<u16>::init_dangling();
         Slice<u8> slice8;
         SliceCastStatus status = slice.cast<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 0);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -556,8 +541,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::init_dangling();
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::AlignMismatch,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::AlignMismatch, err_bt);
     }
 
     // immut: zero len cast to a wider type is ok when the dangling ptr is
@@ -566,7 +550,7 @@ static void test_cast(Backtrace *err_bt) {
         Slice<u8> slice = Slice<u8>::aligned_init_dangling_unsafe(2);
         Slice<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice16.len() == 0);
         assert((u64)slice16.ptr() == (u64)slice.ptr());
     }
@@ -584,8 +568,7 @@ static void test_cast(Backtrace *err_bt) {
         SliceMut<u8> slice = SliceMut<u8>::init_unsafe(&data[1], 2);
         SliceMut<u16> slice16;
         SliceCastStatus status = slice.cast<u16>(err_bt, &slice16);
-        testing::assert_with_trace(status == SliceCastStatus::AlignMismatch,
-                                   err_bt);
+        assert_with_trace(status == SliceCastStatus::AlignMismatch, err_bt);
     }
 
     // mut: zero len dangling cast is ok
@@ -593,7 +576,7 @@ static void test_cast(Backtrace *err_bt) {
         SliceMut<u16> slice = SliceMut<u16>::init_dangling();
         SliceMut<u8> slice8;
         SliceCastStatus status = slice.cast<u8>(err_bt, &slice8);
-        testing::assert_with_trace(status == SliceCastStatus::Ok, err_bt);
+        assert_with_trace(status == SliceCastStatus::Ok, err_bt);
         assert(slice8.len() == 0);
         assert((u64)slice8.ptr() == (u64)slice.ptr());
     }
@@ -624,7 +607,7 @@ static void test_aligned_init_dangling(Backtrace *err_bt) {
     {
         // valid
         Slice<u8> slice;
-        testing::assert_with_trace(
+        assert_with_trace(
             SliceAlignedInitStatus::Ok ==
                 Slice<u8>::aligned_init_dangling(err_bt, 128, &slice),
             err_bt);
@@ -650,7 +633,7 @@ static void test_aligned_init_dangling(Backtrace *err_bt) {
     {
         // valid
         SliceMut<u8> slice;
-        testing::assert_with_trace(
+        assert_with_trace(
             SliceAlignedInitStatus::Ok ==
                 SliceMut<u8>::aligned_init_dangling(err_bt, 128, &slice),
             err_bt);
@@ -691,17 +674,16 @@ static void test_from_ptr(Backtrace *err_bt) {
     u256 data = 69;
     u256 *ptr_mut = &data;
     SliceMut<u16> slice_mut;
-    testing::assert_with_trace(
-        SliceInitStatus::Ok ==
-            SliceMut<u16>::init_from_ptr(err_bt, ptr_mut, &slice_mut),
-        err_bt);
+    assert_with_trace(SliceInitStatus::Ok == SliceMut<u16>::init_from_ptr(
+                                                 err_bt, ptr_mut, &slice_mut),
+                      err_bt);
     assert(slice_mut.len() == sizeof(u256) / sizeof(u16));
 
     u256 const *ptr = &data;
     Slice<u32> slice;
-    testing::assert_with_trace(
-        SliceInitStatus::Ok == Slice<u32>::init_from_ptr(err_bt, ptr, &slice),
-        err_bt);
+    assert_with_trace(SliceInitStatus::Ok ==
+                          Slice<u32>::init_from_ptr(err_bt, ptr, &slice),
+                      err_bt);
     assert(slice.len() == sizeof(u256) / sizeof(u32));
 }
 
@@ -725,9 +707,9 @@ static void test_cstr() {
 static void test_immut(Backtrace *err_bt) {
     u32 data[20];
     Slice<u32> sli;
-    testing::assert_with_trace(Slice<u32>::init(err_bt, data, 20, &sli) ==
-                                   SliceInitStatus::Ok,
-                               err_bt);
+    assert_with_trace(Slice<u32>::init(err_bt, data, 20, &sli) ==
+                          SliceInitStatus::Ok,
+                      err_bt);
 
     for (u64 i = 0; i < 20; i++) {
         data[i] = 100;
@@ -743,12 +725,12 @@ static void test_immut(Backtrace *err_bt) {
     assert(status == SliceStatus::OutOfBounds);
 
     status = sli.offset(err_bt, 3, &pp);
-    testing::assert_with_trace(status == SliceStatus::Ok, err_bt);
+    assert_with_trace(status == SliceStatus::Ok, err_bt);
     assert((u64)&data[3] == (u64)pp);
 
     Slice<u16> sli16;
     SliceCastStatus cast_status = sli.cast_truncate<u16>(err_bt, &sli16);
-    testing::assert_with_trace(cast_status == SliceCastStatus::Ok, err_bt);
+    assert_with_trace(cast_status == SliceCastStatus::Ok, err_bt);
     assert(sli16.len() == mul_unsafe_u64(sli.len(), 2));
 
     Slice<u8> sli8 = sli.cast_truncate_unsafe<u8>();
@@ -770,9 +752,9 @@ static void test_immut(Backtrace *err_bt) {
 static void test_mut(Backtrace *err_bt) {
     u32 data[20];
     SliceMut<u32> sli;
-    testing::assert_with_trace(SliceMut<u32>::init(err_bt, data, 20, &sli) ==
-                                   SliceInitStatus::Ok,
-                               err_bt);
+    assert_with_trace(SliceMut<u32>::init(err_bt, data, 20, &sli) ==
+                          SliceInitStatus::Ok,
+                      err_bt);
 
     sli.memset(100);
 
@@ -792,12 +774,12 @@ static void test_mut(Backtrace *err_bt) {
     assert(status == SliceStatus::OutOfBounds);
 
     status = sli.offset_mut(err_bt, 3, &pp);
-    testing::assert_with_trace(status == SliceStatus::Ok, err_bt);
+    assert_with_trace(status == SliceStatus::Ok, err_bt);
     assert((u64)&data[3] == (u64)pp);
 
     SliceMut<u16> sli16;
     SliceCastStatus cast_status = sli.cast_truncate<u16>(err_bt, &sli16);
-    testing::assert_with_trace(cast_status == SliceCastStatus::Ok, err_bt);
+    assert_with_trace(cast_status == SliceCastStatus::Ok, err_bt);
     assert(sli16.len() == mul_unsafe_u64(sli.len(), 2));
 
     SliceMut<u8> sli8 = sli.cast_truncate_unsafe<u8>();
@@ -829,26 +811,26 @@ template <typename T> static void test_memcmp_impl(Backtrace *err_bt) {
 
     i32 res = 69;
 
-    testing::assert_with_trace(Slice<T>::init_unsafe(a, a_len).memcmp(
-                                   err_bt, Slice<T>::init_unsafe(a, a_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(Slice<T>::init_unsafe(a, a_len).memcmp(
+                          err_bt, Slice<T>::init_unsafe(a, a_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res == 0);
     assert(Slice<T>::init_unsafe(a, a_len).memcmp_unsafe(
                Slice<T>::init_unsafe(a, a_len)) == 0);
 
-    testing::assert_with_trace(Slice<T>::init_unsafe(a, a_len).memcmp(
-                                   err_bt, Slice<T>::init_unsafe(c, c_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(Slice<T>::init_unsafe(a, a_len).memcmp(
+                          err_bt, Slice<T>::init_unsafe(c, c_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res < 0);
     assert(Slice<T>::init_unsafe(a, a_len).memcmp_unsafe(
                Slice<T>::init_unsafe(c, c_len)) < 0);
 
-    testing::assert_with_trace(Slice<T>::init_unsafe(c, c_len).memcmp(
-                                   err_bt, Slice<T>::init_unsafe(a, a_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(Slice<T>::init_unsafe(c, c_len).memcmp(
+                          err_bt, Slice<T>::init_unsafe(a, a_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res > 0);
     assert(Slice<T>::init_unsafe(c, c_len).memcmp_unsafe(
                Slice<T>::init_unsafe(a, a_len)) > 0);
@@ -861,26 +843,26 @@ template <typename T> static void test_memcmp_impl(Backtrace *err_bt) {
            SliceMemcmpStatus::SizeMismatch);
 
     res = 69;
-    testing::assert_with_trace(SliceMut<T>::init_unsafe(a, a_len).memcmp(
-                                   err_bt, SliceMut<T>::init_unsafe(a, a_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(SliceMut<T>::init_unsafe(a, a_len).memcmp(
+                          err_bt, SliceMut<T>::init_unsafe(a, a_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res == 0);
     assert(SliceMut<T>::init_unsafe(a, a_len).memcmp_unsafe(
                SliceMut<T>::init_unsafe(a, a_len)) == 0);
 
-    testing::assert_with_trace(SliceMut<T>::init_unsafe(a, a_len).memcmp(
-                                   err_bt, SliceMut<T>::init_unsafe(c, c_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(SliceMut<T>::init_unsafe(a, a_len).memcmp(
+                          err_bt, SliceMut<T>::init_unsafe(c, c_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res < 0);
     assert(SliceMut<T>::init_unsafe(a, a_len).memcmp_unsafe(
                SliceMut<T>::init_unsafe(c, c_len)) < 0);
 
-    testing::assert_with_trace(SliceMut<T>::init_unsafe(c, c_len).memcmp(
-                                   err_bt, SliceMut<T>::init_unsafe(a, a_len),
-                                   &res) == SliceMemcmpStatus::Ok,
-                               err_bt);
+    assert_with_trace(SliceMut<T>::init_unsafe(c, c_len).memcmp(
+                          err_bt, SliceMut<T>::init_unsafe(a, a_len), &res) ==
+                          SliceMemcmpStatus::Ok,
+                      err_bt);
     assert(res > 0);
     assert(SliceMut<T>::init_unsafe(c, c_len).memcmp_unsafe(
                SliceMut<T>::init_unsafe(a, a_len)) > 0);

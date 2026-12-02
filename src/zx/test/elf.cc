@@ -4,28 +4,122 @@ using namespace zx;
 
 #ifdef ZX_DEBUG_INFO
 
-void cmmb(Backtrace *err_bt) {
-    Backtrace::collect(err_bt);
-    elf::print_stack_trace_panic(err_bt);
+// The address that main returns to after collect_trace is called. This gives
+// the test a known PC in this file, independent of how the backtrace walker
+// handles the test helper's own frame.
+static u64 g_return_pc = 0;
+
+__attribute__((noinline)) static void collect_trace(Backtrace *bt) {
+    g_return_pc = (u64)__builtin_return_address(0);
+    Backtrace::collect(bt);
 }
 
-void callme_maybe(Backtrace *err_bt, u64 iter) {
-    if (iter > 5) {
-        Backtrace::collect(err_bt);
-        elf::print_stack_trace_panic(err_bt);
-    } else {
-        callme_maybe(err_bt, iter + 1);
+static bool contains(Slice<u8> haystack, Slice<u8> needle) {
+    if (needle.len() > haystack.len()) {
+        return false;
     }
+
+    for (u64 i = 0; i + needle.len() <= haystack.len(); i++) {
+        if (haystack.slice_unsafe(i, needle.len()).memcmp_unsafe(needle) == 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 int main() {
-    Backtrace err_bt = Backtrace::init();
+    constexpr u64 MEM_CAP = u64{1} << 25;
 
-    callme_maybe(&err_bt, 0);
-    cmmb(&err_bt);
+    Backtrace err = Backtrace::init();
 
-    // uncomment to actually see the print outputs in the terminal.
-    // sys::exit_group(sys::EXIT_FAILURE);
+    // Allocate the parse arenas directly instead of using page_alloc, so this
+    // test also works on machines with a low RLIMIT_MEMLOCK.
+    u8 *mem = nullptr;
+    assert_with_trace(
+        sys::MMapStatus::Ok ==
+            sys::mmap(&err, nullptr, MEM_CAP, sys::PROT_READ | sys::PROT_WRITE,
+                      sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1, 0, &mem),
+        &err);
+
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, MEM_CAP / 2));
+    Alloc tmp_alloc =
+        Alloc::init(SliceMut<u8>::init_unsafe(&mem[MEM_CAP / 2], MEM_CAP / 2));
+
+    SliceMut<u8> self_exe;
+    assert_with_trace(io::ReadFileStatus::Ok ==
+                          io::read_file(&err,
+                                        CString::init_unsafe("/proc/self/exe"),
+                                        16, &alloc, &self_exe),
+                      &err);
+    assert(self_exe.len() > 64);
+
+    Slice<u8> const exe = self_exe.as_const();
+    assert(exe.read_unsafe(0) == 0x7f);
+    assert(exe.read_unsafe(1) == 'E');
+    assert(exe.read_unsafe(2) == 'L');
+    assert(exe.read_unsafe(3) == 'F');
+
+    elf::File file;
+    assert_with_trace(
+        elf::Status::Ok == elf::File::init(&err, &alloc, exe, &file), &err);
+
+    elf::Section debug_line_section;
+    assert_with_trace(
+        elf::Status::Ok ==
+            file.get_section(&err,
+                             CString::init_unsafe(".debug_line").as_slice(),
+                             &debug_line_section),
+        &err);
+
+    elf::Section debug_line_str_section;
+    assert_with_trace(
+        elf::Status::Ok ==
+            file.get_section(&err,
+                             CString::init_unsafe(".debug_line_str").as_slice(),
+                             &debug_line_str_section),
+        &err);
+
+    elf_debug_line::DebugLine debug_line;
+    assert_with_trace(elf_debug_line::Status::Ok ==
+                          elf_debug_line::DebugLine::init(
+                              &err, &alloc, &tmp_alloc, debug_line_section.body,
+                              debug_line_str_section.body, &debug_line),
+                      &err);
+
+    assert(debug_line.file_paths.len() > 0);
+    assert(debug_line.rows.len() > 0);
+    assert(debug_line.rows.len() == debug_line.row_infos.len());
+
+    Backtrace bt = Backtrace::init();
+    collect_trace(&bt);
+
+    u64 resolved_count = 0;
+    for (u64 i = 0; i < Backtrace::LEN; i++) {
+        u64 const pc = bt.program_counters[i];
+        if (pc == 0) {
+            break;
+        }
+
+        elf_debug_line::DebugLine::LineInfo info;
+        if (elf_debug_line::Status::Ok ==
+            debug_line.get_line_info(&err, pc, &info)) {
+            resolved_count++;
+        }
+    }
+    assert(resolved_count > 0);
+
+    // main's call site must resolve to this file.
+    elf_debug_line::DebugLine::LineInfo self_info;
+    assert_with_trace(elf_debug_line::Status::Ok ==
+                          debug_line.get_line_info(
+                              &err, sub_unsafe_u64(g_return_pc, 1), &self_info),
+                      &err);
+    assert(contains(self_info.file_path.as_slice(),
+                    CString::init_unsafe("elf.cc").as_slice()));
+
+    assert_with_trace(sys::MMapStatus::Ok == sys::munmap(&err, mem, MEM_CAP),
+                      &err);
 
     return 0;
 }

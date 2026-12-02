@@ -12,7 +12,7 @@ static i32 open_temporary_file(Backtrace *err_bt) {
 
     u64 seed = 0;
     u64 n_read = 0;
-    testing::assert_with_trace(
+    assert_with_trace(
         sys::GetRandomStatus::Ok ==
             sys::getrandom(err_bt, (u8 *)&seed, sizeof(seed), 0, &n_read),
         err_bt);
@@ -30,17 +30,15 @@ static i32 open_temporary_file(Backtrace *err_bt) {
     assert(sub_unsafe_u64(fmt.written().len(), 1) == path_len);
 
     i32 fd = -1;
-    testing::assert_with_trace(sys::OpenStatus::Ok ==
-                                   sys::open(err_bt, path,
-                                             sys::O_RDWR | sys::O_CREAT,
-                                             sys::S_IWUSR | sys::S_IRUSR, &fd),
-                               err_bt);
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, path, sys::O_RDWR | sys::O_CREAT,
+                                    sys::S_IWUSR | sys::S_IRUSR, &fd),
+                      err_bt);
     assert(fd != -1);
 
-    testing::assert_with_trace(
-        sys::UnlinkAtStatus::Ok ==
-            sys::unlink_at(err_bt, sys::AT_FDCWD, path, 0),
-        err_bt);
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlink_at(err_bt, sys::AT_FDCWD, path, 0),
+                      err_bt);
 
     return fd;
 }
@@ -50,17 +48,17 @@ static void test_mmap(Backtrace *err_bt) {
 
     u64 const len = 4096;
 
-    testing::assert_with_trace(
+    assert_with_trace(
         sys::FTruncateStatus::Ok == sys::ftruncate(err_bt, fd, len), err_bt);
 
     u8 *addr = nullptr;
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok == sys::mmap(err_bt, nullptr, len, sys::PROT_NONE,
-                                         sys::MAP_SHARED, fd, 0, &addr),
-        err_bt);
+    assert_with_trace(sys::MMapStatus::Ok ==
+                          sys::mmap(err_bt, nullptr, len, sys::PROT_NONE,
+                                    sys::MAP_SHARED, fd, 0, &addr),
+                      err_bt);
     assert(addr != nullptr);
 
-    testing::assert_with_trace(
+    assert_with_trace(
         sys::MProtectStatus::Ok ==
             sys::mprotect(err_bt, addr, len, sys::PROT_READ | sys::PROT_WRITE),
         err_bt);
@@ -70,8 +68,8 @@ static void test_mmap(Backtrace *err_bt) {
 
     assert(slice.read_unsafe(3069) == 69);
 
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok == sys::munmap(err_bt, addr, len), err_bt);
+    assert_with_trace(sys::MMapStatus::Ok == sys::munmap(err_bt, addr, len),
+                      err_bt);
 }
 
 static void test_file(Backtrace *err_bt) {
@@ -79,9 +77,9 @@ static void test_file(Backtrace *err_bt) {
 
     u64 const file_size = 5000;
 
-    testing::assert_with_trace(sys::FTruncateStatus::Ok ==
-                                   sys::ftruncate(err_bt, fd, file_size),
-                               err_bt);
+    assert_with_trace(sys::FTruncateStatus::Ok ==
+                          sys::ftruncate(err_bt, fd, file_size),
+                      err_bt);
 
     constexpr u64 data_len = 1020;
 
@@ -92,17 +90,15 @@ static void test_file(Backtrace *err_bt) {
     rand.fill(data);
 
     i64 offset = 0;
-    testing::assert_with_trace(
-        sys::LSeekStatus::Ok ==
-            sys::lseek(err_bt, fd, 2000, sys::SEEK_SET, &offset),
-        err_bt);
+    assert_with_trace(sys::LSeekStatus::Ok ==
+                          sys::lseek(err_bt, fd, 2000, sys::SEEK_SET, &offset),
+                      err_bt);
     assert(offset == 2000);
 
     u64 n = 0;
-    testing::assert_with_trace(
-        sys::WriteStatus::Ok ==
-            sys::write(err_bt, fd, data.ptr(), data.len(), &n),
-        err_bt);
+    assert_with_trace(sys::WriteStatus::Ok ==
+                          sys::write(err_bt, fd, data.ptr(), data.len(), &n),
+                      err_bt);
     assert(n == data.len());
 
     u8 out_buf[data_len];
@@ -111,35 +107,34 @@ static void test_file(Backtrace *err_bt) {
     // read from improper position, the cursor on the file is pointing to 2000 +
     // out.len() since we just did a write that advanced the cursor.
     n = 0;
-    testing::assert_with_trace(
-        sys::ReadStatus::Ok == sys::read(err_bt, fd, out.ptr(), out.len(), &n),
-        err_bt);
+    assert_with_trace(sys::ReadStatus::Ok ==
+                          sys::read(err_bt, fd, out.ptr(), out.len(), &n),
+                      err_bt);
     assert(n == out.len());
 
     assert(out.memcmp_unsafe(data) != 0);
 
     // seek to proper position
-    testing::assert_with_trace(
-        sys::LSeekStatus::Ok ==
-            sys::lseek(err_bt, fd, 2000, sys::SEEK_SET, &offset),
-        err_bt);
+    assert_with_trace(sys::LSeekStatus::Ok ==
+                          sys::lseek(err_bt, fd, 2000, sys::SEEK_SET, &offset),
+                      err_bt);
     assert(offset == 2000);
 
     n = 0;
-    testing::assert_with_trace(
-        sys::ReadStatus::Ok == sys::read(err_bt, fd, out.ptr(), out.len(), &n),
-        err_bt);
+    assert_with_trace(sys::ReadStatus::Ok ==
+                          sys::read(err_bt, fd, out.ptr(), out.len(), &n),
+                      err_bt);
     assert(n == out.len());
 
     assert(out.memcmp_unsafe(data) == 0);
 
     statx::StatX statx;
     __builtin_memset(&statx, 0, sizeof(statx));
-    testing::assert_with_trace(sys::StatXStatus::Ok ==
-                                   sys::statx(err_bt, fd, (u8 const *)"",
-                                              sys::AT_EMPTY_PATH,
-                                              statx::STATX_MODE, &statx),
-                               err_bt);
+    assert_with_trace(sys::StatXStatus::Ok ==
+                          sys::statx(err_bt, fd, (u8 const *)"",
+                                     sys::AT_EMPTY_PATH, statx::STATX_MODE,
+                                     &statx),
+                      err_bt);
     assert(statx.stx_size == file_size);
     assert((statx.stx_mask & statx::STATX_MODE) != 0);
 
@@ -149,7 +144,7 @@ static void test_file(Backtrace *err_bt) {
     u64 const p_offset = 1269;
 
     n = 0;
-    testing::assert_with_trace(
+    assert_with_trace(
         sys::PWriteStatus::Ok ==
             sys::pwrite(err_bt, fd, data.ptr(), data.len(), p_offset, &n),
         err_bt);
@@ -157,20 +152,20 @@ static void test_file(Backtrace *err_bt) {
 
     // read from wrong offset
     n = 0;
-    testing::assert_with_trace(
-        sys::PReadStatus::Ok ==
-            sys::pread(err_bt, fd, out.ptr(), out.len(), p_offset + 3, &n),
-        err_bt);
+    assert_with_trace(sys::PReadStatus::Ok == sys::pread(err_bt, fd, out.ptr(),
+                                                         out.len(),
+                                                         p_offset + 3, &n),
+                      err_bt);
     assert(n == out.len());
 
     assert(out.memcmp_unsafe(data) != 0);
 
     // read from right offset
     n = 0;
-    testing::assert_with_trace(
-        sys::PReadStatus::Ok ==
-            sys::pread(err_bt, fd, out.ptr(), out.len(), p_offset, &n),
-        err_bt);
+    assert_with_trace(sys::PReadStatus::Ok == sys::pread(err_bt, fd, out.ptr(),
+                                                         out.len(), p_offset,
+                                                         &n),
+                      err_bt);
     assert(n == out.len());
 
     assert(out.memcmp_unsafe(data) == 0);

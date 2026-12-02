@@ -52,15 +52,14 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
     }
 
     zx::u64 bound = zx::U64_MAX;
-    zx::testing::assert_with_trace(
-        noz::CompressBoundStatus::Ok ==
-            noz::compress_bound(err_bt, input.len(), &bound),
-        err_bt);
+    zx::assert_with_trace(noz::CompressBoundStatus::Ok ==
+                              noz::compress_bound(err_bt, input.len(), &bound),
+                          err_bt);
     zx::assert(bound <= compressed.len());
 
     compressed.memset(0xaa);
     zx::u64 n_written = zx::U64_MAX;
-    zx::testing::assert_with_trace(
+    zx::assert_with_trace(
         noz::CompressStatus::Ok ==
             noz::compress(err_bt, input.as_const(), compressed, &n_written),
         err_bt);
@@ -71,7 +70,7 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
     copy.memcpy_from_unsafe(compressed.as_const().slice_unsafe(0, n_written));
 
     zx::u64 n_read = zx::U64_MAX;
-    zx::testing::assert_with_trace(
+    zx::assert_with_trace(
         noz::DecompressStatus::Ok ==
             noz::decompress(err_bt, copy.as_const(), output, &n_read),
         err_bt);
@@ -82,10 +81,9 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
 
 zx::Alloc make_alloc(zx::Backtrace *err_bt, zx::u64 size) {
     zx::u8 *mem = nullptr;
-    zx::testing::assert_with_trace(
-        zx::page_alloc::AllocStatus::Ok ==
-            zx::page_alloc::alloc_4kb(err_bt, size, &mem),
-        err_bt);
+    zx::assert_with_trace(zx::page_alloc::AllocStatus::Ok ==
+                              zx::page_alloc::alloc_4kb(err_bt, size, &mem),
+                          err_bt);
 
     zx::Alloc alloc =
         zx::Alloc::init(zx::SliceMut<zx::u8>::init_unsafe(mem, size));
@@ -102,13 +100,12 @@ static zx::SliceMut<zx::u8> make_guarded_alloc(zx::Backtrace *err_bt,
     zx::u8 *mem = nullptr;
     zx::page_alloc::AllocStatus const alloc_status =
         zx::page_alloc::alloc_4kb(err_bt, mem_size, &mem);
-    zx::testing::assert_with_trace(
-        alloc_status == zx::page_alloc::AllocStatus::Ok, err_bt);
+    zx::assert_with_trace(alloc_status == zx::page_alloc::AllocStatus::Ok,
+                          err_bt);
 
     zx::sys::MProtectStatus sys_status =
         zx::sys::mprotect(err_bt, &mem[capacity], capacity, zx::sys::PROT_NONE);
-    zx::testing::assert_with_trace(sys_status == zx::sys::MProtectStatus::Ok,
-                                   err_bt);
+    zx::assert_with_trace(sys_status == zx::sys::MProtectStatus::Ok, err_bt);
 
     zx::SliceMut<zx::u8> ret = zx::SliceMut<zx::u8>::init_unsafe(mem, capacity);
     ret.memset(0);

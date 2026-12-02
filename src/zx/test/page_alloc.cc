@@ -8,8 +8,8 @@ static void do_test(allocfn alloc, u64 size) {
     Backtrace err_bt = Backtrace::init();
 
     u8 *mem = nullptr;
-    testing::assert_with_trace(
-        page_alloc::AllocStatus::Ok == alloc(&err_bt, size, &mem), &err_bt);
+    assert_with_trace(page_alloc::AllocStatus::Ok == alloc(&err_bt, size, &mem),
+                      &err_bt);
     assert(mem != nullptr);
 
     assert(size > 0);
@@ -19,14 +19,14 @@ static void do_test(allocfn alloc, u64 size) {
 
     mem[size / 2] = first + last;
 
-    testing::assert_with_trace(page_alloc::FreeStatus::Ok ==
-                                   page_alloc::free(&err_bt, mem, size),
-                               &err_bt);
+    assert_with_trace(page_alloc::FreeStatus::Ok ==
+                          page_alloc::free(&err_bt, mem, size),
+                      &err_bt);
 
     // munmaping an already unmapped region doesn't fail
-    testing::assert_with_trace(page_alloc::FreeStatus::Ok ==
-                                   page_alloc::free(&err_bt, mem, size),
-                               &err_bt);
+    assert_with_trace(page_alloc::FreeStatus::Ok ==
+                          page_alloc::free(&err_bt, mem, size),
+                      &err_bt);
 }
 
 int main(void) {

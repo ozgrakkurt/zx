@@ -6,6 +6,12 @@ using namespace zx;
 // within this many yields then something is wrong.
 constexpr u64 SPIN_LIMIT = 100000;
 
+// `sys` no longer exposes these tiny wrappers, but the test still needs the
+// raw syscalls. Keep them local to the test.
+static void sched_yield_() { (void)syscall0(sys::NR_SCHED_YIELD); }
+
+static i32 getppid_() { return (i32)syscall0(sys::NR_GETPPID); }
+
 // wait until value becomes expected without burning cpu. panics instead of
 // hanging forever if the thread never runs.
 static void wait_value(u64_c const *value, u64_c expected) {
@@ -16,7 +22,7 @@ static void wait_value(u64_c const *value, u64_c expected) {
 
         // yield so a spawned thread gets cpu time even on a machine with fewer
         // cpus than threads.
-        sys::sched_yield();
+        sched_yield_();
     }
 
     assert(false);
@@ -221,7 +227,7 @@ __attribute__((noreturn)) static void basic_fn(void *usr_ctx) {
     ctx->self_seen = (u64)usr_ctx;
     ctx->stack_probe = (u64)&probe;
     ctx->deep_stack_ok = touch_deep_stack() ? 1 : 0;
-    ctx->ppid = sys::getppid();
+    ctx->ppid = getppid_();
 
 #ifdef ZX_DEBUG_INFO
     // thread entry should have installed a per-thread alternate signal stack.
@@ -251,9 +257,9 @@ static void test_basic_spawn() {
 
     BasicCtx ctx = {};
 
-    testing::assert_with_trace(thread::SpawnStatus::Ok ==
-                                   thread::spawn(&err_bt, basic_fn, &ctx),
-                               &err_bt);
+    assert_with_trace(thread::SpawnStatus::Ok ==
+                          thread::spawn(&err_bt, basic_fn, &ctx),
+                      &err_bt);
 
     wait_value(&ctx.done, 1);
 
@@ -261,7 +267,7 @@ static void test_basic_spawn() {
     assert(ctx.self_seen == (u64)&ctx);
 
     // the thread is in the same process so it sees the same parent.
-    assert(ctx.ppid == sys::getppid());
+    assert(ctx.ppid == getppid_());
 
     // the thread should have been able to use a large part of the stack that
     // spawn allocated for it.
@@ -317,10 +323,9 @@ static void test_multiple_threads() {
     for (u64 i = 0; i < N_THREADS; i++) {
         items[i].shared = &shared;
 
-        testing::assert_with_trace(
-            thread::SpawnStatus::Ok ==
-                thread::spawn(&err_bt, multi_fn, &items[i]),
-            &err_bt);
+        assert_with_trace(thread::SpawnStatus::Ok ==
+                              thread::spawn(&err_bt, multi_fn, &items[i]),
+                          &err_bt);
     }
 
     wait_value(&shared.done, N_THREADS);

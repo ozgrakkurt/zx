@@ -68,10 +68,9 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
 
 zx::Alloc make_alloc(zx::Backtrace *err_bt, zx::u64 size) {
     zx::u8 *mem = nullptr;
-    zx::testing::assert_with_trace(
-        zx::page_alloc::AllocStatus::Ok ==
-            zx::page_alloc::alloc_4kb(err_bt, size, &mem),
-        err_bt);
+    zx::assert_with_trace(zx::page_alloc::AllocStatus::Ok ==
+                              zx::page_alloc::alloc_4kb(err_bt, size, &mem),
+                          err_bt);
 
     zx::Alloc alloc =
         zx::Alloc::init(zx::SliceMut<zx::u8>::init_unsafe(mem, size));
@@ -88,13 +87,12 @@ static zx::SliceMut<zx::u8> make_guarded_alloc(zx::Backtrace *err_bt,
     zx::u8 *mem = nullptr;
     zx::page_alloc::AllocStatus const alloc_status =
         zx::page_alloc::alloc_4kb(err_bt, mem_size, &mem);
-    zx::testing::assert_with_trace(
-        alloc_status == zx::page_alloc::AllocStatus::Ok, err_bt);
+    zx::assert_with_trace(alloc_status == zx::page_alloc::AllocStatus::Ok,
+                          err_bt);
 
     zx::sys::MProtectStatus sys_status =
         zx::sys::mprotect(err_bt, &mem[capacity], capacity, zx::sys::PROT_NONE);
-    zx::testing::assert_with_trace(sys_status == zx::sys::MProtectStatus::Ok,
-                                   err_bt);
+    zx::assert_with_trace(sys_status == zx::sys::MProtectStatus::Ok, err_bt);
 
     zx::SliceMut<zx::u8> ret = zx::SliceMut<zx::u8>::init_unsafe(mem, capacity);
     ret.memset(0);

@@ -44,7 +44,7 @@ static Ring ring_init(Backtrace *err_bt) {
     __builtin_memset(&params, 0, sizeof(params));
 
     i32 fd = -1;
-    testing::assert_with_trace(
+    assert_with_trace(
         sys::IoUringSetupStatus::Ok ==
             sys::io_uring_setup(err_bt, RING_ENTRIES, &params, &fd),
         err_bt);
@@ -66,38 +66,37 @@ static Ring ring_init(Backtrace *err_bt) {
     }
 
     u8 *ring_mem = nullptr;
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok == sys::mmap(err_bt, nullptr, ring_sz,
-                                         sys::PROT_READ | sys::PROT_WRITE,
-                                         sys::MAP_SHARED | sys::MAP_POPULATE,
-                                         fd, (i64)io_uring::IORING_OFF_SQ_RING,
-                                         &ring_mem),
-        err_bt);
+    assert_with_trace(sys::MMapStatus::Ok ==
+                          sys::mmap(err_bt, nullptr, ring_sz,
+                                    sys::PROT_READ | sys::PROT_WRITE,
+                                    sys::MAP_SHARED | sys::MAP_POPULATE, fd,
+                                    (i64)io_uring::IORING_OFF_SQ_RING,
+                                    &ring_mem),
+                      err_bt);
     assert(ring_mem != nullptr);
 
     u8 *cq_mem = ring_mem;
     u64 cq_mem_sz = 0;
     if (!single_mmap) {
         cq_mem_sz = cq_ring_sz;
-        testing::assert_with_trace(
-            sys::MMapStatus::Ok ==
-                sys::mmap(err_bt, nullptr, cq_ring_sz,
-                          sys::PROT_READ | sys::PROT_WRITE,
-                          sys::MAP_SHARED | sys::MAP_POPULATE, fd,
-                          (i64)io_uring::IORING_OFF_CQ_RING, &cq_mem),
-            err_bt);
+        assert_with_trace(sys::MMapStatus::Ok ==
+                              sys::mmap(err_bt, nullptr, cq_ring_sz,
+                                        sys::PROT_READ | sys::PROT_WRITE,
+                                        sys::MAP_SHARED | sys::MAP_POPULATE, fd,
+                                        (i64)io_uring::IORING_OFF_CQ_RING,
+                                        &cq_mem),
+                          err_bt);
         assert(cq_mem != nullptr);
     }
 
     u64 const sqes_sz = params.sq_entries * sizeof(io_uring::IoUringSQE);
     u8 *sqes_mem = nullptr;
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok == sys::mmap(err_bt, nullptr, sqes_sz,
-                                         sys::PROT_READ | sys::PROT_WRITE,
-                                         sys::MAP_SHARED | sys::MAP_POPULATE,
-                                         fd, (i64)io_uring::IORING_OFF_SQES,
-                                         &sqes_mem),
-        err_bt);
+    assert_with_trace(sys::MMapStatus::Ok ==
+                          sys::mmap(err_bt, nullptr, sqes_sz,
+                                    sys::PROT_READ | sys::PROT_WRITE,
+                                    sys::MAP_SHARED | sys::MAP_POPULATE, fd,
+                                    (i64)io_uring::IORING_OFF_SQES, &sqes_mem),
+                      err_bt);
     assert(sqes_mem != nullptr);
 
     Ring ring;
@@ -129,22 +128,20 @@ static Ring ring_init(Backtrace *err_bt) {
 
 static void ring_deinit(Backtrace *err_bt, Ring *ring) {
     if (ring->cq_mem != ring->ring_mem) {
-        testing::assert_with_trace(
-            sys::MMapStatus::Ok ==
-                sys::munmap(err_bt, ring->cq_mem, ring->cq_mem_sz),
-            err_bt);
+        assert_with_trace(sys::MMapStatus::Ok == sys::munmap(err_bt,
+                                                             ring->cq_mem,
+                                                             ring->cq_mem_sz),
+                          err_bt);
     }
 
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok ==
-            sys::munmap(err_bt, ring->sqes_mem, ring->sqes_mem_sz),
-        err_bt);
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok ==
-            sys::munmap(err_bt, ring->ring_mem, ring->ring_mem_sz),
-        err_bt);
-    testing::assert_with_trace(
-        sys::CloseStatus::Ok == sys::close(err_bt, ring->fd), err_bt);
+    assert_with_trace(sys::MMapStatus::Ok == sys::munmap(err_bt, ring->sqes_mem,
+                                                         ring->sqes_mem_sz),
+                      err_bt);
+    assert_with_trace(sys::MMapStatus::Ok == sys::munmap(err_bt, ring->ring_mem,
+                                                         ring->ring_mem_sz),
+                      err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, ring->fd),
+                      err_bt);
 }
 
 static io_uring::IoUringSQE *ring_get_sqe(Ring *ring) {
@@ -159,22 +156,20 @@ static io_uring::IoUringSQE *ring_get_sqe(Ring *ring) {
 
 static void ring_submit(Backtrace *err_bt, Ring *ring, u32 n) {
     u32 n_entered = 0;
-    testing::assert_with_trace(sys::IoUringEnterStatus::Ok ==
-                                   sys::io_uring_enter(err_bt, ring->fd, n, 0,
-                                                       0, nullptr, 0,
-                                                       &n_entered),
-                               err_bt);
+    assert_with_trace(sys::IoUringEnterStatus::Ok ==
+                          sys::io_uring_enter(err_bt, ring->fd, n, 0, 0,
+                                              nullptr, 0, &n_entered),
+                      err_bt);
     assert(n_entered == n);
 }
 
 static void ring_wait(Backtrace *err_bt, Ring *ring, u32 n) {
     u32 n_entered = 0;
-    testing::assert_with_trace(
-        sys::IoUringEnterStatus::Ok ==
-            sys::io_uring_enter(err_bt, ring->fd, 0, n,
-                                io_uring::IORING_ENTER_GETEVENTS, nullptr, 0,
-                                &n_entered),
-        err_bt);
+    assert_with_trace(sys::IoUringEnterStatus::Ok ==
+                          sys::io_uring_enter(err_bt, ring->fd, 0, n,
+                                              io_uring::IORING_ENTER_GETEVENTS,
+                                              nullptr, 0, &n_entered),
+                      err_bt);
     assert(n_entered <= n);
 }
 
@@ -220,13 +215,12 @@ static void test_probe_and_fixed_io(Backtrace *err_bt, Ring *ring) {
     alignas(8) u8 probe_mem[probe_sz];
     __builtin_memset(probe_mem, 0, sizeof(probe_mem));
 
-    testing::assert_with_trace(
-        sys::IoUringRegisterStatus::Ok ==
-            sys::io_uring_register(
-                err_bt, ring->fd,
-                (u32)io_uring::IoUringRegisterOp::RegisterProbe, probe_mem,
-                PROBE_OPS),
-        err_bt);
+    assert_with_trace(sys::IoUringRegisterStatus::Ok ==
+                          sys::io_uring_register(
+                              err_bt, ring->fd,
+                              (u32)io_uring::IoUringRegisterOp::RegisterProbe,
+                              probe_mem, PROBE_OPS),
+                      err_bt);
 
     io_uring::IoUringProbe const *probe =
         (io_uring::IoUringProbe const *)probe_mem;
@@ -250,26 +244,26 @@ static void test_probe_and_fixed_io(Backtrace *err_bt, Ring *ring) {
     iovecs[1].base = read_data;
     iovecs[1].len = data_len;
 
-    testing::assert_with_trace(
-        sys::IoUringRegisterStatus::Ok ==
-            sys::io_uring_register(
-                err_bt, ring->fd,
-                (u32)io_uring::IoUringRegisterOp::RegisterBuffers, iovecs, 2),
-        err_bt);
+    assert_with_trace(sys::IoUringRegisterStatus::Ok ==
+                          sys::io_uring_register(
+                              err_bt, ring->fd,
+                              (u32)io_uring::IoUringRegisterOp::RegisterBuffers,
+                              iovecs, 2),
+                      err_bt);
 
     i32 file_fd = -1;
-    testing::assert_with_trace(
+    assert_with_trace(
         tmp_file::OpenStatus::Ok == tmp_file::open(err_bt, &file_fd), err_bt);
     assert(file_fd >= 0);
 
     i32 files[1];
     files[0] = file_fd;
-    testing::assert_with_trace(
-        sys::IoUringRegisterStatus::Ok ==
-            sys::io_uring_register(
-                err_bt, ring->fd,
-                (u32)io_uring::IoUringRegisterOp::RegisterFiles, files, 1),
-        err_bt);
+    assert_with_trace(sys::IoUringRegisterStatus::Ok ==
+                          sys::io_uring_register(
+                              err_bt, ring->fd,
+                              (u32)io_uring::IoUringRegisterOp::RegisterFiles,
+                              files, 1),
+                      err_bt);
 
     // Write into the temp file and read it back, using a registered file and
     // registered buffers. Linking the pair makes the read wait for the write.
@@ -299,21 +293,21 @@ static void test_probe_and_fixed_io(Backtrace *err_bt, Ring *ring) {
 
     assert(__builtin_memcmp(write_data, read_data, data_len) == 0);
 
-    testing::assert_with_trace(
-        sys::IoUringRegisterStatus::Ok ==
-            sys::io_uring_register(
-                err_bt, ring->fd,
-                (u32)io_uring::IoUringRegisterOp::UnregisterFiles, nullptr, 0),
-        err_bt);
-    testing::assert_with_trace(
+    assert_with_trace(sys::IoUringRegisterStatus::Ok ==
+                          sys::io_uring_register(
+                              err_bt, ring->fd,
+                              (u32)io_uring::IoUringRegisterOp::UnregisterFiles,
+                              nullptr, 0),
+                      err_bt);
+    assert_with_trace(
         sys::IoUringRegisterStatus::Ok ==
             sys::io_uring_register(
                 err_bt, ring->fd,
                 (u32)io_uring::IoUringRegisterOp::UnregisterBuffers, nullptr,
                 0),
         err_bt);
-    testing::assert_with_trace(
-        sys::CloseStatus::Ok == sys::close(err_bt, file_fd), err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, file_fd),
+                      err_bt);
 }
 
 } // namespace
