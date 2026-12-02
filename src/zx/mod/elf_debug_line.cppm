@@ -730,7 +730,7 @@ struct DebugLine {
 
     inline static Status end_sequence_(Backtrace *_Nullable err_bt,
                                        RunArgs args, RunState *state) {
-        if (!state->pending_row.is_valid) {
+        if (state->is_tombstone || !state->pending_row.is_valid) {
             return Status::Ok;
         }
 
@@ -945,6 +945,7 @@ struct DebugLine {
                     if (new_addr == 0 || new_addr == U64_MAX) {
                         state.is_tombstone = true;
                         state.address = 0;
+                        state.pending_row.is_valid = false;
                     } else {
                         state.is_tombstone = false;
                         state.address = new_addr;
