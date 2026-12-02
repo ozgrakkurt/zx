@@ -73,8 +73,8 @@ int main() {
 
     assert(sys::CloseStatus::Ok == sys::close(&err, fd));
 
-    // write_file / read_file round trip. O_EXCL means a second write to the
-    // same path must fail with AlreadyExists.
+    // write_file / read_file round trip. A second write to the same path
+    // truncates and overwrites the existing file.
     u8 path_buf[128];
     Fmt path_fmt =
         Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
@@ -91,13 +91,18 @@ int main() {
     (void)sys::unlink_at(nullptr, sys::AT_FDCWD, path.ptr(), 0);
 
     assert(io::WriteFileStatus::Ok == io::write_file(&err, path, data_slice));
-    assert(io::WriteFileStatus::AlreadyExists ==
-           io::write_file(&err, path, data_slice));
 
     SliceMut<u8> read_back;
     assert(io::ReadFileStatus::Ok ==
            io::read_file(&err, path, 16, &alloc, &read_back));
     assert(bytes_equal(read_back.as_const(), data_slice));
+
+    Slice<u8> const shorter_slice = Slice<u8>::init_unsafe(data, 5);
+    assert(io::WriteFileStatus::Ok ==
+           io::write_file(&err, path, shorter_slice));
+    assert(io::ReadFileStatus::Ok ==
+           io::read_file(&err, path, 16, &alloc, &read_back));
+    assert(bytes_equal(read_back.as_const(), shorter_slice));
 
     assert(sys::UnlinkAtStatus::Ok ==
            sys::unlink_at(&err, sys::AT_FDCWD, path.ptr(), 0));
