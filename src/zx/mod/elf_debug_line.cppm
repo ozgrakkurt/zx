@@ -1406,9 +1406,10 @@ struct DebugLine {
         u16 column_no;
     };
 
-    inline Status get_line_infos(Backtrace *_Nullable err_bt, u64 pc,
-                                 LineInfo *out) const {
-        if (out == nullptr) {
+    inline Status get_line_info(Backtrace *_Nullable err_bt, u64 pc,
+                                LineInfo *out) const {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
             return Status::Fail;
         }
 
@@ -1427,7 +1428,8 @@ struct DebugLine {
             }
         }
 
-        if (!found) {
+        if (!found) [[unlikely]] {
+            Backtrace::collect(err_bt);
             return Status::Fail;
         }
 
