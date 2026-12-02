@@ -21,12 +21,14 @@ static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
         return;
     }
 
-    print_lossy_("Warning: This output was truncated because the formatter "
-                 "overflowed.\n");
+    if (overflow) {
+        print_lossy_("Warning: This output was truncated because the formatter "
+                     "overflowed.\n");
+    }
 
     Slice<u8> buf = fmt->written();
     u64 n_written = 0;
-    (void)sys::write(nullptr, sys::STDERR, buf.ptr(), buf->len(), &n_written);
+    (void)sys::write(nullptr, sys::STDERR, buf.ptr(), buf.len(), &n_written);
     (void)n_written;
 }
 
@@ -77,7 +79,7 @@ static void print_raw_trace_(Backtrace const *trace) {
 
     bool overflow = false;
 
-    if (trace->is_truncated) {
+    if (trace->truncated) {
         fmt.push_str(
             CString::init_unsafe("Warning: This trace was truncated.\n")
                 .as_slice(),
@@ -117,7 +119,7 @@ print_trace_with_line_info_(Backtrace const *trace,
 
     bool overflow = false;
 
-    if (trace->is_truncated) {
+    if (trace->truncated) {
         fmt.push_str(
             CString::init_unsafe("Warning: This trace was truncated.\n")
                 .as_slice(),
@@ -208,8 +210,8 @@ static Status print_stack_traces_(Backtrace *err_bt,
                                   Backtrace const *panic_trace) {
     constexpr u64 MEM_CAP = u64{1} << 25;
     u8 *mem = nullptr;
-    if (page_alloc::AllocStatus::Ok != page_alloc::alloc(err_bt, MEM_CAP, &mem))
-        [[unlikely]] {
+    if (page_alloc::AllocStatus::Ok !=
+        page_alloc::alloc_4kb(err_bt, MEM_CAP, &mem)) [[unlikely]] {
         return Status::Fail;
     }
 
@@ -220,17 +222,20 @@ static Status print_stack_traces_(Backtrace *err_bt,
         Alloc::init(SliceMut<u8>::init_unsafe(&mem[ALLOC_SIZE], ALLOC_SIZE));
 
     elf_debug_line::DebugLine dbg;
-    if (load_debug_line_(err_bt, &alloc, &tmp_alloc, &dbg)) [[unlikely]] {
+    if (Status::Ok != load_debug_line_(err_bt, &alloc, &tmp_alloc, &dbg))
+        [[unlikely]] {
         return Status::Fail;
     }
 
     if (err_trace != nullptr) {
         print_lossy_("Trace for error:\n");
-        print_trace_with_line_info_(&dbg, err_trace);
+        print_trace_with_line_info_(err_trace, &dbg);
     }
 
     print_lossy_("Trace for panic:\n");
-    print_trace_with_line_info_(&dbg, panic_trace);
+    print_trace_with_line_info_(panic_trace, &dbg);
+
+    return Status::Ok;
 }
 
 #endif // ifdef ZX_DEBUG_INFO
@@ -268,6 +273,9 @@ static Status print_stack_traces_(Backtrace *err_bt,
     }
 
 #else // ifdef ZX_DEBUG_INFO
+
+    (void)err_trace;
+    (void)panic_trace;
 
     print_lossy_(
         "ZX_DEBUG_INFO is disabled, can't print any stack traces. Exiting.\n");
