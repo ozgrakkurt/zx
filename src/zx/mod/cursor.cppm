@@ -2,7 +2,6 @@ export module zx:cursor;
 import :def;
 import :slice;
 import :arith;
-import :leb128;
 import :backtrace;
 
 export namespace zx {
@@ -33,7 +32,8 @@ struct Cursor {
         return this->m_offset == this->m_buf.len();
     }
 
-    template <typename T> inline Status read(Backtrace *err_bt, T *out) {
+    template <typename T>
+    inline Status read(Backtrace *_Nullable err_bt, T *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::Nullptr;
@@ -58,15 +58,7 @@ struct Cursor {
         return Status::Ok;
     }
 
-    inline leb128::DecodeStatus read_uleb128(Backtrace *err_bt, u64 *out) {
-        return leb128::decode_u64(err_bt, this->m_buf, &this->m_offset, out);
-    }
-
-    inline leb128::DecodeStatus read_sleb128(Backtrace *err_bt, i64 *out) {
-        return leb128::decode_i64(err_bt, this->m_buf, &this->m_offset, out);
-    }
-
-    inline Status skip(Backtrace *err_bt, u64 len) {
+    inline Status skip(Backtrace *_Nullable err_bt, u64 len) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, len, &overflow);
         if (overflow) [[unlikely]] {
@@ -82,7 +74,7 @@ struct Cursor {
         return Status::Ok;
     }
 
-    inline Status seek(Backtrace *err_bt, u64 offset) {
+    inline Status seek(Backtrace *_Nullable err_bt, u64 offset) {
         if (offset > this->m_buf.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return Status::OutOfBounds;
@@ -121,7 +113,8 @@ struct WriteCursor {
         return this->m_buf.slice_unsafe(0, this->m_offset).as_const();
     }
 
-    template <typename T> inline Status write(Backtrace *err_bt, T val) {
+    template <typename T>
+    inline Status write(Backtrace *_Nullable err_bt, T val) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, sizeof(T), &overflow);
         if (overflow) [[unlikely]] {

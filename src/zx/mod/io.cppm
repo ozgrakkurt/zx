@@ -1,0 +1,310 @@
+export module zx:io;
+import :def;
+import :arith;
+import :backtrace;
+import :sys;
+import :slice;
+import :alloc;
+import :assert;
+import :statx;
+
+export namespace zx {
+
+namespace io {
+
+enum class [[nodiscard]] WriteAllStatus : u8_c {
+    Ok = 0,
+    UnexpectedErr,
+    ShortWrite,
+    EAgain,
+    EBadF,
+    EDestAddrReq,
+    EDQuot,
+    EFault,
+    EFBig,
+    EIntr,
+    EInval,
+    EIo,
+    ENoSpc,
+    EPerm,
+    EPipe,
+};
+
+inline WriteAllStatus write_all(Backtrace *_Nullable err_bt, i32 fd,
+                                Slice<u8> buf) {
+    u64 n_written = 0;
+    while (n_written < buf.len()) {
+        u8 const *p = buf.offset_unsafe(n_written);
+        u64 const to_write = sub_unsafe_u64(buf.len(), n_written);
+        assert_dev(to_write > 0);
+
+        u64 nw = 0;
+        sys::WriteStatus const status =
+            sys::write(err_bt, fd, p, to_write, &nw);
+        if (sys::WriteStatus::Ok != status) [[unlikely]] {
+            switch (status) {
+            case sys::WriteStatus::EAgain: {
+                return WriteAllStatus::EAgain;
+            }
+            case sys::WriteStatus::EBadF: {
+                return WriteAllStatus::EBadF;
+            }
+            case sys::WriteStatus::EDestAddrReq: {
+                return WriteAllStatus::EDestAddrReq;
+            }
+            case sys::WriteStatus::EDQuot: {
+                return WriteAllStatus::EDQuot;
+            }
+            case sys::WriteStatus::EFault: {
+                return WriteAllStatus::EFault;
+            }
+            case sys::WriteStatus::EFBig: {
+                return WriteAllStatus::EFBig;
+            }
+            case sys::WriteStatus::EIntr: {
+                return WriteAllStatus::EIntr;
+            }
+            case sys::WriteStatus::EInval: {
+                return WriteAllStatus::EInval;
+            }
+            case sys::WriteStatus::EIo: {
+                return WriteAllStatus::EIo;
+            }
+            case sys::WriteStatus::ENoSpc: {
+                return WriteAllStatus::ENoSpc;
+            }
+            case sys::WriteStatus::EPerm: {
+                return WriteAllStatus::EPerm;
+            }
+            case sys::WriteStatus::EPipe: {
+                return WriteAllStatus::EPipe;
+            }
+            default: {
+                return WriteAllStatus::UnexpectedErr;
+            }
+            }
+        }
+
+        if (nw == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return WriteAllStatus::ShortWrite;
+        }
+
+        bool overflow = false;
+        n_written = add_u64(nw, n_written, &overflow);
+
+        if (overflow || n_written > buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return WriteAllStatus::UnexpectedErr;
+        }
+    }
+
+    return WriteAllStatus::Ok;
+}
+
+enum class [[nodiscard]] ReadAllStatus : u8_c {
+    Ok = 0,
+    UnexpectedErr,
+    ShortRead,
+    EAgain,
+    EBadF,
+    EFault,
+    EIntr,
+    EInval,
+    EIo,
+    EIsDir,
+};
+
+inline ReadAllStatus read_all(Backtrace *_Nullable err_bt, i32 fd,
+                              SliceMut<u8> buf) {
+    u64 n_read = 0;
+    while (n_read < buf.len()) {
+        u8 *p = buf.offset_mut_unsafe(n_read);
+        u64 to_read = sub_unsafe_u64(buf.len(), n_read);
+        assert_dev(to_read > 0);
+
+        u64 nr = 0;
+        sys::ReadStatus const status = sys::read(err_bt, fd, p, to_read, &nr);
+        if (sys::ReadStatus::Ok != status) [[unlikely]] {
+            switch (status) {
+            case sys::ReadStatus::EAgain: {
+                return ReadAllStatus::EAgain;
+            }
+            case sys::ReadStatus::EBadF: {
+                return ReadAllStatus::EBadF;
+            }
+            case sys::ReadStatus::EFault: {
+                return ReadAllStatus::EFault;
+            }
+            case sys::ReadStatus::EIntr: {
+                return ReadAllStatus::EIntr;
+            }
+            case sys::ReadStatus::EInval: {
+                return ReadAllStatus::EInval;
+            }
+            case sys::ReadStatus::EIo: {
+                return ReadAllStatus::EIo;
+            }
+            case sys::ReadStatus::EIsDir: {
+                return ReadAllStatus::EIsDir;
+            }
+            default: {
+                return ReadAllStatus::UnexpectedErr;
+            }
+            }
+        }
+
+        if (nr == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ReadAllStatus::ShortRead;
+        }
+
+        bool overflow = false;
+        n_read = add_u64(nr, n_read, &overflow);
+
+        if (overflow || n_read > buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ReadAllStatus::UnexpectedErr;
+        }
+    }
+
+    return ReadAllStatus::Ok;
+}
+
+inline void cleanup_file_(i32 fd) {
+    if (fd != -1) {
+        sys::CloseStatus const status = sys::close(nullptr, fd);
+        assert_dev(sys::CloseStatus::Ok == status);
+    }
+}
+
+enum class [[nodiscard]] WriteFileStatus : u8_c {
+    Ok = 0,
+    UnexpectedErr,
+    OpenFail,
+    WriteFail,
+    PermissionDenied,
+    CloseFail,
+};
+
+inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
+                                  Slice<u8> buf) {
+    i32 fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(),
+                  sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC, 0666, &fd);
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        if (open_status == sys::OpenStatus::EAcces) {
+            return WriteFileStatus::PermissionDenied;
+        } else {
+            return WriteFileStatus::OpenFail;
+        }
+    }
+
+    if (fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteFileStatus::UnexpectedErr;
+    }
+
+    WriteAllStatus const write_all_status = write_all(err_bt, fd, buf);
+    if (WriteAllStatus::Ok != write_all_status) [[unlikely]] {
+        cleanup_file_(fd);
+        return WriteFileStatus::WriteFail;
+    }
+
+    sys::CloseStatus const close_status = sys::close(err_bt, fd);
+    if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        return WriteFileStatus::CloseFail;
+    }
+
+    return WriteFileStatus::Ok;
+}
+
+enum class [[nodiscard]] ReadFileStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    OpenFail,
+    StatXFail,
+    ReadFail,
+    CloseFail,
+    OutOfMemory,
+    AllocFail,
+};
+
+inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
+                                u16 align, Alloc *alloc, SliceMut<u8> *out) {
+    if (alloc == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadFileStatus::Nullptr;
+    }
+
+    i32 fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(), sys::O_RDONLY, 0, &fd);
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        return ReadFileStatus::OpenFail;
+    }
+    if (fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadFileStatus::UnexpectedErr;
+    }
+
+    statx::StatX statx;
+    __builtin_memset(&statx, 0, sizeof(statx));
+    sys::StatXStatus const statx_status =
+        sys::statx(err_bt, fd, (u8 const *)"", sys::AT_EMPTY_PATH,
+                   statx::STATX_SIZE, &statx);
+    if (sys::StatXStatus::Ok != statx_status) [[unlikely]] {
+        cleanup_file_(fd);
+        return ReadFileStatus::StatXFail;
+    }
+
+    if ((statx.stx_mask & statx::STATX_SIZE) == 0) [[unlikely]] {
+        cleanup_file_(fd);
+        Backtrace::collect(err_bt);
+        return ReadFileStatus::UnexpectedErr;
+    }
+
+    u64 const file_size = statx.stx_size;
+
+    SliceMut<u8> buf;
+    AllocStatus const alloc_status =
+        alloc->aligned_alloc<u8>(err_bt, align, file_size, &buf);
+    if (AllocStatus::Ok != alloc_status) [[unlikely]] {
+        cleanup_file_(fd);
+
+        switch (alloc_status) {
+        case AllocStatus::OutOfMemory: {
+            return ReadFileStatus::OutOfMemory;
+        }
+        default: {
+            return ReadFileStatus::AllocFail;
+        }
+        }
+    }
+
+    if (file_size != buf.len()) [[unlikely]] {
+        cleanup_file_(fd);
+        Backtrace::collect(err_bt);
+        return ReadFileStatus::UnexpectedErr;
+    }
+
+    ReadAllStatus const read_all_status = read_all(err_bt, fd, buf);
+    if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
+        cleanup_file_(fd);
+        return ReadFileStatus::ReadFail;
+    }
+
+    sys::CloseStatus const close_status = sys::close(err_bt, fd);
+    if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        return ReadFileStatus::CloseFail;
+    }
+
+    *out = buf;
+    return ReadFileStatus::Ok;
+}
+
+} // namespace io
+
+} // namespace zx

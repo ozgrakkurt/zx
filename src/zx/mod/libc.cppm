@@ -8,6 +8,10 @@ export namespace zx {
 
 inline __attribute__((no_builtin)) void *
 memcpy(void *__restrict dest, void const *__restrict src, u64_c count) {
+    if (count == 0) {
+        return dest;
+    }
+
     u8 const *input = (u8 const *)src;
     u8 *output = (u8 *)dest;
 
@@ -67,6 +71,10 @@ memcpy(void *__restrict dest, void const *__restrict src, u64_c count) {
 
 inline __attribute__((no_builtin)) void *memset(void *dest, i32_c ch,
                                                 u64_c count) {
+    if (count == 0) {
+        return dest;
+    }
+
     u8 *output = (u8 *)dest;
     u32_c const byte = (u8)ch;
 
@@ -109,6 +117,10 @@ inline __attribute__((no_builtin)) void *memset(void *dest, i32_c ch,
 
 inline __attribute__((no_builtin)) i32_c memcmp(void const *lhs,
                                                 void const *rhs, u64_c count) {
+    if (count == 0) {
+        return 0;
+    }
+
     u8 const *left = (u8 const *)lhs;
     u8 const *right = (u8 const *)rhs;
 

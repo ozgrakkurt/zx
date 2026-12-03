@@ -52,9 +52,9 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
 
 Alloc make_alloc(Backtrace *err_bt, u64 size) {
     u8 *mem = nullptr;
-    testing::assert_with_trace(page_alloc::AllocStatus::Ok ==
-                                   page_alloc::alloc_4kb(err_bt, size, &mem),
-                               err_bt);
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(err_bt, size, &mem),
+                      err_bt);
 
     Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
 
@@ -69,12 +69,11 @@ static SliceMut<u8> make_guarded_alloc(Backtrace *err_bt, u64 capacity) {
     u8 *mem = nullptr;
     page_alloc::AllocStatus const alloc_status =
         page_alloc::alloc_4kb(err_bt, mem_size, &mem);
-    testing::assert_with_trace(alloc_status == page_alloc::AllocStatus::Ok,
-                               err_bt);
+    assert_with_trace(alloc_status == page_alloc::AllocStatus::Ok, err_bt);
 
     sys::MProtectStatus sys_status =
         sys::mprotect(err_bt, &mem[capacity], capacity, sys::PROT_NONE);
-    testing::assert_with_trace(sys_status == sys::MProtectStatus::Ok, err_bt);
+    assert_with_trace(sys_status == sys::MProtectStatus::Ok, err_bt);
 
     SliceMut<u8> ret = SliceMut<u8>::init_unsafe(mem, capacity);
     ret.memset(0);

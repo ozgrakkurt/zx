@@ -1,6 +1,6 @@
-// The errors sets on this impl should correspond 1-to-1 with the linux manpages
+// The errors sets here should correspond 1-to-1 with the linux manpages
 // section (2). Section (3) is for library functions, section (2) is for the
-// direct systemcalls.
+// direct syscalls.
 
 export module zx:sys;
 import :syscall;
@@ -311,7 +311,7 @@ enum class [[nodiscard]] ReadStatus : u8_c {
     EIsDir,
 };
 
-inline ReadStatus read(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
+inline ReadStatus read(Backtrace *_Nullable err_bt, i32 fd, u8 *buf, u64 count,
                        u64 *n_read) {
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -387,8 +387,8 @@ enum class [[nodiscard]] WriteStatus : u8_c {
     EPipe,
 };
 
-inline WriteStatus write(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
-                         u64 *n_written) {
+inline WriteStatus write(Backtrace *_Nullable err_bt, i32 fd, u8 const *buf,
+                         u64 count, u64 *n_written) {
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return WriteStatus::Nullptr;
@@ -491,8 +491,8 @@ enum class [[nodiscard]] OpenStatus : u8_c {
     EWouldBlock,
 };
 
-inline OpenStatus open(Backtrace *err_bt, u8 const *path, i32 flags, u32 mode,
-                       i32 *fd) {
+inline OpenStatus open(Backtrace *_Nullable err_bt, u8 const *path, i32 flags,
+                       u32 mode, i32 *fd) {
     if (path == nullptr || fd == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return OpenStatus::Nullptr;
@@ -629,7 +629,7 @@ enum class [[nodiscard]] CloseStatus : u8_c {
     EDQuot,
 };
 
-inline CloseStatus close(Backtrace *err_bt, i32 fd) {
+inline CloseStatus close(Backtrace *_Nullable err_bt, i32 fd) {
     u64 const res = syscall1(NR_CLOSE, (u64)fd);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
@@ -681,7 +681,7 @@ enum class [[nodiscard]] MMapStatus : u8_c {
     ETxtBsy,
 };
 
-inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
+inline MMapStatus mmap_err_(Backtrace *_Nullable err_bt, u64 errno) {
     switch (errno) {
     case EACCES: {
         Backtrace::collect(err_bt);
@@ -734,8 +734,9 @@ inline MMapStatus mmap_err_(Backtrace *err_bt, u64 errno) {
     }
 }
 
-inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
-                       i32 flags, i32 fd, i64 offset, u8 **mem) {
+inline MMapStatus mmap(Backtrace *_Nullable err_bt, u8 *_Nullable addr,
+                       u64 length, i32 prot, i32 flags, i32 fd, i64 offset,
+                       u8 **mem) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MMapStatus::Nullptr;
@@ -754,7 +755,7 @@ inline MMapStatus mmap(Backtrace *err_bt, u8 *addr, u64 length, i32 prot,
     return MMapStatus::Ok;
 }
 
-inline MMapStatus munmap(Backtrace *err_bt, u8 *mem, u64 length) {
+inline MMapStatus munmap(Backtrace *_Nullable err_bt, u8 *mem, u64 length) {
     if (mem == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MMapStatus::Nullptr;
@@ -779,8 +780,8 @@ enum class [[nodiscard]] MProtectStatus : u8_c {
     ENoMem,
 };
 
-inline MProtectStatus mprotect(Backtrace *err_bt, u8 *addr, u64 length,
-                               i32 prot) {
+inline MProtectStatus mprotect(Backtrace *_Nullable err_bt, u8 *addr,
+                               u64 length, i32 prot) {
     if (addr == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MProtectStatus::Nullptr;
@@ -852,7 +853,7 @@ enum class [[nodiscard]] PerfEventOpenStatus : u8_c {
     ESrch,
 };
 
-inline PerfEventOpenStatus perf_event_open(Backtrace *err_bt,
+inline PerfEventOpenStatus perf_event_open(Backtrace *_Nullable err_bt,
                                            perf_event::PerfEventAttr *attr,
                                            i32 pid, i32 cpu, i32 group_fd,
                                            u64 flags, i32 *fd) {
@@ -964,8 +965,9 @@ enum class [[nodiscard]] StatXStatus : u8_c {
     ENotDir,
 };
 
-inline StatXStatus statx(Backtrace *err_bt, i32 dirfd, u8 const *path,
-                         i32 flags, u32 mask, statx::StatX *statxbuf) {
+inline StatXStatus statx(Backtrace *_Nullable err_bt, i32 dirfd,
+                         u8 const *_Nullable path, i32 flags, u32 mask,
+                         statx::StatX *statxbuf) {
     if (statxbuf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return StatXStatus::Nullptr;
@@ -1035,7 +1037,8 @@ enum class [[nodiscard]] IoUringSetupStatus : u8_c {
     ENXIo,
 };
 
-inline IoUringSetupStatus io_uring_setup(Backtrace *err_bt, u32 n_entries,
+inline IoUringSetupStatus io_uring_setup(Backtrace *_Nullable err_bt,
+                                         u32 n_entries,
                                          io_uring::IoUringParams *params,
                                          i32 *fd) {
     if (fd == nullptr || params == nullptr) [[unlikely]] {
@@ -1105,9 +1108,9 @@ enum class [[nodiscard]] IoUringEnterStatus : u8_c {
     EOwnerDead,
 };
 
-inline IoUringEnterStatus io_uring_enter(Backtrace *err_bt, i32 fd,
+inline IoUringEnterStatus io_uring_enter(Backtrace *_Nullable err_bt, i32 fd,
                                          u32 to_submit, u32 min_complete,
-                                         u32 flags, void *arg, u64 sz,
+                                         u32 flags, void *_Nullable arg, u64 sz,
                                          u32 *n_submitted) {
     if (n_submitted == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -1197,8 +1200,9 @@ enum class [[nodiscard]] IoUringRegisterStatus : u8_c {
     ENoEnt,
 };
 
-inline IoUringRegisterStatus io_uring_register(Backtrace *err_bt, i32 fd,
-                                               u32 opcode, void const *arg,
+inline IoUringRegisterStatus io_uring_register(Backtrace *_Nullable err_bt,
+                                               i32 fd, u32 opcode,
+                                               void const *_Nullable arg,
                                                u32 nr_args) {
     u64 const res =
         syscall4(NR_IO_URING_REGISTER, (u64)fd, opcode, (u64)arg, nr_args);
@@ -1280,9 +1284,10 @@ enum class [[nodiscard]] UnlinkAtStatus : u8_c {
     ERoFs,
     EBadF,
     EInval,
+    ENotEmpty,
 };
 
-inline UnlinkAtStatus unlink_at(Backtrace *err_bt, i32 dirfd,
+inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
                                 u8 const *pathname, i32 flags) {
     if (pathname == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -1350,6 +1355,10 @@ inline UnlinkAtStatus unlink_at(Backtrace *err_bt, i32 dirfd,
             Backtrace::collect(err_bt);
             return UnlinkAtStatus::EInval;
         }
+        case ENOTEMPTY: {
+            Backtrace::collect(err_bt);
+            return UnlinkAtStatus::ENotEmpty;
+        }
         default: {
             Backtrace::collect(err_bt);
             return UnlinkAtStatus::UnexpectedErr;
@@ -1376,8 +1385,8 @@ enum class [[nodiscard]] PReadStatus : u8_c {
     ESPipe,
 };
 
-inline PReadStatus pread(Backtrace *err_bt, i32 fd, u8 *buf, u64 count,
-                         i64 offset, u64 *n_read) {
+inline PReadStatus pread(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
+                         u64 count, i64 offset, u64 *n_read) {
     if (n_read == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return PReadStatus::Nullptr;
@@ -1467,8 +1476,8 @@ enum class [[nodiscard]] PWriteStatus : u8_c {
     ESPipe,
 };
 
-inline PWriteStatus pwrite(Backtrace *err_bt, i32 fd, u8 const *buf, u64 count,
-                           i64 offset, u64 *n_written) {
+inline PWriteStatus pwrite(Backtrace *_Nullable err_bt, i32 fd, u8 const *buf,
+                           u64 count, i64 offset, u64 *n_written) {
     if (n_written == nullptr || buf == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return PWriteStatus::Nullptr;
@@ -1563,8 +1572,8 @@ enum class [[nodiscard]] LSeekStatus : u8_c {
     ESPipe,
 };
 
-inline LSeekStatus lseek(Backtrace *err_bt, i32 fd, i64 offset, i32 whence,
-                         i64 *new_offset) {
+inline LSeekStatus lseek(Backtrace *_Nullable err_bt, i32 fd, i64 offset,
+                         i32 whence, i64 *new_offset) {
     if (new_offset == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return LSeekStatus::Nullptr;
@@ -1621,7 +1630,7 @@ enum class [[nodiscard]] GetRandomStatus : u8_c {
     ENoSys,
 };
 
-inline GetRandomStatus getrandom(Backtrace *err_bt, u8 *buf, u64 size,
+inline GetRandomStatus getrandom(Backtrace *_Nullable err_bt, u8 *buf, u64 size,
                                  u32 flags, u64 *n_read) {
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
@@ -1679,7 +1688,8 @@ enum class [[nodiscard]] FTruncateStatus : u8_c {
     EBadF,
 };
 
-inline FTruncateStatus ftruncate(Backtrace *err_bt, i32 fildes, i64 length) {
+inline FTruncateStatus ftruncate(Backtrace *_Nullable err_bt, i32 fildes,
+                                 i64 length) {
     u64 const res = syscall2(NR_FTRUNCATE, (u64)fildes, (u64)length);
     u64 const errno = errno_(res);
 
@@ -1748,9 +1758,10 @@ enum class [[nodiscard]] SigActionStatus : u8_c {
     EInval,
 };
 
-inline SigActionStatus sigaction(Backtrace *err_bt, signal::SIG signum,
-                                 signal::SigAction const *__restrict act,
-                                 signal::SigAction *__restrict oldact) {
+inline SigActionStatus
+sigaction(Backtrace *_Nullable err_bt, signal::SIG signum,
+          signal::SigAction const *__restrict _Nullable act,
+          signal::SigAction *__restrict _Nullable oldact) {
     signal::SigAction_ k_act;
     if (act != nullptr) {
         k_act = signal::SigAction_{
@@ -1803,9 +1814,10 @@ enum class [[nodiscard]] SigAltStackStatus : u8_c {
     EPerm,
 };
 
-inline SigAltStackStatus sigaltstack(Backtrace *err_bt,
-                                     signal::Stack const *__restrict ss,
-                                     signal::Stack *__restrict old_ss) {
+inline SigAltStackStatus
+sigaltstack(Backtrace *_Nullable err_bt,
+            signal::Stack const *__restrict _Nullable ss,
+            signal::Stack *__restrict _Nullable old_ss) {
     u64 const res = syscall2(NR_RT_SIGALTSTACK, (u64)ss, (u64)old_ss);
     u64 const errno = errno_(res);
 
@@ -1837,257 +1849,7 @@ inline SigAltStackStatus sigaltstack(Backtrace *err_bt,
     return SigAltStackStatus::Ok;
 }
 
-// echo '#include <linux/prctl.h>' | gcc -E -dM -xc - | grep -E "PR_"
-constexpr u64 PR_SET_MM_END_DATA = 4;
-constexpr u64 PR_SPEC_INDIRECT_BRANCH = 1;
-constexpr u64 PR_SYS_DISPATCH_EXCLUSIVE_ON = 1;
-constexpr i32 PR_SVE_SET_VL = 50;
-constexpr u64 PR_SCHED_CORE_SCOPE_PROCESS_GROUP = 2;
-constexpr u64 PR_MTE_TCF_SYNC = (1UL << 1);
-constexpr u64 PR_SCHED_CORE_SCOPE_THREAD = 0;
-constexpr i32 PR_GET_FP_MODE = 46;
-constexpr u64 PR_FP_EXC_OVF = 0x020000;
-constexpr i32 PR_PAC_RESET_KEYS = 54;
-constexpr u64 PR_FP_MODE_FR = (1 << 0);
-constexpr i32 PR_LOCK_SHADOW_STACK_STATUS = 76;
-constexpr u64 PR_MTE_TAG_SHIFT = 3;
-constexpr u64 PR_TIMING_STATISTICAL = 0;
-constexpr u64 PR_PMLEN_SHIFT = 24;
-constexpr i32 PR_SET_UNALIGN = 6;
-constexpr u64 PR_PPC_DEXCR_CTRL_MASK = 0x1f;
-constexpr u64 PR_CFI_DISABLE = (1UL << 1);
-constexpr i32 PR_SET_CHILD_SUBREAPER = 36;
-constexpr u64 PR_FP_EXC_ASYNC = 2;
-constexpr i32 PR_MPX_DISABLE_MANAGEMENT = 44;
-constexpr u64 PR_TIMER_CREATE_RESTORE_IDS_GET = 2;
-constexpr u64 PR_MCE_KILL_DEFAULT = 2;
-constexpr i32 PR_SET_SECCOMP = 22;
-constexpr i32 PR_CAPBSET_DROP = 24;
-constexpr u64 PR_RISCV_CTX_SW_FENCEI_ON = 0;
-constexpr u64 PR_FP_EXC_RES = 0x080000;
-constexpr u64 PR_SYS_DISPATCH_INCLUSIVE_ON = 2;
-constexpr u64 PR_CFI_BRANCH_LANDING_PADS = 0;
-constexpr i32 PR_GET_SHADOW_STACK_STATUS = 74;
-constexpr i32 PR_SET_MM = 35;
-constexpr i32 PR_RSEQ_SLICE_EXTENSION = 79;
-constexpr i32 PR_SET_MEMORY_MERGE = 67;
-constexpr i32 PR_SET_DUMPABLE = 4;
-constexpr u64 PR_SET_MM_ENV_END = 11;
-constexpr u64 PR_RISCV_CTX_SW_FENCEI_OFF = 1;
-constexpr i32 PR_GET_THP_DISABLE = 42;
-constexpr u64 PR_SME_VL_INHERIT = (1 << 17);
-constexpr i32 PR_GET_KEEPCAPS = 7;
-constexpr i32 PR_SET_TIMERSLACK = 29;
-constexpr u64 PR_MDWE_REFUSE_EXEC_GAIN = (1UL << 0);
-constexpr u64 PR_SET_MM_START_STACK = 5;
-constexpr u64 PR_CFI_LOCK = (1UL << 2);
-constexpr u64 PR_MCE_KILL_SET = 1;
-constexpr u64 PR_MTE_TCF_SHIFT = 1;
-constexpr u64 PR_SCHED_CORE_SHARE_FROM = 3;
-constexpr u64 PR_FP_EXC_PRECISE = 3;
-constexpr u64 PR_UNALIGN_SIGBUS = 2;
-constexpr u64 PR_PAC_APIAKEY = (1UL << 0);
-constexpr u64 PR_SHADOW_STACK_WRITE = (1UL << 1);
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_MASK = 0x1f;
-constexpr u64 PR_TSC_ENABLE = 1;
-constexpr i32 PR_GET_ENDIAN = 19;
-constexpr u64 PR_SET_MM_START_CODE = 1;
-constexpr u64 PR_PPC_DEXCR_SRAPD = 2;
-constexpr u64 PR_CAP_AMBIENT_RAISE = 2;
-constexpr u64 PR_RISCV_SCOPE_PER_THREAD = 1;
-constexpr u64 PR_SYS_DISPATCH_ON = PR_SYS_DISPATCH_EXCLUSIVE_ON;
-constexpr u64 PR_SVE_VL_LEN_MASK = 0xffff;
-constexpr u64 PR_UNALIGN_NOPRINT = 1;
-constexpr u64 PR_ENDIAN_LITTLE = 1;
-constexpr u64 PR_SYS_DISPATCH_OFF = 0;
-constexpr u64 PR_TIMER_CREATE_RESTORE_IDS_OFF = 0;
-constexpr u64 PR_SET_MM_AUXV = 12;
-constexpr u64 PR_ENDIAN_PPC_LITTLE = 2;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_ON = 2;
-constexpr u64 PR_PPC_DEXCR_IBRTPD = 1;
-constexpr i32 PR_SET_THP_DISABLE = 41;
-constexpr u64 PR_FPEMU_NOPRINT = 1;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_INHERIT = (1 << 4);
-constexpr i32 PR_GET_NO_NEW_PRIVS = 39;
-constexpr i32 PR_PPC_GET_DEXCR = 72;
-constexpr i32 PR_SME_SET_VL = 63;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_DEFAULT = 0;
-constexpr u64 PR_RSEQ_SLICE_EXTENSION_GET = 1;
-constexpr i32 PR_TASK_PERF_EVENTS_DISABLE = 31;
-constexpr u64 PR_PAC_APDAKEY = (1UL << 2);
-constexpr i32 PR_SET_NAME = 15;
-constexpr i32 PR_SET_TAGGED_ADDR_CTRL = 55;
-constexpr i32 PR_SET_PTRACER = 0x59616d61;
-constexpr u64 PR_TIMING_TIMESTAMP = 1;
-constexpr u64 PR_FP_EXC_INV = 0x100000;
-constexpr i32 PR_SET_SHADOW_STACK_STATUS = 75;
-constexpr i32 PR_PAC_SET_ENABLED_KEYS = 60;
-constexpr i32 PR_TIMER_CREATE_RESTORE_IDS = 77;
-constexpr u64 PR_SET_MM_MAP = 14;
-constexpr u64 PR_SPEC_L1D_FLUSH = 2;
-constexpr u64 PR_SCHED_CORE_CREATE = 1;
-constexpr u64 PR_PAC_APGAKEY = (1UL << 4);
-constexpr i32 PR_SET_FPEMU = 10;
-constexpr i32 PR_RISCV_V_GET_CONTROL = 70;
-constexpr u64 PR_MTE_STORE_ONLY = (1UL << 19);
-constexpr i32 PR_GET_UNALIGN = 5;
-constexpr u64 PR_MCE_KILL_LATE = 0;
-constexpr u64 PR_SPEC_DISABLE = (1UL << 2);
-constexpr u64 PR_SET_MM_BRK = 7;
-constexpr u64 PR_SET_MM_START_BRK = 6;
-constexpr u64 PR_SET_MM_END_CODE = 2;
-constexpr i32 PR_SET_SPECULATION_CTRL = 53;
-constexpr i32 PR_SET_FPEXC = 12;
-constexpr i32 PR_PPC_SET_DEXCR = 73;
-constexpr u64 PR_SPEC_DISABLE_NOEXEC = (1UL << 4);
-constexpr u64 PR_SPEC_STORE_BYPASS = 0;
-constexpr u64 PR_FP_MODE_FRE = (1 << 1);
-constexpr u64 PR_SHADOW_STACK_PUSH = (1UL << 2);
-constexpr u64 PR_SVE_VL_INHERIT = (1 << 17);
-constexpr i32 PR_GET_FPEMU = 9;
-constexpr i32 PR_GET_IO_FLUSHER = 58;
-constexpr u64 PR_CAP_AMBIENT_LOWER = 3;
-constexpr u64 PR_PPC_DEXCR_CTRL_SET = 0x2;
-constexpr u64 PR_SET_MM_ARG_START = 8;
-constexpr i32 PR_SET_TSC = 26;
-constexpr u64 PR_RSEQ_SLICE_EXTENSION_SET = 2;
-constexpr i32 PR_SET_IO_FLUSHER = 57;
-constexpr i32 PR_SET_PDEATHSIG = 1;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_OFF = 1;
-constexpr i32 PR_GET_FPEXC = 11;
-constexpr u64 PR_TAGGED_ADDR_ENABLE = (1UL << 0);
-constexpr u64 PR_MCE_KILL_EARLY = 1;
-constexpr u64 PR_SCHED_CORE_MAX = 4;
-constexpr u64 PR_SET_MM_ENV_START = 10;
-constexpr i32 PR_GET_TIMING = 13;
-constexpr i32 PR_SET_SYSCALL_USER_DISPATCH = 59;
-constexpr i32 PR_MCE_KILL = 33;
-constexpr i32 PR_RISCV_SET_ICACHE_FLUSH_CTX = 71;
-constexpr u64 PR_SPEC_NOT_AFFECTED = 0;
-constexpr u64 PR_SME_VL_LEN_MASK = 0xffff;
-constexpr u64 PR_PPC_DEXCR_CTRL_EDITABLE = 0x1;
-constexpr u64 PR_ENDIAN_BIG = 0;
-constexpr u64 PR_PAC_APIBKEY = (1UL << 1);
-constexpr i32 PR_GET_TIMERSLACK = 30;
-constexpr u64 PR_MTE_TAG_MASK = (0xffffUL << PR_MTE_TAG_SHIFT);
-constexpr i32 PR_GET_MEMORY_MERGE = 68;
-constexpr u64 PR_MTE_TCF_ASYNC = (1UL << 2);
-constexpr u64 PR_MTE_TCF_MASK = (PR_MTE_TCF_SYNC | PR_MTE_TCF_ASYNC);
-constexpr i32 PR_GET_TSC = 25;
-constexpr u64 PR_PMLEN_MASK = (0x7fUL << PR_PMLEN_SHIFT);
-constexpr i32 PR_GET_TAGGED_ADDR_CTRL = 56;
-constexpr u64 PR_SET_PTRACER_ANY = (u64)-1;
-constexpr i32 PR_SET_MDWE = 65;
-constexpr u64 PR_TIMER_CREATE_RESTORE_IDS_ON = 1;
-constexpr u64 PR_SET_MM_ARG_END = 9;
-constexpr u64 PR_FP_EXC_UND = 0x040000;
-constexpr u64 PR_FPEMU_SIGFPE = 2;
-constexpr i32 PR_FUTEX_HASH = 78;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_CUR_MASK = 0x3;
-constexpr i32 PR_SET_TIMING = 14;
-constexpr i32 PR_MPX_ENABLE_MANAGEMENT = 43;
-constexpr i32 PR_RISCV_V_SET_CONTROL = 69;
-constexpr i32 PR_SET_KEEPCAPS = 8;
-constexpr i32 PR_SCHED_CORE = 62;
-constexpr u64 PR_TSC_SIGSEGV = 2;
-constexpr i32 PR_CAPBSET_READ = 23;
-constexpr i32 PR_GET_SPECULATION_CTRL = 52;
-constexpr i32 PR_SET_FP_MODE = 45;
-constexpr u64 PR_MDWE_NO_INHERIT = (1UL << 1);
-constexpr i32 PR_SET_SECUREBITS = 28;
-constexpr u64 PR_PPC_DEXCR_NPHIE = 3;
-constexpr i32 PR_TASK_PERF_EVENTS_ENABLE = 32;
-constexpr i32 PR_SME_GET_VL = 64;
-constexpr i32 PR_GET_CHILD_SUBREAPER = 37;
-constexpr u64 PR_SCHED_CORE_SCOPE_THREAD_GROUP = 1;
-constexpr i32 PR_GET_DUMPABLE = 3;
-constexpr u64 PR_RISCV_V_VSTATE_CTRL_NEXT_MASK = 0xc;
-constexpr u64 PR_RISCV_SCOPE_PER_PROCESS = 0;
-constexpr u64 PR_SPEC_ENABLE = (1UL << 1);
-constexpr i32 PR_SET_CFI = 81;
-constexpr u64 PR_MTE_TCF_NONE = 0UL;
-constexpr u64 PR_PAC_APDBKEY = (1UL << 3);
-constexpr u64 PR_SCHED_CORE_SHARE_TO = 2;
-constexpr u64 PR_SPEC_FORCE_DISABLE = (1UL << 3);
-constexpr u64 PR_RSEQ_SLICE_EXT_ENABLE = 0x01;
-constexpr i32 PR_SET_ENDIAN = 20;
-constexpr u64 PR_PPC_DEXCR_CTRL_CLEAR = 0x4;
-constexpr u64 PR_SME_SET_VL_ONEXEC = (1 << 18);
-constexpr u64 PR_SPEC_PRCTL = (1UL << 0);
-constexpr u64 PR_CFI_ENABLE = (1UL << 0);
-constexpr u64 PR_PPC_DEXCR_CTRL_SET_ONEXEC = 0x8;
-constexpr u64 PR_SET_VMA_ANON_NAME = 0;
-constexpr u64 PR_PPC_DEXCR_CTRL_CLEAR_ONEXEC = 0x10;
-constexpr u64 PR_SET_MM_START_DATA = 3;
-constexpr u64 PR_PPC_DEXCR_SBHE = 0;
-constexpr i32 PR_GET_AUXV = 0x41555856;
-constexpr i32 PR_SET_NO_NEW_PRIVS = 38;
-constexpr i32 PR_GET_TID_ADDRESS = 40;
-constexpr i32 PR_GET_SECCOMP = 21;
-constexpr i32 PR_SVE_GET_VL = 51;
-constexpr u64 PR_FUTEX_HASH_SET_SLOTS = 1;
-constexpr u64 PR_FP_EXC_SW_ENABLE = 0x80;
-constexpr i32 PR_GET_CFI = 80;
-constexpr u64 PR_SET_MM_EXE_FILE = 13;
-constexpr u64 PR_SCHED_CORE_GET = 0;
-constexpr i32 PR_PAC_GET_ENABLED_KEYS = 61;
-constexpr i32 PR_MCE_KILL_GET = 34;
-constexpr u64 PR_SET_MM_MAP_SIZE = 15;
-constexpr u64 PR_SVE_SET_VL_ONEXEC = (1 << 18);
-constexpr u64 PR_FUTEX_HASH_GET_SLOTS = 2;
-constexpr u64 PR_FP_EXC_DISABLED = 0;
-constexpr i32 PR_GET_NAME = 16;
-constexpr u64 PR_SHADOW_STACK_ENABLE = (1UL << 0);
-constexpr u64 PR_CAP_AMBIENT_IS_SET = 1;
-constexpr i32 PR_GET_MDWE = 66;
-constexpr u64 PR_THP_DISABLE_EXCEPT_ADVISED = (1 << 1);
-constexpr i32 PR_GET_SECUREBITS = 27;
-constexpr u64 PR_CAP_AMBIENT_CLEAR_ALL = 4;
-constexpr u64 PR_FP_EXC_DIV = 0x010000;
-constexpr u64 PR_FP_EXC_NONRECOV = 1;
-constexpr u64 PR_MCE_KILL_CLEAR = 0;
-constexpr i32 PR_CAP_AMBIENT = 47;
-constexpr i32 PR_SET_VMA = 0x53564d41;
-constexpr i32 PR_GET_PDEATHSIG = 2;
-
-enum class [[nodiscard]] PrctlStatus : u8_c {
-    Ok = 0,
-    Nullptr,
-    UnexpectedErr,
-    EInval,
-};
-
-inline PrctlStatus prctl(Backtrace *err_bt, i32 option, u64 arg0, u64 arg1,
-                         u64 arg2, u64 arg3, u64 *ret) {
-    if (ret == nullptr) {
-        Backtrace::collect(err_bt);
-        return PrctlStatus::Nullptr;
-    }
-
-    u64 const res = syscall5(NR_PRCTL, (u64)option, arg0, arg1, arg2, arg3);
-    u64 const errno = errno_(res);
-    if (errno != SUCCESS) [[unlikely]] {
-        switch (errno) {
-        case EINVAL: {
-            Backtrace::collect(err_bt);
-            return PrctlStatus::EInval;
-        }
-        default: {
-            Backtrace::collect(err_bt);
-            return PrctlStatus::UnexpectedErr;
-        }
-        }
-    }
-
-    *ret = res;
-    return PrctlStatus::Ok;
-}
-
-inline i32 getppid() { return (i32)syscall0(NR_GETPPID); }
-
 inline i32 gettid() { return (i32)syscall0(NR_GETTID); }
-
-inline void sched_yield() { (void)syscall0(NR_SCHED_YIELD); }
 
 } // namespace sys
 

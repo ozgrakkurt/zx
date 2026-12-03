@@ -39,20 +39,19 @@ static Buf make_guarded(Backtrace *err_bt, u64 usable) {
     assert(total >= add_unsafe_u64(usable, 2 * PAGE));
 
     u8 *base = nullptr;
-    testing::assert_with_trace(page_alloc::AllocStatus::Ok ==
-                                   page_alloc::alloc_4kb(err_bt, total, &base),
-                               err_bt);
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(err_bt, total, &base),
+                      err_bt);
     assert(base != nullptr);
 
-    testing::assert_with_trace(
-        sys::MProtectStatus::Ok ==
-            sys::mprotect(err_bt, base, PAGE, sys::PROT_NONE),
-        err_bt);
-    testing::assert_with_trace(
-        sys::MProtectStatus::Ok ==
-            sys::mprotect(err_bt, &base[sub_unsafe_u64(total, PAGE)], PAGE,
-                          sys::PROT_NONE),
-        err_bt);
+    assert_with_trace(sys::MProtectStatus::Ok ==
+                          sys::mprotect(err_bt, base, PAGE, sys::PROT_NONE),
+                      err_bt);
+    assert_with_trace(sys::MProtectStatus::Ok ==
+                          sys::mprotect(err_bt,
+                                        &base[sub_unsafe_u64(total, PAGE)],
+                                        PAGE, sys::PROT_NONE),
+                      err_bt);
 
     return Buf{
         .ptr = &base[PAGE],

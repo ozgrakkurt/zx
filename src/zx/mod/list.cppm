@@ -49,7 +49,7 @@ template <typename T> struct List {
         this->m_offset = 0;
     }
 
-    inline ListPushStatus push(Backtrace *err_bt, T val) {
+    inline ListPushStatus push(Backtrace *_Nullable err_bt, T val) {
         assert_dev(this->m_offset <= this->m_slice.len());
         if (this->m_offset == this->m_slice.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
@@ -61,7 +61,7 @@ template <typename T> struct List {
         return ListPushStatus::Ok;
     }
 
-    inline ListPopStatus pop(Backtrace *err_bt, T *out) {
+    inline ListPopStatus pop(Backtrace *_Nullable err_bt, T *out) {
         assert_dev(this->m_offset <= this->m_slice.len());
 
         if (out == nullptr) [[unlikely]] {

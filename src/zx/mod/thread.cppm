@@ -38,7 +38,7 @@ enum class [[nodiscard]] SetupStackStatus : u8_c {
     AllocFail,
 };
 
-inline void free_stack_mem_(u8 *stack_mem) {
+inline void free_stack_mem_(u8 *_Nullable stack_mem) {
     if (stack_mem != nullptr) {
         page_alloc::FreeStatus const status =
             page_alloc::free(nullptr, stack_mem, STACK_ALLOC_SIZE);
@@ -52,8 +52,8 @@ inline void free_stack_mem_(u8 *stack_mem) {
 //
 // Size of the usable stack space is STACK_SIZE
 // Size of the total allocation is STACK_ALLOC_SIZE
-inline SetupStackStatus setup_stack(Backtrace *err_bt, u8 **stack_mem_out,
-                                    u8 **stack_ptr_out) {
+inline SetupStackStatus setup_stack(Backtrace *_Nullable err_bt,
+                                    u8 **stack_mem_out, u8 **stack_ptr_out) {
     if (stack_ptr_out == nullptr || stack_mem_out == nullptr) {
         Backtrace::collect(err_bt);
         return SetupStackStatus::Nullptr;
@@ -124,7 +124,8 @@ extern "C" u64 zx_spawn_thread_(u64 flags, u64 stack_ptr, u64 usr_fn,
                                 u64 usr_ctx);
 
 // It is expected that spawned threads will run until the program ends.
-inline SpawnStatus spawn(Backtrace *err_bt, thread_fn usr_fn, void *usr_ctx) {
+inline SpawnStatus spawn(Backtrace *_Nullable err_bt, thread_fn usr_fn,
+                         void *usr_ctx) {
 
     if (usr_fn == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);

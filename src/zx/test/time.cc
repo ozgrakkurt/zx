@@ -7,7 +7,7 @@ int main(void) {
 
     TimeInfo info;
     TimeInfo::InitStatus const status = TimeInfo::init(&err_bt, &info);
-    testing::assert_with_trace(status == TimeInfo::InitStatus::Ok, &err_bt);
+    assert_with_trace(status == TimeInfo::InitStatus::Ok, &err_bt);
 
     Timer timer = Timer::init(info);
 

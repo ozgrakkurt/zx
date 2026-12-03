@@ -26,10 +26,9 @@ i32_c main(i32_c argc, i8_c **argv, i8_c **envp) {
     constexpr u64 MEM_SIZE = u64{1} << 15;
 
     u8 *mem = nullptr;
-    testing::assert_with_trace(
-        page_alloc::AllocStatus::Ok ==
-            page_alloc::alloc_4kb(&err_bt, MEM_SIZE, &mem),
-        &err_bt);
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(&err_bt, MEM_SIZE, &mem),
+                      &err_bt);
     // sanity check
     assert(mem != nullptr);
 
@@ -63,19 +62,18 @@ i32_c main(i32_c argc, i8_c **argv, i8_c **envp) {
     }
 
     u64 n_written = 0;
-    testing::assert_with_trace(sys::WriteStatus::Ok ==
-                                   sys::write(&err_bt, sys::STDERR,
-                                              fmt.written().ptr(),
-                                              fmt.written().len(), &n_written),
-                               &err_bt);
+    assert_with_trace(sys::WriteStatus::Ok ==
+                          sys::write(&err_bt, sys::STDERR, fmt.written().ptr(),
+                                     fmt.written().len(), &n_written),
+                      &err_bt);
     assert(n_written == fmt.n_written());
 
     // uncomment to see output with test failure
     // panic();
 
-    testing::assert_with_trace(page_alloc::FreeStatus::Ok ==
-                                   page_alloc::free(&err_bt, mem, MEM_SIZE),
-                               &err_bt);
+    assert_with_trace(page_alloc::FreeStatus::Ok ==
+                          page_alloc::free(&err_bt, mem, MEM_SIZE),
+                      &err_bt);
 
     return 0;
 }

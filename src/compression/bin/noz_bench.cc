@@ -137,12 +137,12 @@ static void print_bytes(Backtrace *err_bt, Slice<u8> bytes) {
     u64 offset = 0;
     while (offset < bytes.len()) {
         u64 n_written = 0;
-        testing::assert_with_trace(
+        assert_with_trace(
             sys::WriteStatus::Ok ==
                 sys::write(err_bt, sys::STDOUT, bytes.ptr() + offset,
                            sub_unsafe_u64(bytes.len(), offset), &n_written),
             err_bt);
-        testing::assert_with_trace(n_written > 0, err_bt);
+        assert_with_trace(n_written > 0, err_bt);
         offset = add_unsafe_u64(offset, n_written);
     }
 }
@@ -263,7 +263,7 @@ static void print_table_header(Backtrace *err_bt, u8 *buf, u64 buf_len) {
     push_padded_str(&fmt, "memcpy GB/s", 13, &fail);
     push_str(&fmt, "\n", &fail);
 
-    testing::assert_with_trace(!fail, err_bt);
+    assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
 }
 
@@ -304,15 +304,15 @@ static void print_result(Backtrace *err_bt, u8 *buf, u64 buf_len,
                        &fail);
     push_str(&fmt, "\n", &fail);
 
-    testing::assert_with_trace(!fail, err_bt);
+    assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
 }
 
 static u64 compress_bound_or_panic(Backtrace *err_bt, u64 size) {
     u64 bound = 0;
-    testing::assert_with_trace(noz::CompressBoundStatus::Ok ==
-                                   noz::compress_bound(err_bt, size, &bound),
-                               err_bt);
+    assert_with_trace(noz::CompressBoundStatus::Ok ==
+                          noz::compress_bound(err_bt, size, &bound),
+                      err_bt);
     return bound;
 }
 
@@ -322,10 +322,10 @@ static SliceMut<u8> alloc_arena(Backtrace *err_bt, u64 len) {
     i32 const prot = sys::PROT_READ | sys::PROT_WRITE;
     i32 const flags = sys::MAP_PRIVATE | sys::MAP_ANONYMOUS | sys::MAP_LOCKED;
 
-    testing::assert_with_trace(
-        sys::MMapStatus::Ok ==
-            sys::mmap(err_bt, nullptr, len, prot, flags, -1, 0, &mem),
-        err_bt);
+    assert_with_trace(sys::MMapStatus::Ok == sys::mmap(err_bt, nullptr, len,
+                                                       prot, flags, -1, 0,
+                                                       &mem),
+                      err_bt);
     assert(mem != nullptr);
 
     return SliceMut<u8>::init_unsafe(mem, len);
@@ -412,11 +412,11 @@ static PointResult run_point(BenchCtx *ctx, SizeCase size_case,
     u64 const bound = compress_bound_or_panic(err_bt, size);
     u64 const comp_arena_len = ctx->m_compressed.len();
 
-    testing::assert_with_trace(
+    assert_with_trace(
         add_unsafe_u64(size, align_case.m_in) <= ctx->m_input.len(), err_bt);
-    testing::assert_with_trace(
-        add_unsafe_u64(bound, align_case.m_out) <= comp_arena_len, err_bt);
-    testing::assert_with_trace(
+    assert_with_trace(add_unsafe_u64(bound, align_case.m_out) <= comp_arena_len,
+                      err_bt);
+    assert_with_trace(
         add_unsafe_u64(size, align_case.m_out) <= ctx->m_output.len(), err_bt);
 
     u64 iters = iteration_count(size, target_bytes);
@@ -459,14 +459,14 @@ static PointResult run_point(BenchCtx *ctx, SizeCase size_case,
         ctx->m_input.as_const().slice_unsafe(verify_in_off, size);
     // Keep the compressed stream at the same byte offset as the input so
     // decompression is also exercised with the requested input alignment.
-    testing::assert_with_trace(add_unsafe_u64(bound, verify_in_off) <=
-                                   ctx->m_compressed.len(),
-                               err_bt);
+    assert_with_trace(add_unsafe_u64(bound, verify_in_off) <=
+                          ctx->m_compressed.len(),
+                      err_bt);
     SliceMut<u8> const verify_comp =
         ctx->m_compressed.slice_unsafe(verify_in_off, bound);
 
     u64 compressed_size = 0;
-    testing::assert_with_trace(
+    assert_with_trace(
         noz::CompressStatus::Ok ==
             noz::compress(err_bt, verify_in, verify_comp, &compressed_size),
         err_bt);
@@ -477,13 +477,13 @@ static PointResult run_point(BenchCtx *ctx, SizeCase size_case,
     SliceMut<u8> const verify_out =
         ctx->m_output.slice_unsafe(verify_out_off, size);
     u64 n_read = 0;
-    testing::assert_with_trace(
+    assert_with_trace(
         noz::DecompressStatus::Ok ==
             noz::decompress(err_bt, compressed, verify_out, &n_read),
         err_bt);
-    testing::assert_with_trace(n_read == compressed_size, err_bt);
-    testing::assert_with_trace(
-        verify_in.memcmp_unsafe(verify_out.as_const()) == 0, err_bt);
+    assert_with_trace(n_read == compressed_size, err_bt);
+    assert_with_trace(verify_in.memcmp_unsafe(verify_out.as_const()) == 0,
+                      err_bt);
 
     // Decompression is measured before compression so that the compressed
     // stream prepared above is still intact.
@@ -503,8 +503,8 @@ static PointResult run_point(BenchCtx *ctx, SizeCase size_case,
 
         decompress_ns = ctx->m_timer.lap();
 
-        testing::assert_with_trace(status == noz::DecompressStatus::Ok, err_bt);
-        testing::assert_with_trace(last_n_read == compressed_size, err_bt);
+        assert_with_trace(status == noz::DecompressStatus::Ok, err_bt);
+        assert_with_trace(last_n_read == compressed_size, err_bt);
     }
 
     u64 compress_ns = 0;
@@ -527,7 +527,7 @@ static PointResult run_point(BenchCtx *ctx, SizeCase size_case,
 
         compress_ns = ctx->m_timer.lap();
 
-        testing::assert_with_trace(status == noz::CompressStatus::Ok, err_bt);
+        assert_with_trace(status == noz::CompressStatus::Ok, err_bt);
     }
 
     // Warm up the memcpy destination path before timing it.
@@ -578,7 +578,7 @@ static void print_phase_header(Backtrace *err_bt, char const *title) {
     push_str(&fmt, title, &fail);
     push_str(&fmt, " ==\n", &fail);
 
-    testing::assert_with_trace(!fail, err_bt);
+    assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
 }
 
@@ -591,9 +591,9 @@ int main(void) {
 
     Backtrace *const err_bt = &ctx.m_err_bt;
 
-    testing::assert_with_trace(TimeInfo::InitStatus::Ok ==
-                                   TimeInfo::init(err_bt, &ctx.m_time_info),
-                               err_bt);
+    assert_with_trace(TimeInfo::InitStatus::Ok ==
+                          TimeInfo::init(err_bt, &ctx.m_time_info),
+                      err_bt);
     ctx.m_timer = Timer::init(ctx.m_time_info);
 
     u64 const max_compressed_bound =
@@ -625,7 +625,7 @@ int main(void) {
         push_str(&fmt, " bytes, output arena: ", &fail);
         fmt.push_u64(ctx.m_output.len(), &fail);
         push_str(&fmt, " bytes\n", &fail);
-        testing::assert_with_trace(!fail, err_bt);
+        assert_with_trace(!fail, err_bt);
         print_line(err_bt, &fmt);
     }
 

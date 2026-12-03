@@ -7,6 +7,13 @@ typedef void (*init_fn_t)(void);
 extern init_fn_t __init_array_start[] __attribute__((weak));
 extern init_fn_t __init_array_end[] __attribute__((weak));
 
+// We do this to just get the global coverage hook functions to run for fuzz.cc.
+// We shouldn't need it otherwise since we don't use any global variables and we
+// don't use C++ constructors or destructors.
+//
+// Using assert before registering the signal handler is not ideal, but it is ok
+// since it will just abort the process and developer can debug using a debugger
+// like gdb and they will get a trace there.
 static void run_init_array_() {
     init_fn_t const *start = __init_array_start;
     init_fn_t const *end = __init_array_end;
@@ -26,78 +33,12 @@ static void run_init_array_() {
     }
 }
 
-static void set_deathsig_() {
-    // Added this to avoid having zombie fuzz tests running if the parent build
-    // system process is aborted because of some other test failing.
-    //
-    // It is just good hygiene to do this in general. Revise if some other
-    // behavior is ever needed.
-    i32 const original_ppid = sys::getppid();
-
-    u64 prctl_ret = 0;
-    assert(sys::PrctlStatus::Ok == sys::prctl(nullptr, sys::PR_SET_PDEATHSIG,
-                                              (u64)signal::SIG::KILL, 0, 0, 0,
-                                              &prctl_ret));
-    (void)prctl_ret;
-
-    // The kernel doesn't send the death signal if the parent thread is already
-    // dead when PR_SET_PDEATHSIG is set. It only sends it for a parent death
-    // that happens after the prctl call. Check if we got reparented in between
-    // and exit if so, since the death signal would never arrive.
-    if (sys::getppid() != original_ppid) [[unlikely]] {
-        // there is no meaningful exit status to return here since the parent
-        // is already dead.
-        sys::exit_group(69);
-    }
-}
-
 #ifdef ZX_DEBUG_INFO
 
-// The curlies are to indicate that these are actual definitions are the
-// variables and not just declarations.
-//
-// We don't run global constructors since we don't use constructors at all in
-// this codebase.
-//
-// These values are expected to be just 0 initialized at the point of program
-// entry into _start.
-extern "C" elf_eh_frame::EhFrame ZX_ELF_EH_FRAME_{};
-extern "C" elf_debug_line::DebugLine ZX_ELF_DEBUG_LINE_{};
-
-static Slice<u8> read_self_exe_panic_(Alloc *alloc) {
-    i32 fd = -1;
-    assert(sys::OpenStatus::Ok == sys::open(nullptr,
-                                            (u8 const *)"/proc/self/exe",
-                                            sys::O_RDONLY, 0, &fd));
-    assert(fd != -1);
-
-    statx::StatX statx;
-    __builtin_memset(&statx, 0, sizeof(statx));
-    assert(sys::StatXStatus::Ok == sys::statx(nullptr, fd, (u8 const *)"",
-                                              sys::AT_EMPTY_PATH,
-                                              statx::STATX_SIZE, &statx));
-    assert((statx.stx_mask & statx::STATX_SIZE) != 0);
-
-    u64 const file_size = statx.stx_size;
-
-    SliceMut<u8> buf;
-    // Need the explicit alignment since we cast pointers into this buffer into
-    // struct pointers while parsing the ELF format.
-    assert(AllocStatus::Ok ==
-           alloc->aligned_alloc<u8>(nullptr, 8, file_size, &buf));
-
-    u64 n_read = 0;
-    assert(sys::ReadStatus::Ok ==
-           sys::read(nullptr, fd, buf.ptr(), buf.len(), &n_read));
-    assert(n_read == file_size);
-
-    assert(sys::CloseStatus::Ok == sys::close(nullptr, fd));
-
-    return buf.as_const();
-}
-
 static void print_lossy_(char const *message) {
-    assert(message != nullptr);
+    if (message == nullptr) {
+        return;
+    }
 
     u64 const len = __builtin_strlen(message);
     u64 n_written = 0;
@@ -108,7 +49,40 @@ static void print_lossy_(char const *message) {
 
 // Holds the tid of the thread that is currently printing a stack trace. A
 // zero value means that no thread is handling a signal yet.
-static i32_c signal_handler_owner_tid_ = 0;
+static i32_c guard_owner_tid_ = 0;
+
+static void guard_(i32 exit_code) {
+    // Only one thread should print a stack trace. The other threads that panic
+    // at the same time have to wait for this thread to finish and terminate the
+    // process, otherwise they could interrupt the stack trace by exiting early.
+    i32_c const tid = sys::gettid();
+
+    if (tid <= 0) {
+        print_lossy_("gettid returned an unexpected value in start.cc, this "
+                     "should never "
+                     "happen. Exiting "
+                     "program.\n");
+        sys::exit_group(exit_code);
+    }
+
+    i32_c owner_tid = 0;
+    if (!__atomic_compare_exchange_n(&guard_owner_tid_, &owner_tid, tid, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (owner_tid == tid) {
+            print_lossy_("Panic inside signal_handler. Exiting the "
+                         "process..\n");
+            sys::exit_group(exit_code);
+        } else {
+            // Another thread owns the stack trace printing. Just print a
+            // message and exit this thread.
+            print_lossy_("Warning: There were multiple crashing signals at the "
+                         "same time "
+                         "and another thread is running the signal_handler. "
+                         "This thread will just exit.\n");
+            sys::exit(exit_code);
+        }
+    }
+}
 
 static void signal_handler(i32_c signum, signal::SigInfo *info,
                            void *ucontext) {
@@ -116,38 +90,7 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
 
     i32 const exit_code = (i32)wrapping_add_u64(128, (u64)signum);
 
-    // Only one thread should print a stack trace. The other threads that panic
-    // at the same time have to wait for this thread to finish and terminate the
-    // process, otherwise they could interrupt the stack trace by exiting early.
-    i32_c const tid = sys::gettid();
-
-    if (tid <= 0) {
-        print_lossy_("gettid returned an unexpected value, this should never "
-                     "happen. Exiting "
-                     "program.\n");
-        sys::exit_group(exit_code);
-    }
-
-    i32_c owner_tid = 0;
-    if (!__atomic_compare_exchange_n(&signal_handler_owner_tid_, &owner_tid,
-                                     tid, false, __ATOMIC_ACQ_REL,
-                                     __ATOMIC_ACQUIRE)) {
-        if (owner_tid == tid) {
-            // We panicked inside the signal handler, most likely in the ELF
-            // code. Don't try to print another stack trace or unwind again,
-            // just exit directly. These functions will be made fallible later.
-            print_lossy_("Recursive panic inside signal handler. Exiting the "
-                         "process..\n");
-            sys::exit_group(exit_code);
-        } else {
-            // Another thread owns the stack trace printing. Just print a
-            // message and exit this thread.
-            print_lossy_("Warning: There were multiple panics at the same time "
-                         "and another thread is running the signal handler. "
-                         "This thread will just exit.\n");
-            sys::exit(exit_code);
-        }
-    }
+    guard_(exit_code);
 
     if (signum == (i32)signal::SIG::ILL) {
         print_lossy_("Printing stack trace for SIGILL(4) in signal handler.\n");
@@ -162,82 +105,14 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
 
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
 
-    CPUContext cpu_ctx = CPUContext{
-        .r12 = uctx->uc_mcontext.r12,
-        .r13 = uctx->uc_mcontext.r13,
-        .r14 = uctx->uc_mcontext.r14,
-        .r15 = uctx->uc_mcontext.r15,
-        .rbp = uctx->uc_mcontext.rbp,
-        .rbx = uctx->uc_mcontext.rbx,
-        .rsp = uctx->uc_mcontext.rsp,
-        // do this since this is the exact address of the instruction that
-        // panicked but the stack trace printer will subtract 1 from RIP since
-        // it expects the RIP to be the return address.
-        //
-        // If RIP is a return address then subtracting 1 from it will give the
-        // call instruction which is what the stack trace printer wants, but
-        // this case is special since RIP isn't a return address, it is the
-        // exact instruction that panicked.
-        .return_address = add_unsafe_u64(uctx->uc_mcontext.rip, 1),
-    };
+    Backtrace bt = Backtrace::init();
+    Backtrace::collect_from(&bt, uctx->uc_mcontext.rbp, uctx->uc_mcontext.rip);
 
-    Backtrace bt;
-    elf_eh_frame::EhFrame::BacktraceStatus const status =
-        ZX_ELF_EH_FRAME_.backtrace_panic(&cpu_ctx, &bt);
-    switch (status) {
-    case elf_eh_frame::EhFrame::BacktraceStatus::Ok: {
-        break;
-    }
-    case elf_eh_frame::EhFrame::BacktraceStatus::OutOfCapacity: {
-        // we don't care if it truncated.
-        break;
-    }
-    default: {
-        __builtin_memset(&bt, 0, sizeof(Backtrace));
-        break;
-    }
-    }
-
-    elf::print_stack_trace_panic(&bt);
-
-    sys::exit_group(exit_code);
+    panic_handler(exit_code, nullptr, &bt);
 }
 
 extern "C" void zx_setup_() {
     run_init_array_();
-    set_deathsig_();
-
-    constexpr u64 MEM_SIZE = u64{1} << 25;
-    u8 *mem = nullptr;
-    assert(page_alloc::AllocStatus::Ok ==
-           page_alloc::alloc_4kb(nullptr, MEM_SIZE, &mem));
-    assert(mem != nullptr);
-
-    constexpr u64 ALLOC_SIZE = MEM_SIZE / 2;
-    constexpr u64 TMP_ALLOC_SIZE = MEM_SIZE / 2;
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, ALLOC_SIZE));
-    Alloc tmp_alloc = Alloc::init(
-        SliceMut<u8>::init_unsafe(&mem[ALLOC_SIZE], TMP_ALLOC_SIZE));
-
-    Slice<u8> buf = read_self_exe_panic_(&alloc);
-    elf::File const file = elf::File::init_panic(&alloc, buf);
-
-    elf::Section const eh_frame_section =
-        file.get_section_panic(CString::init_unsafe(".eh_frame").as_slice());
-    elf::Section const debug_line_section =
-        file.get_section_panic(CString::init_unsafe(".debug_line").as_slice());
-    elf::Section const debug_line_str_section = file.get_section_panic(
-        CString::init_unsafe(".debug_line_str").as_slice());
-
-    ZX_ELF_EH_FRAME_ = elf_eh_frame::EhFrame::init_panic(
-        &alloc, &tmp_alloc, eh_frame_section.header->addr,
-        eh_frame_section.body);
-    ZX_ELF_DEBUG_LINE_ = elf_debug_line::DebugLine::init_panic(
-        &alloc, &tmp_alloc, debug_line_section.body,
-        debug_line_str_section.body);
-
-    tmp_alloc.reset();
 
     u8 *signal_stack_mem = nullptr;
     u8 *signal_stack_ptr = nullptr;
@@ -268,10 +143,7 @@ extern "C" void zx_setup_() {
 
 #else // ifdef ZX_DEBUG_INFO
 
-extern "C" void zx_setup_() {
-    run_init_array_();
-    set_deathsig_();
-}
+extern "C" void zx_setup_() { run_init_array_(); }
 
 #endif // ifdef ZX_DEBUG_INFO
 
@@ -280,10 +152,6 @@ __asm__(
     ".type _start, @function\n"
     ".global _start\n"
     "_start:\n\t"
-    ".cfi_startproc\n\t"
-    // stop eh_frame based unwinder from going past this function frame
-    // since there is nothing above.
-    ".cfi_undefined %rip\n\t"
     // mark the first frame by setting rbp to 0
     "xorq %rbp, %rbp\n\t"
     // argc
@@ -301,13 +169,11 @@ __asm__(
     // call main function to actually execute the program
     "callq main\n\t"
     // mov return code of main to syscall argument
-    "movl %eax, %edi\n\t"
+    "movq %rax, %rdi\n\t"
     // syscall code for exit_group is 231
     "movq $231, %rax\n\t"
     // call exit_group with the single argument set to the return code of main
     "syscall\n\t"
     // should never be reached but ..
     "ud2\n\t"
-    // mark function boundary for eh_frame debug info
-    ".cfi_endproc\n\t"
     ".size _start, .-_start\n\t");

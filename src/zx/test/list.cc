@@ -5,12 +5,11 @@ using namespace zx;
 void test_empty(Backtrace *err_bt) {
     List<u8> list = List<u8>::init(SliceMut<u8>::init_dangling());
 
-    testing::assert_with_trace(
-        ListPushStatus::OutOfCapacity == list.push(err_bt, 69), err_bt);
+    assert_with_trace(ListPushStatus::OutOfCapacity == list.push(err_bt, 69),
+                      err_bt);
 
     u8 val = 69;
-    testing::assert_with_trace(ListPopStatus::Empty == list.pop(err_bt, &val),
-                               err_bt);
+    assert_with_trace(ListPopStatus::Empty == list.pop(err_bt, &val), err_bt);
 }
 
 void test_basic(Backtrace *err_bt) {
@@ -22,21 +21,18 @@ void test_basic(Backtrace *err_bt) {
 
     assert(list.n_written() == 0);
 
-    testing::assert_with_trace(ListPushStatus::Ok == list.push(err_bt, 105),
-                               err_bt);
+    assert_with_trace(ListPushStatus::Ok == list.push(err_bt, 105), err_bt);
 
     i32 val = -5;
 
-    testing::assert_with_trace(ListPopStatus::Ok == list.pop(err_bt, &val),
-                               err_bt);
+    assert_with_trace(ListPopStatus::Ok == list.pop(err_bt, &val), err_bt);
 
     assert(val == 105);
 
     assert(ListPopStatus::Empty == list.pop(err_bt, &val));
 
     for (i32 i = 0; i < 100; i++) {
-        testing::assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i),
-                                   err_bt);
+        assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i), err_bt);
         assert(list.written().len() == (u64)(i + 1));
     }
 
@@ -45,8 +41,7 @@ void test_basic(Backtrace *err_bt) {
 
     for (i32 i = 99; i >= 0; i--) {
         i32 out = 0;
-        testing::assert_with_trace(ListPopStatus::Ok == list.pop(err_bt, &out),
-                                   err_bt);
+        assert_with_trace(ListPopStatus::Ok == list.pop(err_bt, &out), err_bt);
         assert(-i == out);
         assert(list.written().len() == (u64)i);
         assert(!list.is_full());
@@ -55,8 +50,7 @@ void test_basic(Backtrace *err_bt) {
     assert(list.n_written() == 0);
 
     for (i32 i = 0; i < 100; i++) {
-        testing::assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i),
-                                   err_bt);
+        assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i), err_bt);
         assert(list.written().len() == (u64)(i + 1));
     }
 
@@ -66,8 +60,7 @@ void test_basic(Backtrace *err_bt) {
     assert(list.n_written() == 0);
 
     for (i32 i = 0; i < 100; i++) {
-        testing::assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i),
-                                   err_bt);
+        assert_with_trace(ListPushStatus::Ok == list.push(err_bt, -i), err_bt);
         assert(list.written().len() == (u64)(i + 1));
     }
     assert(list.n_written() == 100);

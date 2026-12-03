@@ -5,10 +5,9 @@ using namespace zx;
 static void testcase_unsigned(Backtrace *err_bt, Slice<u8> buf, u64 num) {
     u64 out_num = U64_MAX;
     u64 offset = 0;
-    testing::assert_with_trace(
-        leb128::DecodeStatus::Ok ==
-            leb128::decode_u64(err_bt, buf, &offset, &out_num),
-        err_bt);
+    assert_with_trace(leb128::DecodeStatus::Ok ==
+                          leb128::decode_u64(err_bt, buf, &offset, &out_num),
+                      err_bt);
     assert(offset == buf.len());
     assert(out_num == num);
 
@@ -18,10 +17,9 @@ static void testcase_unsigned(Backtrace *err_bt, Slice<u8> buf, u64 num) {
     SliceMut<u8> out = SliceMut<u8>::init_unsafe(out_buf, sizeof(out_buf));
 
     offset = 0;
-    testing::assert_with_trace(
-        leb128::EncodeStatus::Ok ==
-            leb128::encode_u64(err_bt, num, out, &offset),
-        err_bt);
+    assert_with_trace(leb128::EncodeStatus::Ok ==
+                          leb128::encode_u64(err_bt, num, out, &offset),
+                      err_bt);
     assert(offset == buf.len());
     assert(out.as_const().slice_unsafe(0, buf.len()).memcmp_unsafe(buf) == 0);
 }
@@ -29,10 +27,9 @@ static void testcase_unsigned(Backtrace *err_bt, Slice<u8> buf, u64 num) {
 static void testcase_signed(Backtrace *err_bt, Slice<u8> buf, i64 num) {
     i64 out_num = I64_MAX;
     u64 offset = 0;
-    testing::assert_with_trace(
-        leb128::DecodeStatus::Ok ==
-            leb128::decode_i64(err_bt, buf, &offset, &out_num),
-        err_bt);
+    assert_with_trace(leb128::DecodeStatus::Ok ==
+                          leb128::decode_i64(err_bt, buf, &offset, &out_num),
+                      err_bt);
     assert(offset == buf.len());
     assert(out_num == num);
 
@@ -42,10 +39,9 @@ static void testcase_signed(Backtrace *err_bt, Slice<u8> buf, i64 num) {
     SliceMut<u8> out = SliceMut<u8>::init_unsafe(out_buf, sizeof(out_buf));
 
     offset = 0;
-    testing::assert_with_trace(
-        leb128::EncodeStatus::Ok ==
-            leb128::encode_i64(err_bt, num, out, &offset),
-        err_bt);
+    assert_with_trace(leb128::EncodeStatus::Ok ==
+                          leb128::encode_i64(err_bt, num, out, &offset),
+                      err_bt);
     assert(offset == buf.len());
     assert(out.as_const().slice_unsafe(0, buf.len()).memcmp_unsafe(buf) == 0);
 }
@@ -88,14 +84,13 @@ static void test_signed(Backtrace *err_bt) {
 
 static void signed_roundtrip(Backtrace *err_bt, SliceMut<u8> slice, i64 i) {
     u64 write_offset = 0;
-    testing::assert_with_trace(
-        leb128::EncodeStatus::Ok ==
-            leb128::encode_i64(err_bt, i, slice, &write_offset),
-        err_bt);
+    assert_with_trace(leb128::EncodeStatus::Ok ==
+                          leb128::encode_i64(err_bt, i, slice, &write_offset),
+                      err_bt);
 
     u64 read_offset = 0;
     i64 num = I64_MAX;
-    testing::assert_with_trace(
+    assert_with_trace(
         leb128::DecodeStatus::Ok ==
             leb128::decode_i64(err_bt, slice.as_const(), &read_offset, &num),
         err_bt);
@@ -106,14 +101,13 @@ static void signed_roundtrip(Backtrace *err_bt, SliceMut<u8> slice, i64 i) {
 
 static void unsigned_roundtrip(Backtrace *err_bt, SliceMut<u8> slice, u64 i) {
     u64 write_offset = 0;
-    testing::assert_with_trace(
-        leb128::EncodeStatus::Ok ==
-            leb128::encode_u64(err_bt, i, slice, &write_offset),
-        err_bt);
+    assert_with_trace(leb128::EncodeStatus::Ok ==
+                          leb128::encode_u64(err_bt, i, slice, &write_offset),
+                      err_bt);
 
     u64 read_offset = 0;
     u64 num = U64_MAX;
-    testing::assert_with_trace(
+    assert_with_trace(
         leb128::DecodeStatus::Ok ==
             leb128::decode_u64(err_bt, slice.as_const(), &read_offset, &num),
         err_bt);

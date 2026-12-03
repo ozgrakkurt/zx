@@ -1,0 +1,114 @@
+import zx;
+
+using namespace zx;
+
+static bool bytes_equal(Slice<u8> lhs, Slice<u8> rhs) {
+    return lhs.len() == rhs.len() && lhs.memcmp_unsafe(rhs) == 0;
+}
+
+int main() {
+    constexpr u64 MEM_CAP = u64{1} << 22;
+
+    Backtrace err = Backtrace::init();
+
+    // Use an unlocked mapping so this test also works with a low
+    // RLIMIT_MEMLOCK.
+    u8 *mem = nullptr;
+    assert_with_trace(
+        sys::MMapStatus::Ok ==
+            sys::mmap(&err, nullptr, MEM_CAP, sys::PROT_READ | sys::PROT_WRITE,
+                      sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1, 0, &mem),
+        &err);
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, MEM_CAP));
+
+    CString const self_exe_path = CString::init_unsafe("/proc/self/exe");
+
+    // io accepts a null err_bt, like the rest of the codebase.
+    SliceMut<u8> self_exe;
+    assert_with_trace(
+        io::ReadFileStatus::Ok ==
+            io::read_file(nullptr, self_exe_path, 16, &alloc, &self_exe),
+        &err);
+    assert(self_exe.len() > 64);
+    assert(self_exe.read_unsafe(0) == 0x7f);
+    assert(self_exe.read_unsafe(1) == 'E');
+    assert(self_exe.read_unsafe(2) == 'L');
+    assert(self_exe.read_unsafe(3) == 'F');
+
+    // Null required arguments are still reported.
+    assert(io::ReadFileStatus::Nullptr ==
+           io::read_file(nullptr, self_exe_path, 16, nullptr, &self_exe));
+    assert(io::ReadFileStatus::Nullptr ==
+           io::read_file(nullptr, self_exe_path, 16, &alloc, nullptr));
+
+    SliceMut<u8> missing;
+    assert(io::ReadFileStatus::OpenFail ==
+           io::read_file(&err, CString::init_unsafe("/tmp/zx_io_no_such_file"),
+                         16, &alloc, &missing));
+
+    u8 const data[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xaa, 0xbb, 0xcc, 0xdd};
+    Slice<u8> const data_slice = Slice<u8>::init_unsafe(data, sizeof(data));
+
+    // write_all / read_all with null err_bt.
+    i32 fd = -1;
+    assert(tmp_file::OpenStatus::Ok == tmp_file::open(nullptr, &fd));
+
+    assert(io::WriteAllStatus::Ok == io::write_all(nullptr, fd, data_slice));
+
+    i64 offset = -1;
+    assert(sys::LSeekStatus::Ok ==
+           sys::lseek(nullptr, fd, 0, sys::SEEK_SET, &offset));
+    assert(offset == 0);
+
+    u8 out[sizeof(data)] = {};
+    SliceMut<u8> const out_slice = SliceMut<u8>::init_unsafe(out, sizeof(out));
+    assert(io::ReadAllStatus::Ok == io::read_all(nullptr, fd, out_slice));
+    assert(bytes_equal(out_slice.as_const(), data_slice));
+
+    // Empty buffers are a no-op.
+    assert(io::WriteAllStatus::Ok ==
+           io::write_all(nullptr, fd, Slice<u8>::init_dangling()));
+    assert(io::ReadAllStatus::Ok ==
+           io::read_all(nullptr, fd, SliceMut<u8>::init_dangling()));
+
+    assert(sys::CloseStatus::Ok == sys::close(&err, fd));
+
+    // write_file / read_file round trip. A second write to the same path
+    // truncates and overwrites the existing file.
+    u8 path_buf[128];
+    Fmt path_fmt =
+        Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
+    bool path_overflow = false;
+    path_fmt.push_str(CString::init_unsafe("/tmp/zx_io_test_").as_slice(),
+                      &path_overflow);
+    path_fmt.push_u64((u64)sys::gettid(), &path_overflow);
+    path_fmt.push_char(0, &path_overflow);
+    assert(!path_overflow);
+
+    CString const path =
+        CString::init_unsafe((char const *)path_fmt.written().ptr());
+
+    (void)sys::unlink_at(nullptr, sys::AT_FDCWD, path.ptr(), 0);
+
+    assert(io::WriteFileStatus::Ok == io::write_file(&err, path, data_slice));
+
+    SliceMut<u8> read_back;
+    assert(io::ReadFileStatus::Ok ==
+           io::read_file(&err, path, 16, &alloc, &read_back));
+    assert(bytes_equal(read_back.as_const(), data_slice));
+
+    Slice<u8> const shorter_slice = Slice<u8>::init_unsafe(data, 5);
+    assert(io::WriteFileStatus::Ok ==
+           io::write_file(&err, path, shorter_slice));
+    assert(io::ReadFileStatus::Ok ==
+           io::read_file(&err, path, 16, &alloc, &read_back));
+    assert(bytes_equal(read_back.as_const(), shorter_slice));
+
+    assert(sys::UnlinkAtStatus::Ok ==
+           sys::unlink_at(&err, sys::AT_FDCWD, path.ptr(), 0));
+
+    assert_with_trace(sys::MMapStatus::Ok == sys::munmap(&err, mem, MEM_CAP),
+                      &err);
+
+    return 0;
+}
