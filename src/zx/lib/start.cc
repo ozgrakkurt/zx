@@ -35,80 +35,26 @@ static void run_init_array_() {
 
 #ifdef ZX_DEBUG_INFO
 
-static void print_lossy_(char const *message) {
-    if (message == nullptr) {
-        return;
-    }
-
-    u64 const len = __builtin_strlen(message);
-    u64 n_written = 0;
-    (void)sys::write(nullptr, sys::STDERR, (u8 const *)message, len,
-                     &n_written);
-    (void)n_written;
-}
-
-// Holds the tid of the thread that is currently printing a stack trace. A
-// zero value means that no thread is handling a signal yet.
-static i32_c guard_owner_tid_ = 0;
-
-static void guard_(i32 exit_code) {
-    // Only one thread should print a stack trace. The other threads that panic
-    // at the same time have to wait for this thread to finish and terminate the
-    // process, otherwise they could interrupt the stack trace by exiting early.
-    i32_c const tid = sys::gettid();
-
-    if (tid <= 0) {
-        print_lossy_("gettid returned an unexpected value in start.cc, this "
-                     "should never "
-                     "happen. Exiting "
-                     "program.\n");
-        sys::exit_group(exit_code);
-    }
-
-    i32_c owner_tid = 0;
-    if (!__atomic_compare_exchange_n(&guard_owner_tid_, &owner_tid, tid, false,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        if (owner_tid == tid) {
-            print_lossy_("Panic inside signal_handler. Exiting the "
-                         "process..\n");
-            sys::exit_group(exit_code);
-        } else {
-            // Another thread owns the stack trace printing. Just print a
-            // message and exit this thread.
-            print_lossy_("Warning: There were multiple crashing signals at the "
-                         "same time "
-                         "and another thread is running the signal_handler. "
-                         "This thread will just exit.\n");
-            sys::exit(exit_code);
-        }
-    }
-}
-
 static void signal_handler(i32_c signum, signal::SigInfo *info,
                            void *ucontext) {
     (void)info;
 
-    i32 const exit_code = (i32)wrapping_add_u64(128, (u64)signum);
-
-    guard_(exit_code);
-
+    PanicExitReason reason = PanicExitReason::UNKNOWN_SIGNAL;
     if (signum == (i32)signal::SIG::ILL) {
-        print_lossy_("Printing stack trace for SIGILL(4) in signal handler.\n");
+        reason = PanicExitReason::SIGILL;
     } else if (signum == (i32)signal::SIG::SEGV) {
-        print_lossy_(
-            "Printing stack trace for SIGSEGV(11) in signal handler.\n");
-    } else {
-        print_lossy_("Printing stack trace for signal with unexpected signum. "
-                     "THIS SHOULD NEVER HAPPEN, check how the signal handler "
-                     "is setup in start.cc\n");
+        reason = PanicExitReason::SIGSEGV;
     }
 
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
+    Backtrace::CollectFrom const panic_trace_params = Backtrace::CollectFrom{
+        .frame_pointer = uctx->uc_mcontext.rbp,
+        .program_counter = uctx->uc_mcontext.rip,
+    };
 
-    Backtrace bt = Backtrace::init();
-    Backtrace::collect_from(&bt, uctx->uc_mcontext.rbp, uctx->uc_mcontext.rip);
-
-    panic_handler(exit_code, nullptr, &bt);
+    // IMPORTANT: Make sure the code before this can't panic or raise a signal,
+    // it might cause infinite looping.
+    panic_handler(reason, &panic_trace_params, nullptr);
 }
 
 extern "C" void zx_setup_() {

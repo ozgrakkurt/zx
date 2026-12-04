@@ -32,42 +32,6 @@ static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
     (void)n_written;
 }
 
-// Holds the tid of the thread that is currently printing a stack trace. A
-// zero value means that no thread is handling a signal yet.
-static i32_c guard_owner_tid_ = 0;
-
-static void guard_(i32 exit_code) {
-    // Only one thread should print a stack trace. The other threads that panic
-    // at the same time have to wait for this thread to finish and terminate the
-    // process, otherwise they could interrupt the stack trace by exiting early.
-    i32_c const tid = sys::gettid();
-
-    if (tid <= 0) {
-        print_lossy_("gettid returned an unexpected value in panic.cc, this "
-                     "should never "
-                     "happen. Exiting "
-                     "program.\n");
-        sys::exit_group(exit_code);
-    }
-
-    i32_c owner_tid = 0;
-    if (!__atomic_compare_exchange_n(&guard_owner_tid_, &owner_tid, tid, false,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        if (owner_tid == tid) {
-            print_lossy_("Panic inside panic_handler. Exiting the "
-                         "process..\n");
-            sys::exit_group(exit_code);
-        } else {
-            // Another thread owns the stack trace printing. Just print a
-            // message and exit this thread.
-            print_lossy_("Warning: There were multiple panics at the same time "
-                         "and another thread is running the panic_handler. "
-                         "This thread will just exit.\n");
-            sys::exit(exit_code);
-        }
-    }
-}
-
 static void print_raw_trace_(Backtrace const *trace) {
     if (trace == nullptr) {
         return;
@@ -242,21 +206,97 @@ static Status print_stack_traces_(Backtrace *err_bt,
 
 #endif // ifdef ZX_DEBUG_INFO
 
-[[noreturn]] void panic_handler(i32 exit_code,
-                                Backtrace const *_Nullable err_trace,
-                                Backtrace const *panic_trace) {
-    if (exit_code == 0) {
-        print_lossy_("WARNING: panic_handler was called with a zero exit_code, "
-                     "this should never happen. Setting exit_code=1.\n");
+static i32_c global_owner_tid_ = 0;
+
+static void guard_() {
+    i32_c const tid = sys::gettid();
+
+    if (tid <= 0) {
+        print_lossy_("Error: gettid returned an unexpected value in "
+                     "panic_handler, this "
+                     "should never "
+                     "happen. Exiting "
+                     "program.\n");
+        sys::exit_group(1);
+    }
+
+    i32_c owner_tid = 0;
+    if (!__atomic_compare_exchange_n(&global_owner_tid_, &owner_tid, tid, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (owner_tid == tid) {
+            print_lossy_("Error: Same thread tried to re-enter the "
+                         "panic_handler. Exiting process.\n");
+            sys::exit_group(1);
+        } else {
+            print_lossy_(
+                "Warning: another thread already acquired panic_handler guard. "
+                "This thread will just exit.\n");
+            sys::exit(1);
+        }
+    }
+}
+
+static i32 signum_to_exit_code_(signal::SIG signum) {
+    return (i32)wrapping_add_u64(128, (u64)signum);
+}
+
+[[noreturn]] void
+panic_handler(PanicExitReason reason,
+              Backtrace::CollectFrom const *_Nullable panic_trace_params,
+              Backtrace const *_Nullable err_trace) {
+    guard_();
+
+    i32 exit_code = 1;
+    switch (reason) {
+    case PanicExitReason::SIGILL: {
+        print_lossy_(
+            "Called panic_handler because of SIGILL. Exiting process.\n");
+        exit_code = signum_to_exit_code_(signal::SIG::ILL);
+        break;
+    }
+    case PanicExitReason::SIGSEGV: {
+        print_lossy_(
+            "Called panic_handler because of SIGSEGV. Exiting process.\n");
+        exit_code = signum_to_exit_code_(signal::SIG::SEGV);
+        break;
+    }
+    case PanicExitReason::UNKNOWN_SIGNAL: {
+        print_lossy_("Called panic_handler because of an unknown signal. "
+                     "THIS_SHOULD_NEVER_HAPPEN. Exiting process.\n");
         exit_code = 1;
+        break;
+    }
+    case PanicExitReason::PANIC: {
+        print_lossy_(
+            "Called panic_handler because of panic() call. Exiting process.\n");
+        exit_code = 1;
+        break;
+    }
+    case PanicExitReason::ASSERT_FAIL: {
+        print_lossy_("Called panic_handler because of assertion failure. "
+                     "Exiting process.\n");
+        exit_code = 1;
+        break;
+    }
+    default: {
+        print_lossy_("Called panic_handler because of an unknown reason. "
+                     "THIS_SHOULD_NEVER_HAPPEN. Exiting process.\n");
+        exit_code = 1;
+        break;
+    }
+    }
+
+    Backtrace panic_trace = Backtrace::init();
+    if (nullptr != panic_trace_params) {
+        Backtrace::collect_from(&panic_trace, *panic_trace_params);
+    } else {
+        Backtrace::collect(&panic_trace);
     }
 
 #ifdef ZX_DEBUG_INFO
 
-    guard_(exit_code);
-
     Backtrace trace = Backtrace::init();
-    if (Status::Ok != print_stack_traces_(&trace, err_trace, panic_trace))
+    if (Status::Ok != print_stack_traces_(&trace, err_trace, &panic_trace))
         [[unlikely]] {
         print_lossy_("Failed to print proper stack traces. Will print raw "
                      "traces instead. These addresses in these traces can be "
@@ -271,7 +311,7 @@ static Status print_stack_traces_(Backtrace *err_bt,
         }
 
         print_lossy_("Trace for panic:\n");
-        print_raw_trace_(panic_trace);
+        print_raw_trace_(&panic_trace);
     }
 
 #else // ifdef ZX_DEBUG_INFO

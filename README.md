@@ -1,10 +1,20 @@
 # zx
 
-## Developing
+This is a base library for implementing server software like databases or web-servers.
+
+- Built on top of clang/llvm and [zxbs](https://github.com/ozgrakkurt/zxbs) build system.
+- Only targets x86_64 linux on recent AMD Zen processors (`znver4+`).
+- No dependencies, no libc, fully statically linked.
+
+## Development Loop
+
+This codebase 
+
+- Build everything and run the tests with 
 
 ### CLI
 
-This is a C++ codebase that uses the [zxbs](https://github.com/ozgrakkurt/zxbs) build system.
+This is a C++ codebase that uses the [zxbs] build system.
 
 Just build with:
 ```

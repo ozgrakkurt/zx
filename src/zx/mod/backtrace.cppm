@@ -4,6 +4,11 @@ import :def;
 export namespace zx {
 
 struct Backtrace {
+    struct CollectFrom {
+        u64 frame_pointer;
+        u64 program_counter;
+    };
+
     static constexpr u8 LEN = 32;
 
     u64 program_counters[LEN];
@@ -29,8 +34,8 @@ struct Backtrace {
         return fp;
     }
 
-    static inline void collect_from(Backtrace *_Nullable bt, u64 frame_pointer,
-                                    u64 program_counter) {
+    static inline void collect_from(Backtrace *_Nullable bt,
+                                    CollectFrom params) {
         if (bt == nullptr) {
             return;
         }
@@ -38,9 +43,9 @@ struct Backtrace {
         __builtin_memset(bt, 0, sizeof(Backtrace));
 
         u64 *pc_out = bt->program_counters;
-        u64 fp = frame_pointer;
+        u64 fp = params.frame_pointer;
 
-        pc_out[0] = program_counter;
+        pc_out[0] = params.program_counter;
         u64 n_written = 1;
 
         while (fp != 0) {
@@ -61,15 +66,15 @@ struct Backtrace {
             return;
         }
 
-        collect_from(bt, get_fp_(), get_pc_());
+        collect_from(bt, CollectFrom{.frame_pointer = get_fp_(),
+                                     .program_counter = get_pc_()});
     }
 
 #else // ifdef ZX_DEBUG_INFO
 
-    static inline void collect_from(Backtrace *_Nullable bt, u64 frame_pointer,
-                                    u64 program_counter) {
-        (void)frame_pointer;
-        (void)program_counter;
+    static inline void collect_from(Backtrace *_Nullable bt,
+                                    CollectFrom params) {
+        (void)params;
 
         if (bt == nullptr) {
             return;
