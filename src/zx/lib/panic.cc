@@ -14,8 +14,6 @@ static void print_lossy_(char const *message) {
     (void)n_written;
 }
 
-#ifdef ZX_DEBUG_INFO
-
 static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
     if (fmt == nullptr || fmt->n_written() == 0) {
         return;
@@ -31,6 +29,23 @@ static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
     (void)sys::write(nullptr, sys::STDERR, buf.ptr(), buf.len(), &n_written);
     (void)n_written;
 }
+
+static void print_signum_message_(i32 signum) {
+    constexpr u64 FMT_SIZE = u64{1} << 14;
+    u8 fmt_mem[FMT_SIZE];
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_mem, FMT_SIZE));
+
+    bool overflow = false;
+    fmt.push_str(
+        CString::init_unsafe("Panicking because of signal: ").as_slice(),
+        &overflow);
+    fmt.push_str(signal::signum_to_name(signum).as_slice(), &overflow);
+    fmt.push_char('\n', &overflow);
+
+    print_fmt_lossy_(&fmt, overflow);
+}
+
+#ifdef ZX_DEBUG_INFO
 
 static void print_raw_trace_(Backtrace const *trace) {
     if (trace == nullptr) {
@@ -236,54 +251,23 @@ static void guard_() {
     }
 }
 
-static i32 signum_to_exit_code_(signal::SIG signum) {
+static i32 signum_to_exit_code_(i32 signum) {
     return (i32)wrapping_add_u64(128, (u64)signum);
 }
 
 [[noreturn]] void
-panic_handler(PanicExitReason reason,
+panic_handler(i32 const *_Nullable signum,
               Backtrace::CollectFrom const *_Nullable panic_trace_params,
               Backtrace const *_Nullable err_trace) {
     guard_();
 
     i32 exit_code = 1;
-    switch (reason) {
-    case PanicExitReason::SIGILL: {
-        print_lossy_(
-            "Called panic_handler because of SIGILL. Exiting process.\n");
-        exit_code = signum_to_exit_code_(signal::SIG::ILL);
-        break;
-    }
-    case PanicExitReason::SIGSEGV: {
-        print_lossy_(
-            "Called panic_handler because of SIGSEGV. Exiting process.\n");
-        exit_code = signum_to_exit_code_(signal::SIG::SEGV);
-        break;
-    }
-    case PanicExitReason::UNKNOWN_SIGNAL: {
-        print_lossy_("Called panic_handler because of an unknown signal. "
-                     "THIS_SHOULD_NEVER_HAPPEN. Exiting process.\n");
-        exit_code = 1;
-        break;
-    }
-    case PanicExitReason::PANIC: {
-        print_lossy_(
-            "Called panic_handler because of panic() call. Exiting process.\n");
-        exit_code = 1;
-        break;
-    }
-    case PanicExitReason::ASSERT_FAIL: {
-        print_lossy_("Called panic_handler because of assertion failure. "
-                     "Exiting process.\n");
-        exit_code = 1;
-        break;
-    }
-    default: {
-        print_lossy_("Called panic_handler because of an unknown reason. "
-                     "THIS_SHOULD_NEVER_HAPPEN. Exiting process.\n");
-        exit_code = 1;
-        break;
-    }
+    if (nullptr != signum) {
+        i32 const sig = *signum;
+        exit_code = signum_to_exit_code_(sig);
+        print_signum_message_(sig);
+    } else {
+        print_lossy_("Panicking.\n");
     }
 
     Backtrace panic_trace = Backtrace::init();

@@ -2,6 +2,7 @@ export module zx:signal;
 import :def;
 import :assert;
 import :arith;
+import :slice;
 
 export namespace zx {
 
@@ -213,6 +214,110 @@ struct Stack {
 };
 
 } // extern C
+
+inline CString signum_to_name(i32 signum) {
+    switch (signum) {
+    case (i32)SIG::HUP: {
+        return CString::init_unsafe("SIGHUP");
+    }
+    case (i32)SIG::INT: {
+        return CString::init_unsafe("SIGINT");
+    }
+    case (i32)SIG::QUIT: {
+        return CString::init_unsafe("SIGQUIT");
+    }
+    case (i32)SIG::ILL: {
+        return CString::init_unsafe("SIGILL");
+    }
+    case (i32)SIG::TRAP: {
+        return CString::init_unsafe("SIGTRAP");
+    }
+    case (i32)SIG::ABRT: {
+        return CString::init_unsafe("SIGABRT");
+    }
+    case (i32)SIG::BUS: {
+        return CString::init_unsafe("SIGBUS");
+    }
+    case (i32)SIG::FPE: {
+        return CString::init_unsafe("SIGFPE");
+    }
+    case (i32)SIG::KILL: {
+        return CString::init_unsafe("SIGKILL");
+    }
+    case (i32)SIG::USR1: {
+        return CString::init_unsafe("SIGUSR1");
+    }
+    case (i32)SIG::SEGV: {
+        return CString::init_unsafe("SIGSEGV");
+    }
+    case (i32)SIG::USR2: {
+        return CString::init_unsafe("SIGUSR2");
+    }
+    case (i32)SIG::PIPE: {
+        return CString::init_unsafe("SIGPIPE");
+    }
+    case (i32)SIG::ALRM: {
+        return CString::init_unsafe("SIGALRM");
+    }
+    case (i32)SIG::TERM: {
+        return CString::init_unsafe("SIGTERM");
+    }
+    case (i32)SIG::STKFLT: {
+        return CString::init_unsafe("SIGSTKFLT");
+    }
+    case (i32)SIG::CHLD: {
+        return CString::init_unsafe("SIGCHLD");
+    }
+    case (i32)SIG::CONT: {
+        return CString::init_unsafe("SIGCONT");
+    }
+    case (i32)SIG::STOP: {
+        return CString::init_unsafe("SIGSTOP");
+    }
+    case (i32)SIG::TSTP: {
+        return CString::init_unsafe("SIGTSTP");
+    }
+    case (i32)SIG::TTIN: {
+        return CString::init_unsafe("SIGTTIN");
+    }
+    case (i32)SIG::TTOU: {
+        return CString::init_unsafe("SIGTTOU");
+    }
+    case (i32)SIG::URG: {
+        return CString::init_unsafe("SIGURG");
+    }
+    case (i32)SIG::XCPU: {
+        return CString::init_unsafe("SIGXCPU");
+    }
+    case (i32)SIG::XFSZ: {
+        return CString::init_unsafe("SIGXFSZ");
+    }
+    case (i32)SIG::VTALRM: {
+        return CString::init_unsafe("SIGVTALRM");
+    }
+    case (i32)SIG::PROF: {
+        return CString::init_unsafe("SIGPROF");
+    }
+    case (i32)SIG::WINCH: {
+        return CString::init_unsafe("SIGWINCH");
+    }
+    case (i32)SIG::IO: {
+        return CString::init_unsafe("SIGIO");
+    }
+    case (i32)SIG::PWR: {
+        return CString::init_unsafe("SIGPWR");
+    }
+    case (i32)SIG::SYS: {
+        return CString::init_unsafe("SIGSYS");
+    }
+    case (i32)SIG::RTMIN: {
+        return CString::init_unsafe("SIGRTMIN");
+    }
+    default: {
+        return CString::init_unsafe("SIGUNKNOWN");
+    }
+    }
+}
 
 } // namespace signal
 

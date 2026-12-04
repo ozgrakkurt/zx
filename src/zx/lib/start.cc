@@ -39,22 +39,16 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
                            void *ucontext) {
     (void)info;
 
-    PanicExitReason reason = PanicExitReason::UNKNOWN_SIGNAL;
-    if (signum == (i32)signal::SIG::ILL) {
-        reason = PanicExitReason::SIGILL;
-    } else if (signum == (i32)signal::SIG::SEGV) {
-        reason = PanicExitReason::SIGSEGV;
-    }
-
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
     Backtrace::CollectFrom const panic_trace_params = Backtrace::CollectFrom{
         .frame_pointer = uctx->uc_mcontext.rbp,
         .program_counter = uctx->uc_mcontext.rip,
     };
 
+    i32 const signum_ = signum;
     // IMPORTANT: Make sure the code before this can't panic or raise a signal,
     // it might cause infinite looping.
-    panic_handler(reason, &panic_trace_params, nullptr);
+    panic_handler(&signum_, &panic_trace_params, nullptr);
 }
 
 extern "C" void zx_setup_() {
@@ -81,10 +75,14 @@ extern "C" void zx_setup_() {
         .mask = signal::SigSet::init(),
     };
 
-    assert(sys::SigActionStatus::Ok ==
-           sys::sigaction(nullptr, signal::SIG::ILL, &act, nullptr));
-    assert(sys::SigActionStatus::Ok ==
-           sys::sigaction(nullptr, signal::SIG::SEGV, &act, nullptr));
+    constexpr signal::SIG signals[] = {signal::SIG::ILL, signal::SIG::SEGV,
+                                       signal::SIG::BUS, signal::SIG::FPE};
+    constexpr u64 n_signals = sizeof(signals) / sizeof(signals[0]);
+
+    for (u64 i = 0; i < n_signals; i++) {
+        assert(sys::SigActionStatus::Ok ==
+               sys::sigaction(nullptr, signals[i], &act, nullptr));
+    }
 }
 
 #else // ifdef ZX_DEBUG_INFO
