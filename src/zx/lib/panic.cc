@@ -36,9 +36,7 @@ static void print_signum_message_(i32 signum) {
     Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_mem, FMT_SIZE));
 
     bool overflow = false;
-    fmt.push_str(
-        CString::init_unsafe("Panicking because of signal: ").as_slice(),
-        &overflow);
+    fmt.push_cstr_unsafe("Panicking because of signal: ", &overflow);
     fmt.push_str(signal::signum_to_name(signum).as_slice(), &overflow);
     fmt.push_char('\n', &overflow);
 
@@ -59,16 +57,11 @@ static void print_raw_trace_(Backtrace const *trace) {
     bool overflow = false;
 
     if (trace->truncated) {
-        fmt.push_str(
-            CString::init_unsafe("Warning: This trace was truncated.\n")
-                .as_slice(),
-            &overflow);
+        fmt.push_cstr_unsafe("Warning: This trace was truncated.\n", &overflow);
     }
 
     if (trace->program_counters[0] == 0) {
-        fmt.push_str(
-            CString::init_unsafe("Warning: This trace is empty.\n").as_slice(),
-            &overflow);
+        fmt.push_cstr_unsafe("Warning: This trace is empty.\n", &overflow);
     }
 
     for (u64 i = 0; i < Backtrace::LEN; i++) {
@@ -100,16 +93,11 @@ print_trace_with_line_info_(Backtrace const *trace,
     bool overflow = false;
 
     if (trace->truncated) {
-        fmt.push_str(
-            CString::init_unsafe("Warning: This trace was truncated.\n")
-                .as_slice(),
-            &overflow);
+        fmt.push_cstr_unsafe("Warning: This trace was truncated.\n", &overflow);
     }
 
     if (trace->program_counters[0] == 0) {
-        fmt.push_str(
-            CString::init_unsafe("Warning: This trace is empty.\n").as_slice(),
-            &overflow);
+        fmt.push_cstr_unsafe("Warning: This trace is empty.\n", &overflow);
     }
 
     for (u64 i = 0; i < Backtrace::LEN; i++) {
@@ -132,7 +120,7 @@ print_trace_with_line_info_(Backtrace const *trace,
             fmt.push_char(':', &overflow);
             fmt.push_u64(line_info.column_no, &overflow);
         } else {
-            fmt.push_str(CString::init_unsafe("??").as_slice(), &overflow);
+            fmt.push_cstr_unsafe("??", &overflow);
         }
         fmt.push_char('\n', &overflow);
     }

@@ -61,6 +61,13 @@ struct Fmt {
         this->m_offset = add_unsafe_u64(offset, n_write);
     }
 
+    inline void push_cstr_unsafe(char const *str, bool *fail) {
+        assert_dev(str != nullptr);
+        this->push_str(
+            Slice<u8>::init_unsafe((u8 const *)str, __builtin_strlen(str)),
+            fail);
+    }
+
     inline void push_char(u8 ch, bool *overflow) {
         SliceMut<u8> const mem = this->m_mem;
         u64 const offset = this->m_offset;

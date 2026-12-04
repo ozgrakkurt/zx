@@ -152,10 +152,6 @@ static void print_line(Backtrace *err_bt, Fmt *fmt) {
     fmt->reset();
 }
 
-static void push_str(Fmt *fmt, char const *str, bool *fail) {
-    fmt->push_str(CString::init_unsafe(str).as_slice(), fail);
-}
-
 static void push_spaces(Fmt *fmt, u64 count, bool *fail) {
     constexpr char SPACES[] = "                                ";
     constexpr u64 N_SPACES = sizeof(SPACES) - 1;
@@ -241,27 +237,27 @@ static void print_table_header(Backtrace *err_bt, u8 *buf, u64 buf_len) {
     bool fail = false;
 
     push_padded_str(&fmt, "size", 9, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "pattern", 8, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "in", 3, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "out", 4, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "cache", 6, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "comp_bytes", 12, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "comp%", 8, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "iters", 9, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "compress GB/s", 13, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "decompress GB/s", 15, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, "memcpy GB/s", 13, &fail);
-    push_str(&fmt, "\n", &fail);
+    fmt.push_cstr_unsafe("\n", &fail);
 
     assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
@@ -279,30 +275,30 @@ static void print_result(Backtrace *err_bt, u8 *buf, u64 buf_len,
     u64 const total_bytes = mul_unsafe_u64(size_case.m_bytes, result.m_iters);
 
     push_padded_str(&fmt, size_case.m_name, 9, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, pattern_case.m_name, 8, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_u64(&fmt, align_case.m_in, 3, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_u64(&fmt, align_case.m_out, 4, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_str(&fmt, cache == CacheMode::Hot ? "hot" : "cold", 6, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_u64(&fmt, result.m_compressed_size, 12, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_percent(&fmt, compressed_pct_x10, 8, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_u64(&fmt, result.m_iters, 9, &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_compress_ns), 13,
                        &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_decompress_ns), 15,
                        &fail);
-    push_str(&fmt, " ", &fail);
+    fmt.push_cstr_unsafe(" ", &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_memcpy_ns), 13,
                        &fail);
-    push_str(&fmt, "\n", &fail);
+    fmt.push_cstr_unsafe("\n", &fail);
 
     assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
@@ -574,9 +570,9 @@ static void print_phase_header(Backtrace *err_bt, char const *title) {
     Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
     bool fail = false;
 
-    push_str(&fmt, "\n== ", &fail);
-    push_str(&fmt, title, &fail);
-    push_str(&fmt, " ==\n", &fail);
+    fmt.push_cstr_unsafe("\n== ", &fail);
+    fmt.push_cstr_unsafe(title, &fail);
+    fmt.push_cstr_unsafe(" ==\n", &fail);
 
     assert_with_trace(!fail, err_bt);
     print_line(err_bt, &fmt);
@@ -617,14 +613,14 @@ int main(void) {
         Fmt fmt =
             Fmt::init(SliceMut<u8>::init_unsafe(line_buf, sizeof(line_buf)));
         bool fail = false;
-        push_str(&fmt, "noz compression benchmark\n", &fail);
-        push_str(&fmt, "input arena: ", &fail);
+        fmt.push_cstr_unsafe("noz compression benchmark\n", &fail);
+        fmt.push_cstr_unsafe("input arena: ", &fail);
         fmt.push_u64(ctx.m_input.len(), &fail);
-        push_str(&fmt, " bytes, compressed arena: ", &fail);
+        fmt.push_cstr_unsafe(" bytes, compressed arena: ", &fail);
         fmt.push_u64(ctx.m_compressed.len(), &fail);
-        push_str(&fmt, " bytes, output arena: ", &fail);
+        fmt.push_cstr_unsafe(" bytes, output arena: ", &fail);
         fmt.push_u64(ctx.m_output.len(), &fail);
-        push_str(&fmt, " bytes\n", &fail);
+        fmt.push_cstr_unsafe(" bytes\n", &fail);
         assert_with_trace(!fail, err_bt);
         print_line(err_bt, &fmt);
     }

@@ -144,10 +144,65 @@ static void overlap_test() {
     zx::assert(0 == __builtin_memcmp(arr, "abcd", 4));
 }
 
+static void cstr_test() {
+    zx::u8 arr[8];
+    __builtin_memset(arr, 0xaa, sizeof(arr));
+
+    zx::Fmt fmt =
+        zx::Fmt::init(zx::SliceMut<zx::u8>::init_unsafe(arr, sizeof(arr)));
+
+    bool fail = false;
+    fmt.push_cstr_unsafe("", &fail);
+    zx::assert(!fail);
+    zx::assert(fmt.n_written() == 0);
+
+    fmt.push_cstr_unsafe("abc", &fail);
+    zx::assert(!fail);
+    zx::assert(fmt.n_written() == 3);
+    zx::assert(0 == __builtin_memcmp(arr, "abc", 3));
+
+    // Overflow: write as much as fits and mark fail.
+    fail = false;
+    fmt.push_cstr_unsafe("defghij", &fail);
+    zx::assert(fail);
+    zx::assert(fmt.n_written() == 8);
+    zx::assert(0 == __builtin_memcmp(arr, "abcdefgh", 8));
+
+    // A full buffer accepts nothing more.
+    fail = false;
+    fmt.push_cstr_unsafe("z", &fail);
+    zx::assert(fail);
+    zx::assert(fmt.n_written() == 8);
+    zx::assert(0 == __builtin_memcmp(arr, "abcdefgh", 8));
+}
+
+static void cstr_overlap_test() {
+    zx::u8 arr[16];
+    __builtin_memset(arr, 0xaa, sizeof(arr));
+    __builtin_memcpy(arr + 2, "abcde", 6);
+
+    zx::Fmt fmt =
+        zx::Fmt::init(zx::SliceMut<zx::u8>::init_unsafe(arr, sizeof(arr)));
+
+    bool fail = false;
+    fmt.push_cstr_unsafe("xy", &fail);
+    zx::assert(!fail);
+    zx::assert(fmt.n_written() == 2);
+
+    // The source lies inside the output buffer starting at the current offset.
+    fail = false;
+    fmt.push_cstr_unsafe((char const *)arr + 2, &fail);
+    zx::assert(fail);
+    zx::assert(fmt.n_written() == 2);
+    zx::assert(0 == __builtin_memcmp(arr, "xyabcde", 7));
+}
+
 int main(void) {
     basic_test();
     empty_test();
     overlap_test();
+    cstr_test();
+    cstr_overlap_test();
 
     return 0;
 }

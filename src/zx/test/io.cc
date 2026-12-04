@@ -79,8 +79,7 @@ int main() {
     Fmt path_fmt =
         Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
     bool path_overflow = false;
-    path_fmt.push_str(CString::init_unsafe("/tmp/zx_io_test_").as_slice(),
-                      &path_overflow);
+    path_fmt.push_cstr_unsafe("/tmp/zx_io_test_", &path_overflow);
     path_fmt.push_u64((u64)sys::gettid(), &path_overflow);
     path_fmt.push_char(0, &path_overflow);
     assert(!path_overflow);

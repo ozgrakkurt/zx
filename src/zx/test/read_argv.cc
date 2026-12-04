@@ -36,26 +36,23 @@ i32_c main(i32_c argc, i8_c **argv, i8_c **envp) {
 
     bool fmt_overflow = false;
 
-    fmt.push_str(CString::init_unsafe("### ARGS: \n").as_slice(),
-                 &fmt_overflow);
+    fmt.push_cstr_unsafe("### ARGS: \n", &fmt_overflow);
     assert(!fmt_overflow);
 
     for (u64 i = 0; i < n_args; i++) {
         fmt.push_char('-', &fmt_overflow);
-        Slice<u8> arg_str = CString::init_unsafe(argv[i]).as_slice();
-        fmt.push_str(arg_str, &fmt_overflow);
+        fmt.push_cstr_unsafe(argv[i], &fmt_overflow);
         fmt.push_char('\n', &fmt_overflow);
         assert(!fmt_overflow);
     }
 
-    fmt.push_str(CString::init_unsafe("### ENV: \n").as_slice(), &fmt_overflow);
+    fmt.push_cstr_unsafe("### ENV: \n", &fmt_overflow);
     assert(!fmt_overflow);
 
     i8_c **env = envp;
     while (*env != nullptr) {
         fmt.push_char('-', &fmt_overflow);
-        Slice<u8> env_str = CString::init_unsafe(*env).as_slice();
-        fmt.push_str(env_str, &fmt_overflow);
+        fmt.push_cstr_unsafe(*env, &fmt_overflow);
         fmt.push_char('\n', &fmt_overflow);
         assert(!fmt_overflow);
         env++;

@@ -8,7 +8,7 @@ static i32 open_temporary_file(Backtrace *err_bt) {
 
     bool fmt_overflow = false;
 
-    fmt.push_str(CString::init_unsafe("/tmp/").as_slice(), &fmt_overflow);
+    fmt.push_cstr_unsafe("/tmp/", &fmt_overflow);
 
     u64 seed = 0;
     u64 n_read = 0;
