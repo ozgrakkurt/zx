@@ -104,6 +104,10 @@ static void test_get_line_info_dummy() {
 
 #ifdef ZX_DEBUG_INFO
 
+// The program entry point, defined in the asm folder. Used to check that raw
+// assembly sources get line info.
+extern "C" void _start();
+
 // The address that main returns to after collect_trace is called. This gives
 // the test a known PC in this file, independent of how the backtrace walker
 // handles the test helper's own frame.
@@ -231,6 +235,16 @@ int main() {
                       &err);
     assert(contains(self_info.file_path.as_slice(),
                     CString::init_unsafe("elf.cc").as_slice()));
+
+    // Raw assembly that lives in the asm folder must also get line info. This
+    // is what makes stack traces point into the .s files.
+    elf_debug_line::DebugLine::LineInfo start_info;
+    assert_with_trace(
+        elf_debug_line::Status::Ok ==
+            debug_line.get_line_info(&err, (u64)&_start, &start_info),
+        &err);
+    assert(contains(start_info.file_path.as_slice(),
+                    CString::init_unsafe("asm/start.s").as_slice()));
 
     assert_with_trace(sys::MMapStatus::Ok == sys::munmap(&err, mem, MEM_CAP),
                       &err);

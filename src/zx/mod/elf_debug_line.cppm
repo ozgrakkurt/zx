@@ -512,14 +512,13 @@ struct DebugLine {
                     abs_file_path = path_cstr;
                 } else {
                     // need to create an absolute path manually using
-                    // the three parts BASE_COMPILATION_DIR + DIRECTORY + FILE
-
-                    // this can't be 0 as 0 is the base compilation directory
-                    // path.
-                    if (directory_index == 0) [[unlikely]] {
-                        Backtrace::collect(err_bt);
-                        return Status::Fail;
-                    }
+                    // the parts BASE_COMPILATION_DIR + DIRECTORY + FILE.
+                    //
+                    // A directory index of 0 refers to the base compilation
+                    // directory itself, so the path is just
+                    // BASE_COMPILATION_DIR + FILE. Clang emits this for
+                    // assembly sources for example.
+                    bool const has_dir = directory_index != 0;
 
                     if (directory_paths.len() == 0) [[unlikely]] {
                         Backtrace::collect(err_bt);
@@ -528,17 +527,23 @@ struct DebugLine {
 
                     Slice<u8> base = directory_paths.read_unsafe(0);
                     Slice<u8> dir;
-                    if (SliceStatus::Ok !=
-                        directory_paths.read(err_bt, directory_index, &dir))
-                        [[unlikely]] {
-                        return Status::Fail;
+                    if (has_dir) {
+                        if (SliceStatus::Ok !=
+                            directory_paths.read(err_bt, directory_index, &dir))
+                            [[unlikely]] {
+                            return Status::Fail;
+                        }
                     }
 
                     // 3 is because we have a format like `base / dir / path
-                    // NULL_BYTE` 2 for slashes one for the null byte.
+                    // NULL_BYTE` 2 for slashes one for the null byte. When the
+                    // path is relative to the base compilation directory there
+                    // is only one slash.
+                    u64 const extra_len = has_dir ? 3 : 2;
                     u64 const needed_len = add_u64(
-                        add_u64(base.len(), 3, &overflow),
-                        add_u64(dir.len(), path.len(), &overflow), &overflow);
+                        add_u64(base.len(), extra_len, &overflow),
+                        add_u64(has_dir ? dir.len() : 0, path.len(), &overflow),
+                        &overflow);
                     if (overflow) [[unlikely]] {
                         Backtrace::collect(err_bt);
                         return Status::Fail;
@@ -555,8 +560,10 @@ struct DebugLine {
 
                     fmt.push_str(base, &fmt_overflow);
                     fmt.push_char('/', &fmt_overflow);
-                    fmt.push_str(dir, &fmt_overflow);
-                    fmt.push_char('/', &fmt_overflow);
+                    if (has_dir) {
+                        fmt.push_str(dir, &fmt_overflow);
+                        fmt.push_char('/', &fmt_overflow);
+                    }
                     fmt.push_str(path, &fmt_overflow);
                     fmt.push_char(0, &fmt_overflow);
 

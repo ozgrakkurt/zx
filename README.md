@@ -86,6 +86,8 @@ Source code is put in folders under the src directory like so:
     - mod -> Folder of module files (.cppm) for implementation/interface. These files are expected to contain the majority of the implementation code and contain all of the interface code.
     - lib -> Folder of implementation files for the static library (.a). Each file (.cc) in this directory will be compiled to an object file (.o) and archived together into the library (.a) file for this entry.
             Each binary output that depends on this entry will have this library archive (.a) linked in.
+    - asm -> Folder of raw assembly (.s) files. Each file in this directory will be assembled to an object file (.o) and archived together into the library (.a) file for this entry.
+            Raw assembly function definitions should go here instead of inline `__asm__` blocks in .cc files so editors can syntax highlight them and they get debug info.
     - test -> Folder of (.cc) files Each file in this directory will be compiled to an object file (.o) and linked into an executable by combining all of the other library (.a) files it depends on. The executable will be run for testing.
     - bin -> Folder of (.cc) files. Each file in this directory will be compiled to an object file (.o) and linked into an executable by combining all of the other library (.a) files it depends on.
     - deps -> This is a file of newline seperated list of entry names that list the dependencies of this entry.
@@ -102,7 +104,7 @@ The storage device should be an NVMe SSD and polling feature should be enabled i
 
 ## Code Style
 
-The code consists exclusively of `.cppm` and `.cc` files.
+The code consists exclusively of `.cppm`, `.cc` and `.s` files.
 
 We don't link-in any standard library code or standard headers. There is no header usage in the codebase, no includes or `.h` files.
 
