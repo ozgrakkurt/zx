@@ -25,12 +25,11 @@ zx_spawn_thread_:
     syscall
     # The parent gets the tid of the new thread, the child gets 0.
     testq %rax, %rax
-    jz 1f
+    jz .Lchild
     # parent: return the tid (or -errno) to the caller.
     popq %rbx
     retq
-1:
-    # child:
+.Lchild:
     # mark the first frame by setting rbp to 0
     xorq %rbp, %rbp
     # save these for calling user function later.
