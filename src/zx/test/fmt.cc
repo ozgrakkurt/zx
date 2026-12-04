@@ -174,12 +174,18 @@ static void cstr_test() {
     zx::assert(fail);
     zx::assert(fmt.n_written() == 8);
     zx::assert(0 == __builtin_memcmp(arr, "abcdefgh", 8));
+
+    // An empty string fits even when the buffer is full.
+    fail = false;
+    fmt.push_cstr_unsafe("", &fail);
+    zx::assert(!fail);
+    zx::assert(fmt.n_written() == 8);
 }
 
 static void cstr_overlap_test() {
     zx::u8 arr[16];
     __builtin_memset(arr, 0xaa, sizeof(arr));
-    __builtin_memcpy(arr + 2, "abcde", 6);
+    __builtin_memcpy(arr + 2, "abcde", sizeof("abcde"));
 
     zx::Fmt fmt =
         zx::Fmt::init(zx::SliceMut<zx::u8>::init_unsafe(arr, sizeof(arr)));

@@ -182,7 +182,7 @@ static void push_padded_u64(Fmt *fmt, u64 val, u64 width, bool *fail) {
 
 static void push_padded_str(Fmt *fmt, char const *str, u64 width, bool *fail) {
     u64 const len = __builtin_strlen(str);
-    fmt->push_str(Slice<u8>::init_unsafe((u8 const *)str, len), fail);
+    fmt->push_cstr_unsafe(str, fail);
     if (width > len) {
         push_spaces(fmt, sub_unsafe_u64(width, len), fail);
     }
@@ -237,25 +237,25 @@ static void print_table_header(Backtrace *err_bt, u8 *buf, u64 buf_len) {
     bool fail = false;
 
     push_padded_str(&fmt, "size", 9, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "pattern", 8, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "in", 3, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "out", 4, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "cache", 6, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "comp_bytes", 12, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "comp%", 8, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "iters", 9, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "compress GB/s", 13, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "decompress GB/s", 15, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, "memcpy GB/s", 13, &fail);
     fmt.push_cstr_unsafe("\n", &fail);
 
@@ -275,27 +275,27 @@ static void print_result(Backtrace *err_bt, u8 *buf, u64 buf_len,
     u64 const total_bytes = mul_unsafe_u64(size_case.m_bytes, result.m_iters);
 
     push_padded_str(&fmt, size_case.m_name, 9, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, pattern_case.m_name, 8, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_u64(&fmt, align_case.m_in, 3, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_u64(&fmt, align_case.m_out, 4, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_str(&fmt, cache == CacheMode::Hot ? "hot" : "cold", 6, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_u64(&fmt, result.m_compressed_size, 12, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_percent(&fmt, compressed_pct_x10, 8, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_u64(&fmt, result.m_iters, 9, &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_compress_ns), 13,
                        &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_decompress_ns), 15,
                        &fail);
-    fmt.push_cstr_unsafe(" ", &fail);
+    fmt.push_char(' ', &fail);
     push_padded_fixed2(&fmt, gbps_x100(total_bytes, result.m_memcpy_ns), 13,
                        &fail);
     fmt.push_cstr_unsafe("\n", &fail);
