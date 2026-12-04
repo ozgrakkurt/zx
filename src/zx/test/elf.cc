@@ -2,6 +2,106 @@ import zx;
 
 using namespace zx;
 
+static void assert_line_info(Backtrace *err_bt,
+                             elf_debug_line::DebugLine const *debug_line,
+                             u64 pc, char const *file_path, u16 line_no,
+                             u16 column_no) {
+    elf_debug_line::DebugLine::LineInfo info;
+    assert_with_trace(elf_debug_line::Status::Ok ==
+                          debug_line->get_line_info(err_bt, pc, &info),
+                      err_bt);
+
+    CString const expected = CString::init_unsafe(file_path);
+    assert(info.file_path.len() == expected.len());
+    assert(info.file_path.as_slice().memcmp_unsafe(expected.as_slice()) == 0);
+    assert(info.line_no == line_no);
+    assert(info.column_no == column_no);
+}
+
+static void assert_no_line_info(Backtrace *err_bt,
+                                elf_debug_line::DebugLine const *debug_line,
+                                u64 pc) {
+    elf_debug_line::DebugLine::LineInfo info;
+    assert(elf_debug_line::Status::Fail ==
+           debug_line->get_line_info(err_bt, pc, &info));
+}
+
+static void test_get_line_info_dummy() {
+    Backtrace err = Backtrace::init();
+
+    CString file_paths[] = {
+        CString::init_unsafe("/a.cc"),
+        CString::init_unsafe("/b.cc"),
+    };
+
+    elf_debug_line::DebugLine::Row rows[] = {
+        {.pc_begin = 0x1000, .pc_end = 0x1010},
+        {.pc_begin = 0x1010, .pc_end = 0x1020},
+        {.pc_begin = 0x2000, .pc_end = 0x2010},
+        {.pc_begin = 0x3000, .pc_end = 0x3001},
+        {.pc_begin = 0x4000, .pc_end = 0x4100},
+    };
+
+    elf_debug_line::DebugLine::RowInfo row_infos[] = {
+        {.file_no = 0, .line_no = 10, .column_no = 1},
+        {.file_no = 1, .line_no = 20, .column_no = 2},
+        {.file_no = 0, .line_no = 30, .column_no = 3},
+        {.file_no = 1, .line_no = 40, .column_no = 4},
+        {.file_no = 0, .line_no = 50, .column_no = 5},
+    };
+
+    elf_debug_line::DebugLine const debug_line = {
+        .file_paths = Slice<CString>::init_unsafe(file_paths, 2),
+        .rows = Slice<elf_debug_line::DebugLine::Row>::init_unsafe(rows, 5),
+        .row_infos = Slice<elf_debug_line::DebugLine::RowInfo>::init_unsafe(
+            row_infos, 5),
+    };
+
+    // Below all rows.
+    assert_no_line_info(&err, &debug_line, 0);
+    assert_no_line_info(&err, &debug_line, 0xfff);
+
+    // First row, including its last byte.
+    assert_line_info(&err, &debug_line, 0x1000, "/a.cc", 10, 1);
+    assert_line_info(&err, &debug_line, 0x100f, "/a.cc", 10, 1);
+
+    // Adjacent rows: the boundary belongs to the second row.
+    assert_line_info(&err, &debug_line, 0x1010, "/b.cc", 20, 2);
+    assert_line_info(&err, &debug_line, 0x101f, "/b.cc", 20, 2);
+
+    // Gaps between rows must not resolve to either neighbor.
+    assert_no_line_info(&err, &debug_line, 0x1020);
+    assert_no_line_info(&err, &debug_line, 0x1fff);
+
+    // Third row.
+    assert_line_info(&err, &debug_line, 0x2000, "/a.cc", 30, 3);
+    assert_line_info(&err, &debug_line, 0x200f, "/a.cc", 30, 3);
+    assert_no_line_info(&err, &debug_line, 0x2010);
+    assert_no_line_info(&err, &debug_line, 0x2fff);
+
+    // One-byte row.
+    assert_line_info(&err, &debug_line, 0x3000, "/b.cc", 40, 4);
+    assert_no_line_info(&err, &debug_line, 0x3001);
+    assert_no_line_info(&err, &debug_line, 0x3fff);
+
+    // Last row and past the end.
+    assert_line_info(&err, &debug_line, 0x4000, "/a.cc", 50, 5);
+    assert_line_info(&err, &debug_line, 0x40ff, "/a.cc", 50, 5);
+    assert_no_line_info(&err, &debug_line, 0x4100);
+    assert_no_line_info(&err, &debug_line, U64_MAX);
+
+    // No rows at all.
+    elf_debug_line::DebugLine const empty_debug_line = {
+        .file_paths = Slice<CString>::init_unsafe(file_paths, 2),
+        .rows = Slice<elf_debug_line::DebugLine::Row>::init_unsafe(rows, 0),
+        .row_infos = Slice<elf_debug_line::DebugLine::RowInfo>::init_unsafe(
+            row_infos, 0),
+    };
+    assert_no_line_info(&err, &empty_debug_line, 0);
+    assert_no_line_info(&err, &empty_debug_line, 0x1000);
+    assert_no_line_info(&err, &empty_debug_line, U64_MAX);
+}
+
 #ifdef ZX_DEBUG_INFO
 
 // The address that main returns to after collect_trace is called. This gives
@@ -29,6 +129,8 @@ static bool contains(Slice<u8> haystack, Slice<u8> needle) {
 }
 
 int main() {
+    test_get_line_info_dummy();
+
     constexpr u64 MEM_CAP = u64{1} << 25;
 
     Backtrace err = Backtrace::init();
@@ -138,6 +240,9 @@ int main() {
 
 #else // ifdef ZX_DEBUG_INFO
 
-int main() { return 0; }
+int main() {
+    test_get_line_info_dummy();
+    return 0;
+}
 
 #endif // ifdef ZX_DEBUG_INFO

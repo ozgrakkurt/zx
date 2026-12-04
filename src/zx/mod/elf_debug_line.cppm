@@ -1313,6 +1313,18 @@ struct DebugLine {
             return Status::Fail;
         }
 
+        // get_line_info does a binary search over rows, so they need to be
+        // sorted and disjoint.
+        Slice<Row> const parsed_rows = rows.written();
+        for (u64 i = 1; i < parsed_rows.len(); i++) {
+            Row const prev = parsed_rows.read_unsafe(sub_unsafe_u64(i, 1));
+            Row const row = parsed_rows.read_unsafe(i);
+            if (prev.pc_end > row.pc_begin) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return Status::Fail;
+            }
+        }
+
         // ## move parsed data to regular alloc since we will discard the tmp
         // alloc.
 
@@ -1363,22 +1375,41 @@ struct DebugLine {
             return Status::Fail;
         }
 
-        for (u64 i = 0; i < this->rows.len(); i++) {
-            Row const row = this->rows.read_unsafe(i);
+        // Find the first row that starts after pc. Only the row right before
+        // it can contain pc since rows are sorted and disjoint.
+        u64 lo = 0;
+        u64 hi = this->rows.len();
+        while (lo < hi) {
+            u64 const mid =
+                add_unsafe_u64(lo, div_unsafe_u64(sub_unsafe_u64(hi, lo), 2));
+            Row const row = this->rows.read_unsafe(mid);
 
-            if (row.pc_begin <= pc && pc < row.pc_end) {
-                RowInfo const row_info = this->row_infos.read_unsafe(i);
-                *out = LineInfo{
-                    .file_path = this->file_paths.read_unsafe(row_info.file_no),
-                    .line_no = row_info.line_no,
-                    .column_no = row_info.column_no,
-                };
-                return Status::Ok;
+            if (row.pc_begin <= pc) {
+                lo = add_unsafe_u64(mid, 1);
+            } else {
+                hi = mid;
             }
         }
 
-        Backtrace::collect(err_bt);
-        return Status::Fail;
+        if (lo == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        u64 const idx = sub_unsafe_u64(lo, 1);
+        Row const row = this->rows.read_unsafe(idx);
+        if (!(row.pc_begin <= pc && pc < row.pc_end)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Fail;
+        }
+
+        RowInfo const row_info = this->row_infos.read_unsafe(idx);
+        *out = LineInfo{
+            .file_path = this->file_paths.read_unsafe(row_info.file_no),
+            .line_no = row_info.line_no,
+            .column_no = row_info.column_no,
+        };
+        return Status::Ok;
     }
 };
 
