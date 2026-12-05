@@ -10,6 +10,7 @@ export import :fmt;
 export import :libc;
 export import :leb128;
 export import :parse_int;
+export import :env;
 export import :vec;
 export import :page_alloc;
 export import :slice;

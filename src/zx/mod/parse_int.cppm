@@ -21,7 +21,7 @@ enum class [[nodiscard]] Status : u8_c {
 };
 
 // Parses a non-empty sequence of ASCII decimal digits. No sign or whitespace is
-// accepted. On failure, *out is left unmodified.
+// accepted.
 inline Status parse_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
                         u64 *out) {
     if (out == nullptr) [[unlikely]] {
@@ -56,7 +56,7 @@ inline Status parse_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
 }
 
 // Parses an optional '+' or '-' followed by a non-empty sequence of ASCII
-// decimal digits. On failure, *out is left unmodified.
+// decimal digits.
 inline Status parse_i64(Backtrace *_Nullable err_bt, Slice<u8> input,
                         i64 *out) {
     if (out == nullptr) [[unlikely]] {

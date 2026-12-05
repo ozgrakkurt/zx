@@ -12,7 +12,7 @@ This file is for coding agents working in the `zx` repository. Read `README.md` 
 - Linux ABIs are mirrored by hand from kernel headers (`sys`, `io_uring`, `statx`, `perf_event`, `signal`, `ucontext`). The library provides definitions and thin syscall wrappers, not portable abstractions.
 - Built with [zxbs](../zxbs), which uses C++ modules and content-hash caching. `zxbs` is on `PATH`; its source is in `../zxbs` and `../zxbs/AGENTS.md` covers changing the build system itself.
 
-Current size: ~20k lines, 35 `.cppm`, 40 `.cc`, 2 `.s`, two entries.
+Current size: ~20k lines, 36 `.cppm`, 41 `.cc`, 2 `.s`, two entries.
 
 ## Ground rules
 
@@ -104,6 +104,7 @@ src/<entry>/
 | `zx:list` | Fixed-capacity `List<T>` (push/pop) over a preallocated slice. |
 | `zx:leb128` | LEB128 encode/decode for `u64`/`i64`. |
 | `zx:parse_int` | Decimal `u64`/`i64` parsing with a status enum. |
+| `zx:env` | Environment variable lookup in an `envp` array. |
 | `zx:rapidhash_v3` | rapidhash v3 (`hash(Slice<u8>, seed)`). |
 | `zx:xoshiro256` | xoshiro256** PRNG (`next`, `fill`). |
 | `zx:uuid_v4` | UUIDv4 generation and formatting. |

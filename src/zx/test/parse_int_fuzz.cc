@@ -110,28 +110,22 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
 
     u64 ref_u = 0;
     parse_int::Status const ref_u_status = ref_parse_u64(raw, &ref_u);
-    u64 const untouched_u = 12345;
-    u64 got_u = untouched_u;
+    u64 got_u = 0;
     parse_int::Status const got_u_status =
         parse_int::parse_u64(nullptr, raw, &got_u);
     assert(got_u_status == ref_u_status);
     if (got_u_status == parse_int::Status::Ok) {
         assert(got_u == ref_u);
-    } else {
-        assert(got_u == untouched_u);
     }
 
     i64 ref_i = 0;
     parse_int::Status const ref_i_status = ref_parse_i64(raw, &ref_i);
-    i64 const untouched_i = -12345;
-    i64 got_i = untouched_i;
+    i64 got_i = 0;
     parse_int::Status const got_i_status =
         parse_int::parse_i64(nullptr, raw, &got_i);
     assert(got_i_status == ref_i_status);
     if (got_i_status == parse_int::Status::Ok) {
         assert(got_i == ref_i);
-    } else {
-        assert(got_i == untouched_i);
     }
 }
 

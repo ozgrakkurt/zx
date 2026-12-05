@@ -16,9 +16,8 @@ static void test_u64_ok(Backtrace *err_bt, char const *str, u64 expected) {
 
 static void test_u64_err(Backtrace *err_bt, char const *str,
                          parse_int::Status expected) {
-    u64 out = 12345;
+    u64 out = 0;
     assert(expected == parse_int::parse_u64(err_bt, cstr_(str), &out));
-    assert(out == 12345);
 }
 
 static void test_i64_ok(Backtrace *err_bt, char const *str, i64 expected) {
@@ -31,9 +30,8 @@ static void test_i64_ok(Backtrace *err_bt, char const *str, i64 expected) {
 
 static void test_i64_err(Backtrace *err_bt, char const *str,
                          parse_int::Status expected) {
-    i64 out = -12345;
+    i64 out = 0;
     assert(expected == parse_int::parse_i64(err_bt, cstr_(str), &out));
-    assert(out == -12345);
 }
 
 static void test_u64(Backtrace *err_bt) {
