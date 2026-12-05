@@ -276,20 +276,10 @@ constexpr u64 NR_PRCTL = 157;
 constexpr u64 NR_GETPPID = 110;
 constexpr u64 NR_GETTID = 186;
 constexpr u64 NR_SCHED_YIELD = 24;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "getrusage"
 constexpr u64 NR_GETRUSAGE = 98;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "ioctl"
 constexpr u64 NR_IOCTL = 16;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "statx"
 constexpr u64 NR_STATX = 332;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "perf_event"
 constexpr u64 NR_PERF_EVENT_OPEN = 298;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "io_uring"
 constexpr u64 NR_IO_URING_SETUP = 425;
 constexpr u64 NR_IO_URING_ENTER = 426;
 constexpr u64 NR_IO_URING_REGISTER = 427;
@@ -1968,6 +1958,47 @@ inline GetRUsageStatus getrusage(Backtrace *_Nullable err_bt, i32 who,
 
     return GetRUsageStatus::Ok;
 }
+
+// echo '#include <asm-generic/ioctl.h>' | gcc -E -dM -xc - | grep -E '^#define _IOC_' | sort
+constexpr u64 IOC_NRSHIFT_ = 0;
+constexpr u64 IOC_TYPESHIFT_ = 8;
+constexpr u64 IOC_SIZESHIFT_ = 16;
+constexpr u64 IOC_DIRSHIFT_ = 30;
+
+// echo '#include <asm-generic/ioctl.h>' | gcc -E -dM -xc - | grep -E '^#define _IOC_(NONE|WRITE|READ)\b' | sort
+constexpr u64 IOC_NONE_ = 0;
+constexpr u64 IOC_WRITE_ = 1;
+constexpr u64 IOC_READ_ = 2;
+
+// grep -n -A4 '^#define _IOC(dir,type,nr,size)' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOC_(u32 dir, u32 type, u32 nr, u32 size) {
+    return (dir << IOC_DIRSHIFT_) | (type << IOC_TYPESHIFT_) | (nr << IOC_NRSHIFT_) | (size << IOC_SIZESHIFT_);
+}
+
+// grep -n '^#define _IO(type,nr)' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IO_(u32 type, u32 nr) {
+    return IOC_(IOC_NONE_, type, nr, 0);
+}
+
+// grep -n '^#define _IOR(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOR_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_READ_, type, nr, size);
+}
+
+// grep -n '^#define _IOW(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOW_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_WRITE_, type, nr, size);
+}
+
+// grep -n '^#define _IOWR(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOWR_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_READ_ | IOC_WRITE_, type, nr, size);
+}
+
+// grep -n -E '^#define PERF_EVENT_IOC_(ENABLE|DISABLE|RESET)\b' /usr/include/linux/perf_event.h
+constexpr u64 PERF_EVENT_IOC_ENABLE  = IO_((u8)'$', 0);
+constexpr u64 PERF_EVENT_IOC_DISABLE = IO_((u8)'$', 1);
+constexpr u64 PERF_EVENT_IOC_RESET   = IO_((u8)'$', 3);
 
 enum class [[nodiscard]] IoCtlStatus : u8_c {
     Ok = 0,

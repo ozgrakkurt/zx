@@ -32,3 +32,4 @@ export import :thread;
 export import :ucontext;
 export import :io;
 export import :list;
+export import :perf_record;
