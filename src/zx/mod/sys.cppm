@@ -2010,6 +2010,9 @@ constexpr u64 PERF_EVENT_IOC_ENABLE = IO_((u8)'$', 0);
 constexpr u64 PERF_EVENT_IOC_DISABLE = IO_((u8)'$', 1);
 constexpr u64 PERF_EVENT_IOC_RESET = IO_((u8)'$', 3);
 
+// grep -n -E '^\s*PERF_IOC_FLAG_GROUP' /usr/include/linux/perf_event.h
+constexpr u64 PERF_IOC_FLAG_GROUP = u64{1} << 0;
+
 // echo '#include <linux/perf_event.h>' | gcc -E -xc - | grep -E
 // 'PERF_FORMAT_(TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING|GROUP)\b'
 constexpr u64 PERF_FORMAT_TOTAL_TIME_ENABLED = u64{1} << 0;
