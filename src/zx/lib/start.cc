@@ -76,7 +76,11 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
     panic_handler(&signum_, &panic_trace_params, nullptr);
 }
 
-extern "C" void zx_setup_() {
+extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
+    (void)argc;
+    (void)argv;
+    (void)envp;
+
     run_init_array_();
     set_deathsig_();
 
@@ -113,7 +117,11 @@ extern "C" void zx_setup_() {
 
 #else // ifdef ZX_DEBUG_INFO
 
-extern "C" void zx_setup_() {
+extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
+    (void)argc;
+    (void)argv;
+    (void)envp;
+
     run_init_array_();
     set_deathsig_();
 }

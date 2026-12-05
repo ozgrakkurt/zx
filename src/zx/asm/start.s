@@ -12,8 +12,12 @@ _start:
     leaq 8(%rsp), %r14
     # envp
     leaq 16(%rsp, %r15, 8), %r13
-    # call debug info setup function
-    callq zx_setup_
+    # pass argc, argv and envp to the start setup function
+    movq %r15, %rdi
+    movq %r14, %rsi
+    movq %r13, %rdx
+    # call start setup function
+    callq zx_start_setup_
     # restore saved argc, argv and envp
     movq %r15, %rdi
     movq %r14, %rsi

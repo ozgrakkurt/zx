@@ -121,13 +121,13 @@ src/<entry>/
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
 | `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, `FuzzInput`, `FuzzParams`, `fuzz()`. |
 
-Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc` (`zx_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
+Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
 ## Runtime model
 
-- `_start` (`asm/start.s`) clears `rbp`, saves `argc`/`argv`/`envp` in `r15`/`r14`/`r13`, calls `zx_setup_`, then `main(argc, argv, envp)`, then `exit_group(main_return)`.
+- `_start` (`asm/start.s`) clears `rbp`, saves `argc`/`argv`/`envp` in `r15`/`r14`/`r13`, calls `zx_start_setup_(argc, argv, envp)`, then `main(argc, argv, envp)`, then `exit_group(main_return)`.
 - `main` may ignore trailing parameters; `int main()`, `int main(void)` and `i32_c main(i32_c, i8_c **, i8_c **)` all work.
-- `zx_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in fuzz builds) and, under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
+- `zx_start_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in fuzz builds) and, under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
 - `panic_handler` (`lib/panic.cc`) prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, then exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
 - The only libc symbols provided are `memcpy`, `memset`, `memcmp`, `strlen`. Linking uses `-z defs`; if an optimization starts emitting another libc call (for example `memmove`), the link fails.
 
