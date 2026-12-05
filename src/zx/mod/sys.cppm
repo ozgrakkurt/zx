@@ -276,20 +276,10 @@ constexpr u64 NR_PRCTL = 157;
 constexpr u64 NR_GETPPID = 110;
 constexpr u64 NR_GETTID = 186;
 constexpr u64 NR_SCHED_YIELD = 24;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "getrusage"
 constexpr u64 NR_GETRUSAGE = 98;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "ioctl"
 constexpr u64 NR_IOCTL = 16;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "statx"
 constexpr u64 NR_STATX = 332;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "perf_event"
 constexpr u64 NR_PERF_EVENT_OPEN = 298;
-
-// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "io_uring"
 constexpr u64 NR_IO_URING_SETUP = 425;
 constexpr u64 NR_IO_URING_ENTER = 426;
 constexpr u64 NR_IO_URING_REGISTER = 427;
@@ -1897,12 +1887,16 @@ inline PrctlStatus prctl(Backtrace *_Nullable err_bt, i32 option, u64 arg0,
     return PrctlStatus::Ok;
 }
 
-// echo '#include <sys/time.h>' | gcc -E -xc - | grep -A4 'struct timeval'
+// grep -n -A3 '^struct timeval' /usr/include/linux/time.h
+// echo '#include <linux/types.h>' | gcc -E -xc - | grep -E
+// 'typedef.*__kernel_(old_time_t|suseconds_t);' echo '#include <linux/types.h>'
+// | gcc -E -xc - | grep -E 'typedef.*__kernel_long_t;'
 extern "C" struct TimeVal {
     i64 tv_sec;
     i64 tv_usec;
 };
 static_assert(sizeof(TimeVal) == 16);
+static_assert(alignof(TimeVal) == 8);
 
 // echo '#include <sys/resource.h>' | gcc -E -xc - | grep -A20 'struct rusage'
 extern "C" struct RUsage {
@@ -1924,6 +1918,7 @@ extern "C" struct RUsage {
     i64 ru_nivcsw;
 };
 static_assert(sizeof(RUsage) == 144);
+static_assert(alignof(RUsage) == 8);
 static_assert(__builtin_offsetof(RUsage, ru_stime) == 16);
 static_assert(__builtin_offsetof(RUsage, ru_maxrss) == 32);
 static_assert(__builtin_offsetof(RUsage, ru_nivcsw) == 136);
@@ -1968,6 +1963,61 @@ inline GetRUsageStatus getrusage(Backtrace *_Nullable err_bt, i32 who,
 
     return GetRUsageStatus::Ok;
 }
+
+// echo '#include <asm-generic/ioctl.h>' | gcc -E -dM -xc - | grep -E '^#define
+// _IOC_' | sort
+constexpr u64 IOC_NRSHIFT_ = 0;
+constexpr u64 IOC_TYPESHIFT_ = 8;
+constexpr u64 IOC_SIZESHIFT_ = 16;
+constexpr u64 IOC_DIRSHIFT_ = 30;
+
+// echo '#include <asm-generic/ioctl.h>' | gcc -E -dM -xc - | grep -E '^#define
+// _IOC_(NONE|WRITE|READ)\b' | sort
+constexpr u64 IOC_NONE_ = 0;
+constexpr u64 IOC_WRITE_ = 1;
+constexpr u64 IOC_READ_ = 2;
+
+// grep -n -A4 '^#define _IOC(dir,type,nr,size)'
+// /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOC_(u32 dir, u32 type, u32 nr, u32 size) {
+    return (dir << IOC_DIRSHIFT_) | (type << IOC_TYPESHIFT_) |
+           (nr << IOC_NRSHIFT_) | (size << IOC_SIZESHIFT_);
+}
+
+// grep -n '^#define _IO(type,nr)' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IO_(u32 type, u32 nr) {
+    return IOC_(IOC_NONE_, type, nr, 0);
+}
+
+// grep -n '^#define _IOR(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOR_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_READ_, type, nr, size);
+}
+
+// grep -n '^#define _IOW(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOW_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_WRITE_, type, nr, size);
+}
+
+// grep -n '^#define _IOWR(type' /usr/include/asm-generic/ioctl.h
+constexpr inline u32 IOWR_(u32 type, u32 nr, u32 size) {
+    return IOC_(IOC_READ_ | IOC_WRITE_, type, nr, size);
+}
+
+// grep -n -E '^#define PERF_EVENT_IOC_(ENABLE|DISABLE|RESET)\b'
+// /usr/include/linux/perf_event.h
+constexpr u64 PERF_EVENT_IOC_ENABLE = IO_((u8)'$', 0);
+constexpr u64 PERF_EVENT_IOC_DISABLE = IO_((u8)'$', 1);
+constexpr u64 PERF_EVENT_IOC_RESET = IO_((u8)'$', 3);
+
+// grep -n -E '^\s*PERF_IOC_FLAG_GROUP' /usr/include/linux/perf_event.h
+constexpr u64 PERF_IOC_FLAG_GROUP = u64{1} << 0;
+
+// echo '#include <linux/perf_event.h>' | gcc -E -xc - | grep -E
+// 'PERF_FORMAT_(TOTAL_TIME_ENABLED|TOTAL_TIME_RUNNING|GROUP)\b'
+constexpr u64 PERF_FORMAT_TOTAL_TIME_ENABLED = u64{1} << 0;
+constexpr u64 PERF_FORMAT_TOTAL_TIME_RUNNING = u64{1} << 1;
+constexpr u64 PERF_FORMAT_GROUP = u64{1} << 3;
 
 enum class [[nodiscard]] IoCtlStatus : u8_c {
     Ok = 0,

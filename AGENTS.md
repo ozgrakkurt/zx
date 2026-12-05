@@ -135,11 +135,12 @@ Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc
 
 ## Language and style rules
 
-Allowed: structs, methods, templates, `constexpr`, designated initializers, `enum class`, compiler builtins, inline asm, `__attribute__`. Not used, and not acceptable without discussion: `auto`, `class`, inheritance, virtual functions, lambdas, operator overloading, exceptions, RTTI, `new`/`delete`, `std::` anything, `goto`.
+Allowed: structs, methods, templates, `constexpr`, designated initializers, `enum class`, compiler builtins, inline asm, `__attribute__`. Not used, and not acceptable without discussion: `auto`, `class`, inheritance, virtual functions, lambdas, operator overloading, exceptions, RTTI, `new`/`delete`, references, `std::` anything, `goto`.
 
 - Every function defined in a `.cppm` must be `inline`; modules do not allow cross-translation-unit inlining otherwise. Out-of-line definitions belong in `lib/*.cc` as `module <entry>;` units.
 - Access members explicitly: `this->m_field`. Data members of structs with methods are `m_`-prefixed. Types are `PascalCase`, functions/variables are `snake_case`, constants are `SCREAMING_SNAKE_CASE`, enumerators are `PascalCase` with `Ok = 0` first. Status/error enums are `[[nodiscard]]`.
 - Names ending in `_` are private to the module that implements them (helpers, constants). In `.cc` files, use `static` or an anonymous namespace for file-local helpers.
+- Arguments are passed by pointer, never by reference: write `T const *` when the callee only reads and `T *` when it writes, not `T const &`/`T &`.
 - Pointer parameters that may be null are annotated `_Nullable`. Do not pass null through unannotated pointers.
 - The compiler runs with `-std=c++23 -march=native -Wall -Wextra -Werror -Wconversion -Wsign-conversion -Wshadow -Wswitch-default -Wvla -Wmissing-field-initializers -Wmissing-designated-field-initializers -Wimplicit-fallthrough -Wundef -Wpointer-bool-conversion -Wbool-operation`. Consequences:
   - every narrowing/widening conversion needs an explicit cast; use `zx:arith` conversion helpers instead of ad-hoc casts where possible;
