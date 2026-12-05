@@ -33,6 +33,31 @@ static void run_init_array_() {
     }
 }
 
+static void set_deathsig_() {
+    // Added this to avoid having zombie fuzz tests running if the parent build
+    // system process is aborted because of some other test failing.
+    //
+    // It is just good hygiene to do this in general. Revise if some other
+    // behavior is ever needed.
+    i32 const original_ppid = sys::getppid();
+
+    u64 prctl_ret = 0;
+    assert(sys::PrctlStatus::Ok == sys::prctl(nullptr, sys::PR_SET_PDEATHSIG,
+                                              (u64)signal::SIG::KILL, 0, 0, 0,
+                                              &prctl_ret));
+    (void)prctl_ret;
+
+    // The kernel doesn't send the death signal if the parent thread is already
+    // dead when PR_SET_PDEATHSIG is set. It only sends it for a parent death
+    // that happens after the prctl call. Check if we got reparented in between
+    // and exit if so, since the death signal would never arrive.
+    if (sys::getppid() != original_ppid) [[unlikely]] {
+        // there is no meaningful exit status to return here since the parent
+        // is already dead.
+        sys::exit_group(69);
+    }
+}
+
 #ifdef ZX_DEBUG_INFO
 
 static void signal_handler(i32_c signum, signal::SigInfo *info,
@@ -53,6 +78,7 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
 
 extern "C" void zx_setup_() {
     run_init_array_();
+    set_deathsig_();
 
     u8 *signal_stack_mem = nullptr;
     u8 *signal_stack_ptr = nullptr;
@@ -87,6 +113,9 @@ extern "C" void zx_setup_() {
 
 #else // ifdef ZX_DEBUG_INFO
 
-extern "C" void zx_setup_() { run_init_array_(); }
+extern "C" void zx_setup_() {
+    run_init_array_();
+    set_deathsig_();
+}
 
 #endif // ifdef ZX_DEBUG_INFO

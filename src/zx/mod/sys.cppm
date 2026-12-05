@@ -1849,6 +1849,44 @@ sigaltstack(Backtrace *_Nullable err_bt,
     return SigAltStackStatus::Ok;
 }
 
+// echo '#include <linux/prctl.h>' | gcc -E -dM -xc - | grep -E "PR_"
+constexpr i32 PR_SET_PDEATHSIG = 1;
+
+enum class [[nodiscard]] PrctlStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EInval,
+};
+
+inline PrctlStatus prctl(Backtrace *_Nullable err_bt, i32 option, u64 arg0,
+                         u64 arg1, u64 arg2, u64 arg3, u64 *ret) {
+    if (ret == nullptr) {
+        Backtrace::collect(err_bt);
+        return PrctlStatus::Nullptr;
+    }
+
+    u64 const res = syscall5(NR_PRCTL, (u64)option, arg0, arg1, arg2, arg3);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return PrctlStatus::EInval;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return PrctlStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    *ret = res;
+    return PrctlStatus::Ok;
+}
+
+inline i32 getppid() { return (i32)syscall0(NR_GETPPID); }
+
 inline i32 gettid() { return (i32)syscall0(NR_GETTID); }
 
 } // namespace sys
