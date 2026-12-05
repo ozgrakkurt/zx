@@ -280,6 +280,9 @@ constexpr u64 NR_SCHED_YIELD = 24;
 // echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "getrusage"
 constexpr u64 NR_GETRUSAGE = 98;
 
+// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "ioctl"
+constexpr u64 NR_IOCTL = 16;
+
 // echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "statx"
 constexpr u64 NR_STATX = 332;
 
@@ -1964,6 +1967,58 @@ inline GetRUsageStatus getrusage(Backtrace *_Nullable err_bt, i32 who,
     }
 
     return GetRUsageStatus::Ok;
+}
+
+enum class [[nodiscard]] IoCtlStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EBadF,
+    EFault,
+    EInval,
+    ENotTty,
+};
+
+inline IoCtlStatus ioctl(Backtrace *_Nullable err_bt, i32 fd, u64 request,
+                         u64 arg, i64 *ret) {
+    if (ret == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return IoCtlStatus::Nullptr;
+    }
+
+    u64 const res = syscall3(NR_IOCTL, (u64)fd, request, arg);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        // The return value is only meaningful on success. Expose a sentinel
+        // so a caller that ignores the status cannot use a stale value.
+        *ret = -1;
+
+        switch (errno) {
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return IoCtlStatus::EBadF;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return IoCtlStatus::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return IoCtlStatus::EInval;
+        }
+        case ENOTTY: {
+            Backtrace::collect(err_bt);
+            return IoCtlStatus::ENotTty;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return IoCtlStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    *ret = (i64)res;
+    return IoCtlStatus::Ok;
 }
 
 inline i32 getppid() { return (i32)syscall0(NR_GETPPID); }

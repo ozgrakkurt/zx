@@ -198,10 +198,43 @@ static void test_getrusage(Backtrace *err_bt) {
     assert(usage.ru_utime.tv_usec == 0);
 }
 
+static void test_ioctl(Backtrace *err_bt) {
+    i32 const fd = open_temporary_file(err_bt);
+
+    // FIOCLEX is handled by the VFS for every file type, so it succeeds
+    // regardless of the underlying filesystem. The request code comes from
+    // <sys/ioctl.h>.
+    constexpr u64 FIOCLEX = 0x5451;
+    i64 ret = -1;
+    assert_with_trace(sys::IoCtlStatus::Ok ==
+                          sys::ioctl(err_bt, fd, FIOCLEX, 0, &ret),
+                      err_bt);
+    assert(ret == 0);
+
+    // An unrecognized request on a regular file reports that the fd is not a
+    // terminal-like device.
+    ret = 0;
+    assert_with_trace(sys::IoCtlStatus::ENotTty ==
+                          sys::ioctl(err_bt, fd, 0xDEADBEEF, 0, &ret),
+                      err_bt);
+    assert(ret == -1);
+
+    ret = 0;
+    assert_with_trace(sys::IoCtlStatus::EBadF ==
+                          sys::ioctl(err_bt, -1, FIOCLEX, 0, &ret),
+                      err_bt);
+    assert(ret == -1);
+
+    assert_with_trace(sys::IoCtlStatus::Nullptr ==
+                          sys::ioctl(err_bt, fd, FIOCLEX, 0, nullptr),
+                      err_bt);
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
     test_mmap(&err_bt);
     test_file(&err_bt);
     test_getrusage(&err_bt);
+    test_ioctl(&err_bt);
 }
