@@ -109,7 +109,7 @@ src/<entry>/
 | `zx:xoshiro256` | xoshiro256** PRNG (`next`, `fill`). |
 | `zx:uuid_v4` | UUIDv4 generation and formatting. |
 | `zx:syscall` | Raw `syscall0`..`syscall6` inline asm. |
-| `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*` and kernel constants (mmap, open, read/write, sigaction, statx, io_uring, perf_event, ...). |
+| `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*`, and syscall-adjacent kernel constants (mmap, open, read/write, sigaction, statx, io_uring, perf_event ioctl/read-format, ...). |
 | `zx:io` | Whole-buffer/file helpers over fds: `read_all`, `write_all`, `read_file`, `write_file`. |
 | `zx:io_uring` | `io_uring` ABI structs, opcodes and flags only; callers build rings directly. |
 | `zx:statx` | `statx(2)` structs and flags. |
@@ -117,7 +117,8 @@ src/<entry>/
 | `zx:ucontext` | `ucontext_t`/`mcontext_t` layout used by signal handlers. |
 | `zx:thread` | `clone(2)`-based threads (`thread::spawn`, noreturn `thread_fn`), guard-page stacks, per-thread signal stacks. |
 | `zx:time` | TSC-based `TimeInfo`, `Timer`, `CycleCounter` (calibrated via `perf_event_open`). |
-| `zx:perf_event` | `perf_event_open` ABI structs and constants. |
+| `zx:perf_event` | `perf_event_open` ABI structs and enums (`PerfEventAttr`, `PerfEventMmapPage`, `PerfEventTypeId`, `PerfEventHwId`). |
+| `zx:perf_record` | `Recorder`: hardware counter and `getrusage` deltas sampled with `init`/`lap`/`deinit`; `Measurements`. |
 | `zx:tmp_file` | `O_TMPFILE` helper. |
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
@@ -141,7 +142,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 - Access members explicitly: `this->m_field`. Data members of structs with methods are `m_`-prefixed. Types are `PascalCase`, functions/variables are `snake_case`, constants are `SCREAMING_SNAKE_CASE`, enumerators are `PascalCase` with `Ok = 0` first. Status/error enums are `[[nodiscard]]`.
 - Names ending in `_` are private to the module that implements them (helpers, constants). In `.cc` files, use `static` or an anonymous namespace for file-local helpers.
 - Arguments are passed by pointer, never by reference: write `T const *` when the callee only reads and `T *` when it writes, not `T const &`/`T &`.
-- Pointer parameters that may be null are annotated `_Nullable`. Do not pass null through unannotated pointers.
+- `_Nullable` marks a pointer parameter for which passing `nullptr` is valid, supported behavior, such as `Backtrace *_Nullable err_bt` disabling trace collection. A null check that rejects null with an error does not make a parameter nullable; leave it unannotated and document the error in the status enum. Do not pass null through unannotated pointers.
 - The compiler runs with `-std=c++23 -march=native -Wall -Wextra -Werror -Wconversion -Wsign-conversion -Wshadow -Wswitch-default -Wvla -Wmissing-field-initializers -Wmissing-designated-field-initializers -Wimplicit-fallthrough -Wundef -Wpointer-bool-conversion -Wbool-operation`. Consequences:
   - every narrowing/widening conversion needs an explicit cast; use `zx:arith` conversion helpers instead of ad-hoc casts where possible;
   - every `switch` needs a `default` even when all enumerators are handled (map it to `UnexpectedErr` or `panic()`); by style, brace each case body;
@@ -212,7 +213,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 
 ### Add a syscall or kernel struct
 
-- Put ABI structs and constants in the matching module (`sys`, `io_uring`, `statx`, `signal`, ...), copying values from kernel headers; keep the header-dump command as a comment, as `sys.cppm` does.
+- Put ABI structs and enums in the matching module (`sys`, `perf_event`, `io_uring`, `statx`, `signal`, ...), copying values from kernel headers. Put syscall wrappers and their small request/flag constants in `sys.cppm` (for example perf ioctl requests and `read_format` bits); keep subsystem opcode/flag sets in their own module. Keep the header-dump command as a comment.
 - In `sys.cppm`, add the `NR_*` constant, a `[[nodiscard]]` `*Status` enum, and the wrapper using `syscallN` + `errno_`. Set out-parameters to the same failure sentinel your neighbors use (often `U64_MAX`).
 - Call `Backtrace::collect(err_bt)` in each failure case; `default:` maps to `UnexpectedErr`.
 - Add a test. If it needs privileges, specific hardware, or a recent kernel, say so in a comment.
