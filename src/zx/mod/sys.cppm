@@ -108,6 +108,12 @@ constexpr i32 SEEK_SET = 0;
 constexpr i32 SEEK_CUR = 1;
 constexpr i32 SEEK_END = 2;
 
+// echo '#define _GNU_SOURCE 1
+// #include <sys/resource.h>' | gcc -E -dM -xc - | grep -E "RUSAGE_"
+constexpr i32 RUSAGE_SELF = 0;
+constexpr i32 RUSAGE_CHILDREN = -1;
+constexpr i32 RUSAGE_THREAD = 1;
+
 // echo '#include <errno.h>' | gcc -E -dM -xc - | grep -E "^#define E"
 constexpr u64 EAGAIN = 11;
 constexpr u64 EMULTIHOP = 72;
@@ -270,6 +276,9 @@ constexpr u64 NR_PRCTL = 157;
 constexpr u64 NR_GETPPID = 110;
 constexpr u64 NR_GETTID = 186;
 constexpr u64 NR_SCHED_YIELD = 24;
+
+// echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "getrusage"
+constexpr u64 NR_GETRUSAGE = 98;
 
 // echo '#include <sys/syscall.h>' | gcc -E -dM -xc - | grep -i "statx"
 constexpr u64 NR_STATX = 332;
@@ -1883,6 +1892,78 @@ inline PrctlStatus prctl(Backtrace *_Nullable err_bt, i32 option, u64 arg0,
 
     *ret = res;
     return PrctlStatus::Ok;
+}
+
+// echo '#include <sys/time.h>' | gcc -E -xc - | grep -A4 'struct timeval'
+extern "C" struct TimeVal {
+    i64 tv_sec;
+    i64 tv_usec;
+};
+static_assert(sizeof(TimeVal) == 16);
+
+// echo '#include <sys/resource.h>' | gcc -E -xc - | grep -A20 'struct rusage'
+extern "C" struct RUsage {
+    TimeVal ru_utime;
+    TimeVal ru_stime;
+    i64 ru_maxrss;
+    i64 ru_ixrss;
+    i64 ru_idrss;
+    i64 ru_isrss;
+    i64 ru_minflt;
+    i64 ru_majflt;
+    i64 ru_nswap;
+    i64 ru_inblock;
+    i64 ru_oublock;
+    i64 ru_msgsnd;
+    i64 ru_msgrcv;
+    i64 ru_nsignals;
+    i64 ru_nvcsw;
+    i64 ru_nivcsw;
+};
+static_assert(sizeof(RUsage) == 144);
+static_assert(__builtin_offsetof(RUsage, ru_stime) == 16);
+static_assert(__builtin_offsetof(RUsage, ru_maxrss) == 32);
+static_assert(__builtin_offsetof(RUsage, ru_nivcsw) == 136);
+
+enum class [[nodiscard]] GetRUsageStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EFault,
+    EInval,
+};
+
+inline GetRUsageStatus getrusage(Backtrace *_Nullable err_bt, i32 who,
+                                 RUsage *usage) {
+    if (usage == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return GetRUsageStatus::Nullptr;
+    }
+
+    // Zero the output up front so a failing call never leaves the caller with
+    // stale accounting data.
+    __builtin_memset(usage, 0, sizeof(RUsage));
+
+    u64 const res = syscall2(NR_GETRUSAGE, (u64)who, (u64)usage);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return GetRUsageStatus::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return GetRUsageStatus::EInval;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return GetRUsageStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    return GetRUsageStatus::Ok;
 }
 
 inline i32 getppid() { return (i32)syscall0(NR_GETPPID); }

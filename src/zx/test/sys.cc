@@ -171,9 +171,37 @@ static void test_file(Backtrace *err_bt) {
     assert(out.memcmp_unsafe(data) == 0);
 }
 
+static void test_getrusage(Backtrace *err_bt) {
+    sys::RUsage usage;
+    assert_with_trace(sys::GetRUsageStatus::Ok ==
+                          sys::getrusage(err_bt, sys::RUSAGE_SELF, &usage),
+                      err_bt);
+
+    // The process has been running long enough to have a non-zero resident
+    // set, and microsecond fields must be normalized.
+    assert(usage.ru_maxrss > 0);
+    assert(usage.ru_utime.tv_usec >= 0);
+    assert(usage.ru_utime.tv_usec < 1000000);
+    assert(usage.ru_stime.tv_usec >= 0);
+    assert(usage.ru_stime.tv_usec < 1000000);
+
+    assert_with_trace(sys::GetRUsageStatus::Ok ==
+                          sys::getrusage(err_bt, sys::RUSAGE_THREAD, &usage),
+                      err_bt);
+
+    // An invalid `who` is rejected and the output is left zeroed.
+    assert_with_trace(sys::GetRUsageStatus::EInval ==
+                          sys::getrusage(err_bt, 2, &usage),
+                      err_bt);
+    assert(usage.ru_maxrss == 0);
+    assert(usage.ru_utime.tv_sec == 0);
+    assert(usage.ru_utime.tv_usec == 0);
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
     test_mmap(&err_bt);
     test_file(&err_bt);
+    test_getrusage(&err_bt);
 }
