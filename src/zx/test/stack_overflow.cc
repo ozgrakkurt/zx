@@ -51,5 +51,5 @@ int main() {
 
     zx_test_cause_stack_overflow_();
 
-    return 69;
+    return 1;
 }

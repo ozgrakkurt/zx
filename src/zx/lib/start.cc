@@ -33,13 +33,25 @@ static void run_init_array_() {
     }
 }
 
-static void set_deathsig_() {
+static void set_deathsig_(i8_c **envp) {
     // Added this to avoid having zombie fuzz tests running if the parent build
-    // system process is aborted because of some other test failing.
-    //
-    // It is just good hygiene to do this in general. Revise if some other
-    // behavior is ever needed.
-    i32 const original_ppid = sys::getppid();
+    // system process is aborted because of some other test failing. zxbs sets
+    // ZX_PARENT_PID on every test and binary it runs; a missing or malformed
+    // value is an error.
+    CString parent_pid_str;
+    env::GetStatus const env_status = env::get_unsafe(
+        nullptr, envp, CString::init_unsafe("ZX_PARENT_PID").as_slice(),
+        &parent_pid_str);
+    assert(env_status == env::GetStatus::Ok);
+
+    u64 parent_pid_u64 = 0;
+    assert(parse_int::Status::Ok ==
+           parse_int::parse_u64(nullptr, parent_pid_str.as_slice(),
+                                &parent_pid_u64));
+    assert(parent_pid_u64 > 0);
+    bool overflow = false;
+    i32 const parent_pid = u64_to_i32(parent_pid_u64, &overflow);
+    assert(!overflow);
 
     u64 prctl_ret = 0;
     assert(sys::PrctlStatus::Ok == sys::prctl(nullptr, sys::PR_SET_PDEATHSIG,
@@ -47,14 +59,15 @@ static void set_deathsig_() {
                                               &prctl_ret));
     (void)prctl_ret;
 
-    // The kernel doesn't send the death signal if the parent thread is already
-    // dead when PR_SET_PDEATHSIG is set. It only sends it for a parent death
-    // that happens after the prctl call. Check if we got reparented in between
-    // and exit if so, since the death signal would never arrive.
-    if (sys::getppid() != original_ppid) [[unlikely]] {
+    // The kernel doesn't send the death signal if the parent is already dead
+    // when PR_SET_PDEATHSIG is set. It only sends it for a parent death that
+    // happens after the prctl call. ZX_PARENT_PID is the zxbs process that
+    // spawned us; if getppid() no longer matches it, we were reparented and
+    // the death signal would never arrive.
+    if (sys::getppid() != parent_pid) [[unlikely]] {
         // there is no meaningful exit status to return here since the parent
         // is already dead.
-        sys::exit_group(69);
+        sys::exit_group(1);
     }
 }
 
@@ -79,10 +92,9 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
 extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argc;
     (void)argv;
-    (void)envp;
 
     run_init_array_();
-    set_deathsig_();
+    set_deathsig_(envp);
 
     u8 *signal_stack_mem = nullptr;
     u8 *signal_stack_ptr = nullptr;
@@ -120,10 +132,9 @@ extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
 extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argc;
     (void)argv;
-    (void)envp;
 
     run_init_array_();
-    set_deathsig_();
+    set_deathsig_(envp);
 }
 
 #endif // ifdef ZX_DEBUG_INFO

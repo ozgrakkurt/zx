@@ -72,5 +72,5 @@ int main() {
            sys::sigaction(nullptr, signal::SIG::ILL, &act, nullptr));
 
     __builtin_trap();
-    return 69;
+    return 1;
 }

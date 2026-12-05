@@ -129,7 +129,7 @@ Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc
 
 - `_start` (`asm/start.s`) clears `rbp`, saves `argc`/`argv`/`envp` in `r15`/`r14`/`r13`, calls `zx_start_setup_(argc, argv, envp)`, then `main(argc, argv, envp)`, then `exit_group(main_return)`.
 - `main` may ignore trailing parameters; `int main()`, `int main(void)` and `i32_c main(i32_c, i8_c **, i8_c **)` all work.
-- `zx_start_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in fuzz builds) and, under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
+- `zx_start_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in fuzz builds), sets `PR_SET_PDEATHSIG` to `SIGKILL`, and, under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`. `ZX_PARENT_PID` must be present and valid (a missing or malformed value asserts); after setting the death signal it compares `getppid()` with that PID and exits with `1` if they differ, because the death signal would never arrive.
 - `panic_handler` (`lib/panic.cc`) prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, then exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
 - The only libc symbols provided are `memcpy`, `memset`, `memcmp`, `strlen`. Linking uses `-z defs`; if an optimization starts emitting another libc call (for example `memmove`), the link fails.
 
@@ -187,7 +187,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 - `test/<name>.cc` is a plain executable; success means exit status `0`. The kernel-supplied `argc/argv/envp` reach `main` through `_start`, and `zxbs` logs a failing test's `stderr`.
 - Tests must be deterministic: successful runs are cached by content hash, and a nondeterministic test produces confusing stale results. Use `Xoshiro256` with fixed seeds, never wall-clock time, PIDs, ASLR addresses, or uninitialized memory.
 - Use `assert`/`assert_dev` for invariants and `assert_with_trace(status == Expected, &err_bt)` for fallible calls, with `Backtrace err_bt = Backtrace::init();` initialized first.
-- After a `[[noreturn]]` call (for example `sys::exit_group(0)`), a `return 69;` sentinel documents that reaching it is a failure (see `test/sys_exit_group.cc`).
+- After a `[[noreturn]]` call (for example `sys::exit_group(0)`), a `return 1;` sentinel documents that reaching it is a failure (see `test/sys_exit_group.cc`).
 - Keep tests instant and self-cleaning. Use `tmp_file` or `/tmp` for files and remove them. Tests must not need root unless justified; io_uring, perf_event and `MAP_LOCKED` all have environment requirements.
 - There is no `printf`: format into a buffer with `Fmt` and write it with `sys::write`/`io::write_all` (see `test/read_argv.cc`).
 - Extend the existing test of a module (for example `arith.cc`) instead of creating a file per function.
