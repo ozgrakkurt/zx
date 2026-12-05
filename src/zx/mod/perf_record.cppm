@@ -138,7 +138,7 @@ struct Recorder {
     };
 
     // Acquires necessary resources from the OS and starts the measurement.
-    // Use `.lap()` to get results and reset the underlying counters.
+    // Use `.lap()` to get results and rebase the underlying counters.
     //
     // Calls to this init are expected to have matching deinit calls to avoid
     // the OS resources leaking.

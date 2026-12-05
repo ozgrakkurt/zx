@@ -12,7 +12,7 @@ This file is for coding agents working in the `zx` repository. Read `README.md` 
 - Linux ABIs are mirrored by hand from kernel headers (`sys`, `io_uring`, `statx`, `perf_event`, `signal`, `ucontext`). The library provides definitions and thin syscall wrappers, not portable abstractions.
 - Built with [zxbs](../zxbs), which uses C++ modules and content-hash caching. `zxbs` is on `PATH`; its source is in `../zxbs` and `../zxbs/AGENTS.md` covers changing the build system itself.
 
-Current size: ~20k lines, 36 `.cppm`, 41 `.cc`, 2 `.s`, two entries.
+Current size: ~20k lines.
 
 ## Ground rules
 
