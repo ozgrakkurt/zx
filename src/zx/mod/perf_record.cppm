@@ -43,6 +43,13 @@ struct GroupCount_ {
 
 static_assert(sizeof(GroupCount_) == 3 * 8 + N_HW_EVENTS_ * 8);
 
+struct Measurements {};
+
+struct Recorder {
+    inline static InitStatus init(Recorder *out) {}
+    inline LapStatus lap(Measurements *out) {}
+};
+
 } // namespace perf_record
 
 } // namespace zx
