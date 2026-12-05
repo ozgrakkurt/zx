@@ -1976,7 +1976,7 @@ enum class [[nodiscard]] IoCtlStatus : u8_c {
     EBadF,
     EFault,
     EInval,
-    ENotTty,
+    ENotTy,
 };
 
 inline IoCtlStatus ioctl(Backtrace *_Nullable err_bt, i32 fd, u64 request,
@@ -2008,7 +2008,7 @@ inline IoCtlStatus ioctl(Backtrace *_Nullable err_bt, i32 fd, u64 request,
         }
         case ENOTTY: {
             Backtrace::collect(err_bt);
-            return IoCtlStatus::ENotTty;
+            return IoCtlStatus::ENotTy;
         }
         default: {
             Backtrace::collect(err_bt);

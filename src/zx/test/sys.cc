@@ -211,10 +211,10 @@ static void test_ioctl(Backtrace *err_bt) {
                       err_bt);
     assert(ret == 0);
 
-    // An unrecognized request on a regular file reports that the fd is not a
-    // terminal-like device.
+    // ENOTTY means the request does not apply to this fd's object kind; it
+    // does not mean the fd is invalid.
     ret = 0;
-    assert_with_trace(sys::IoCtlStatus::ENotTty ==
+    assert_with_trace(sys::IoCtlStatus::ENotTy ==
                           sys::ioctl(err_bt, fd, 0xDEADBEEF, 0, &ret),
                       err_bt);
     assert(ret == -1);
