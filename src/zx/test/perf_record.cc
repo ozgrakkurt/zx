@@ -55,5 +55,12 @@ int main(void) {
 
     rec.deinit();
 
+    // `deinit` restores the -1 fd sentinel, so a further lap must refuse
+    // instead of reading from a stale descriptor.
+    perf_record::Measurements m3;
+    assert_with_trace(rec.lap(&err_bt, &m3) ==
+                          perf_record::Recorder::LapStatus::NotInitialized,
+                      &err_bt);
+
     return 0;
 }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file is for coding agents working in the `zx` repository. Read `README.md` first for user-facing documentation, but where the two disagree this file wins: the README is partly outdated (see [README status](#readme-status)).
+This file is for coding agents working in the `zx` repository. It is the single source of documentation for the project; there is no separate README.
 
 ## What this project is
 
@@ -21,7 +21,6 @@ Current size: ~20k lines.
 - Experimental code in `src/` is fine when the task is exploratory; the human decides what is kept. Do not assume agent-written code will be committed.
 - Only change what the task needs. Treat unfamiliar uncommitted changes as user work.
 - Never hand-edit `build/` (out, cache, fuzz corpora) and do not run `zxbs clean` unless the task is about it. Builds recreate it automatically.
-- Keep `README.md` in sync for user-visible behavior: file layout, requirements, and documented conventions.
 - Comments explain *why* and record non-obvious invariants. No commented-out code, no TODO lists.
 
 ## Commands
@@ -106,7 +105,8 @@ src/<entry>/
 | `zx:parse_int` | Decimal `u64`/`i64` parsing with a status enum. |
 | `zx:env` | Environment variable lookup in an `envp` array. |
 | `zx:rapidhash_v3` | rapidhash v3 (`hash(Slice<u8>, seed)`). |
-| `zx:xoshiro256` | xoshiro256** PRNG (`next`, `fill`). |
+| `zx:murmur2_64` | Murmur2 64-bit hash of a single `u64` (`hash_u64_with_seed`, ported from Zig's `Murmur2_64.hashUint64WithSeed`). |
+| `zx:xoshiro256` | xoshiro256++ PRNG (`next`, `fill`). |
 | `zx:uuid_v4` | UUIDv4 generation and formatting. |
 | `zx:syscall` | Raw `syscall0`..`syscall6` inline asm. |
 | `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*`, and syscall-adjacent kernel constants (mmap, open, read/write, sigaction, statx, io_uring, perf_event ioctl/read-format, ...). |
@@ -232,17 +232,6 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 ### Replace a libc call the compiler emits
 
 - Implement the function in `zx:libc` with `__attribute__((no_builtin))`, add an `extern "C"` `no_builtin` shim in `lib/libc.cc`, and verify `zxbs build` links (undefined symbols are rejected).
-
-## README status
-
-`README.md` predates several modules and has a broken section. Known stale spots:
-
-- "Development Loop" is truncated mid-sentence; use the Commands section here.
-- It mentions `zx:vector`; the module is `zx:vec` and the types are `v128_*`/`v256_*`/`v512_*`.
-- "No dependencies" means no external dependencies; the `compression` entry depends on `zx`.
-- Platform requirements (Zen 4+, kernel 6.13+, NVMe polling) describe deployment assumptions; the build uses `-march=native`, so it also compiles on other x86_64 CPUs.
-- The code-style section is a summary; this file is the precise version.
-- Sources also include `deps` files, not just `.cppm`/`.cc`/`.s`.
 
 ## Verification checklist
 

@@ -267,7 +267,7 @@ struct Recorder {
             Backtrace::collect(err_bt);
             return LapStatus::Nullptr;
         }
-        if (this->m_fds[0] <= 0) [[unlikely]] {
+        if (this->m_fds[0] < 0) [[unlikely]] {
             Backtrace::collect(err_bt);
             return LapStatus::NotInitialized;
         }
