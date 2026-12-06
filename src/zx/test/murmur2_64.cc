@@ -36,25 +36,25 @@ static void known_answer() {
     };
 
     for (u64 i = 0; i < sizeof(vectors) / sizeof(*vectors); i++) {
-        assert(murmur2_64::hash_uint64_with_seed(
-                   vectors[i].v, vectors[i].seed) == vectors[i].expected);
+        assert(murmur2_64::hash_u64_with_seed(vectors[i].v, vectors[i].seed) ==
+               vectors[i].expected);
     }
 }
 
 static void changing_any_bit_changes_hash() {
     constexpr u64 BASE_V = 0x0123456789abcdef__wbu;
     constexpr u64 BASE_SEED = 0xfedcba9876543210__wbu;
-    u64 const base_hash = murmur2_64::hash_uint64_with_seed(BASE_V, BASE_SEED);
+    u64 const base_hash = murmur2_64::hash_u64_with_seed(BASE_V, BASE_SEED);
 
     for (u64 i = 0; i < 64; i++) {
         u64 const bit = u64{1} << i;
-        assert(murmur2_64::hash_uint64_with_seed(BASE_V ^ bit, BASE_SEED) !=
+        assert(murmur2_64::hash_u64_with_seed(BASE_V ^ bit, BASE_SEED) !=
                base_hash);
     }
 
     for (u64 i = 0; i < 64; i++) {
         u64 const bit = u64{1} << i;
-        assert(murmur2_64::hash_uint64_with_seed(BASE_V, BASE_SEED ^ bit) !=
+        assert(murmur2_64::hash_u64_with_seed(BASE_V, BASE_SEED ^ bit) !=
                base_hash);
     }
 
@@ -62,7 +62,7 @@ static void changing_any_bit_changes_hash() {
         u64 const v_bit = u64{1} << i;
         for (u64 j = 0; j < 64; j++) {
             u64 const seed_bit = u64{1} << j;
-            assert(murmur2_64::hash_uint64_with_seed(
+            assert(murmur2_64::hash_u64_with_seed(
                        BASE_V ^ v_bit, BASE_SEED ^ seed_bit) != base_hash);
         }
     }

@@ -10,7 +10,7 @@ export namespace zx {
 
 namespace murmur2_64 {
 
-inline u64 hash_uint64_with_seed(u64 v, u64 seed) {
+inline u64 hash_u64_with_seed(u64 v, u64 seed) {
     constexpr u64 M = 0xc6a4a7935bd1e995;
     constexpr u64 LEN = 8;
 
