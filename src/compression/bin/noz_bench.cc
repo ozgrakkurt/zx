@@ -25,14 +25,18 @@ namespace {
 constexpr u64 KIB = 1024;
 constexpr u64 MIB = 1024 * KIB;
 constexpr u64 GIB = 1024 * MIB;
+constexpr u64 PAGE_SIZE = u64{1} << 12;
 
 constexpr u64 MAX_INPUT_SIZE = GIB;
 constexpr u64 MAX_ALIGN = 63;
 
-// Input/output arenas have a little extra room so we can offset the slices
-// by up to 63 bytes without going out of bounds.
-constexpr u64 INPUT_ARENA_SIZE = MAX_INPUT_SIZE + MAX_ALIGN + 1;
-constexpr u64 OUTPUT_ARENA_SIZE = MAX_INPUT_SIZE + MAX_ALIGN + 1;
+// Input/output arenas have one page of extra room so we can offset the slices
+// by up to MAX_ALIGN bytes while keeping the allocation size an exact whole
+// number of pages.
+constexpr u64 ARENA_SLACK = PAGE_SIZE;
+static_assert(ARENA_SLACK > MAX_ALIGN);
+constexpr u64 INPUT_ARENA_SIZE = MAX_INPUT_SIZE + ARENA_SLACK;
+constexpr u64 OUTPUT_ARENA_SIZE = MAX_INPUT_SIZE + ARENA_SLACK;
 
 // The sweep cases target this many bytes per measurement. Small sizes are
 // also bounded by the iteration cap so the benchmark doesn't spend forever
@@ -41,11 +45,13 @@ constexpr u64 TARGET_BYTES = 512 * MIB;
 constexpr u64 ALIGN_TARGET_BYTES = 128 * MIB;
 
 // This caps the number of loop iterations for tiny inputs. It still gives
-// more than enough work for a stable measurement.
-constexpr u64 MAX_ITERS = 100'000;
+// more than enough work for a stable measurement. It is a multiple of 256 so
+// the offset scratch size stays a whole number of pages.
+constexpr u64 MAX_ITERS = 100 * 1024;
 
 // Two offset arrays (source and destination) of MAX_ITERS u64s.
 constexpr u64 OFFSET_SCRATCH_SIZE = 2 * MAX_ITERS * sizeof(u64);
+static_assert(OFFSET_SCRATCH_SIZE % PAGE_SIZE == 0);
 
 enum class Pattern : u8_c {
     Zero,   // Best case for noz: every control bit is zero.
@@ -313,14 +319,11 @@ static u64 compress_bound_or_panic(Backtrace *err_bt, u64 size) {
 }
 
 static SliceMut<u8> alloc_arena(Backtrace *err_bt, u64 len) {
+    assert(len % PAGE_SIZE == 0);
+
     u8 *mem = nullptr;
-
-    i32 const prot = sys::PROT_READ | sys::PROT_WRITE;
-    i32 const flags = sys::MAP_PRIVATE | sys::MAP_ANONYMOUS | sys::MAP_LOCKED;
-
-    assert_with_trace(sys::MMapStatus::Ok == sys::mmap(err_bt, nullptr, len,
-                                                       prot, flags, -1, 0,
-                                                       &mem),
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(err_bt, len, &mem),
                       err_bt);
     assert(mem != nullptr);
 
@@ -595,7 +598,10 @@ int main(void) {
     u64 const max_compressed_bound =
         compress_bound_or_panic(err_bt, MAX_INPUT_SIZE);
     u64 const compressed_arena_size =
-        add_unsafe_u64(max_compressed_bound, add_unsafe_u64(MAX_ALIGN, 1));
+        add_unsafe_u64(max_compressed_bound, ARENA_SLACK);
+    // The bound is a whole number of pages for the benchmark's maximum input
+    // size, so the extra page keeps the allocation size exact.
+    assert(compressed_arena_size % PAGE_SIZE == 0);
 
     ctx.m_input = alloc_arena(err_bt, INPUT_ARENA_SIZE);
     ctx.m_compressed = alloc_arena(err_bt, compressed_arena_size);

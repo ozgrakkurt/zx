@@ -18,6 +18,7 @@ enum class [[nodiscard]] AllocStatus : u8_c {
     InvalidInput,
 };
 
+// `size` must be a non-zero multiple of `page_size`.
 inline AllocStatus alloc_(Backtrace *_Nullable err_bt, u64 size, u64 page_size,
                           i32 huge_page_flags, u8 **out) {
     if (out == nullptr) [[unlikely]] {
@@ -25,7 +26,7 @@ inline AllocStatus alloc_(Backtrace *_Nullable err_bt, u64 size, u64 page_size,
         return AllocStatus::Nullptr;
     }
 
-    if (__builtin_popcountg(size) != 1 || size < page_size) [[unlikely]] {
+    if (size < page_size || size % page_size != 0) [[unlikely]] {
         Backtrace::collect(err_bt);
         return AllocStatus::InvalidSize;
     }
@@ -93,7 +94,9 @@ inline FreeStatus free(Backtrace *_Nullable err_bt, u8 *mem, u64 size) {
         return FreeStatus::Nullptr;
     }
 
-    if (__builtin_popcountg(size) != 1) [[unlikely]] {
+    // The size must still be a whole number of native pages so munmap cannot
+    // split the mapping.
+    if (size == 0 || size % (u64{1} << 12) != 0) [[unlikely]] {
         Backtrace::collect(err_bt);
         return FreeStatus::InvalidSize;
     }
