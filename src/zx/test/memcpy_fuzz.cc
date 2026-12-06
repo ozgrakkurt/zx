@@ -194,20 +194,15 @@ __attribute__((no_builtin)) static void do_big_copy(SliceMut<u8> dst,
     check_outside(dst, dst_off, len, OUTSIDE);
 }
 
-__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
-                                                 FuzzInput *fuzz_input) {
+__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx) {
     assert(usr_ctx != nullptr);
     Ctx const *const ctx = (Ctx const *)usr_ctx;
 
-    u64 const r = fuzz_input->next();
+    u64 const r = get_fuzz_input();
 
     // Rarely take the `rep movsb` path. It requires a copy of at least 48 MiB,
     // which is far too slow to do for every input, but it still has to run
     // often enough for the fuzzer to find it.
-    //
-    // The trigger is a bit pattern that the fuzzer's magic values (0 and
-    // U64_MAX) can't produce, otherwise those two would take this path on
-    // every iteration that mutates the first word.
     if ((r & 0xFFF__wbu) == 0x5AA__wbu) {
         SliceMut<u8> const big_dst = ctx->big_dst;
         SliceMut<u8> const big_src = ctx->big_src;
@@ -236,27 +231,14 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
             ? 0
             : min_u64(add_unsafe_u64(mod_unsafe_u64(r, cap), 1), cap);
     u64 const max_off = sub_unsafe_u64(cap, len);
-    u64 const dst_off = pick_offset(fuzz_input->next(), max_off);
-    u64 const src_off = pick_offset(fuzz_input->next(), max_off);
+    u64 const dst_off = pick_offset(get_fuzz_input(), max_off);
+    u64 const src_off = pick_offset(get_fuzz_input(), max_off);
 
     do_copy(dst, src, dst_off, src_off, len);
 }
 
-static Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 int main(void) {
     Backtrace err_bt = Backtrace::init();
-
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
 
     // The `rep movsb` case needs buffers of at least `REP_MOVSB_MIN` bytes.
     // Allocating (and populating) them is only worth it when fuzzing runs.
@@ -277,7 +259,6 @@ int main(void) {
         .big_src = big_src,
     };
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });

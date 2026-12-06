@@ -71,6 +71,23 @@ static void set_deathsig_(i8_c **envp) {
     }
 }
 
+#ifdef ZX_FUZZ
+// The panic handler uses this to write crash inputs under the per-test fuzz
+// directory. A missing variable just disables crash input persistence.
+static void set_fuzz_path_(i8_c **envp) {
+    CString path;
+    if (env::GetStatus::Ok !=
+        env::get_unsafe(nullptr, envp,
+                        CString::init_unsafe("ZX_FUZZ_PATH").as_slice(),
+                        &path)) {
+        return;
+    }
+    FUZZ_PATH_ = path.as_cstr();
+}
+#else
+static void set_fuzz_path_(i8_c **envp) { (void)envp; }
+#endif
+
 #ifdef ZX_DEBUG_INFO
 
 static void signal_handler(i32_c signum, signal::SigInfo *info,
@@ -95,6 +112,7 @@ extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
 
     run_init_array_();
     set_deathsig_(envp);
+    set_fuzz_path_(envp);
 
     u8 *signal_stack_mem = nullptr;
     u8 *signal_stack_ptr = nullptr;
@@ -135,6 +153,7 @@ extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
 
     run_init_array_();
     set_deathsig_(envp);
+    set_fuzz_path_(envp);
 }
 
 #endif // ifdef ZX_DEBUG_INFO

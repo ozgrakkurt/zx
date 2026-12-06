@@ -43,6 +43,48 @@ static void print_signum_message_(i32 signum) {
     print_fmt_lossy_(&fmt, overflow);
 }
 
+#ifdef ZX_FUZZ
+
+// Persists the fuzz input that triggered the panic so that it can be replayed.
+// The file name is derived from the input itself, so a repeated crash does not
+// create duplicates.
+static void write_crash_input_() {
+    if (FUZZ_PATH_ == nullptr || FUZZ_INPUT_ == nullptr ||
+        FUZZ_INPUT_LEN_ == 0) {
+        return;
+    }
+
+    Slice<u8> const input =
+        Slice<u64>::init_unsafe(FUZZ_INPUT_, FUZZ_INPUT_LEN_).cast_static<u8>();
+    u64 const hash = rapidhash_v3::hash(input, 0);
+
+    constexpr u64 PATH_CAP = u64{1} << 12;
+    u8 path_mem[PATH_CAP];
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(path_mem, PATH_CAP - 1));
+
+    bool overflow = false;
+    fmt.push_cstr_unsafe(FUZZ_PATH_, &overflow);
+    fmt.push_char('/', &overflow);
+    fmt.push_u64_hex(hash, &overflow);
+    fmt.push_cstr_unsafe(".crash", &overflow);
+
+    if (overflow) [[unlikely]] {
+        print_lossy_("Fuzz: the crash input path was truncated, not writing "
+                     "the input.\n");
+        return;
+    }
+
+    path_mem[fmt.n_written()] = 0;
+
+    io::WriteFileStatus const status = io::write_file(
+        nullptr, CString::init_unsafe((char const *)path_mem), input);
+    if (io::WriteFileStatus::Ok != status) [[unlikely]] {
+        print_lossy_("Fuzz: failed to write the crash input.\n");
+    }
+}
+
+#endif // ifdef ZX_FUZZ
+
 #ifdef ZX_DEBUG_INFO
 
 static void print_raw_trace_(Backtrace const *trace) {
@@ -248,6 +290,10 @@ panic_handler(i32 const *_Nullable signum,
               Backtrace::CollectFrom const *_Nullable panic_trace_params,
               Backtrace const *_Nullable err_trace) {
     guard_();
+
+#ifdef ZX_FUZZ
+    write_crash_input_();
+#endif
 
     i32 exit_code = 1;
     if (nullptr != signum) {

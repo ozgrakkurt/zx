@@ -6,9 +6,8 @@ struct Ctx {
     SliceMut<u8> mem;
 };
 
-static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
+static void fuzz_one(void *usr_ctx) {
     assert(usr_ctx != nullptr);
-    assert(fuzz_input != nullptr);
 
     Ctx const *ctx = (Ctx const *)usr_ctx;
     Alloc alloc = Alloc::init(ctx->mem);
@@ -17,14 +16,14 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
     SliceMut<u8> allocs[allocs_cap];
     __builtin_memset(allocs, 0, sizeof(allocs));
 
-    u64 const n_allocs = rand_mulshift_mod_u64(fuzz_input->next(), allocs_cap);
+    u64 const n_allocs = rand_mulshift_mod_u64(get_fuzz_input(), allocs_cap);
 
     u64 num_allocs = 0;
     for (u64 i = 0; i < n_allocs; i++) {
         u64 const len = rand_mulshift_mod_u64(
-            fuzz_input->next(), add_unsafe_u64(alloc.capacity_left(), 1));
+            get_fuzz_input(), add_unsafe_u64(alloc.capacity_left(), 1));
         u8 const align_kind =
-            u64_to_u8_unsafe(rand_mulshift_mod_u64(fuzz_input->next(), 8));
+            u64_to_u8_unsafe(rand_mulshift_mod_u64(get_fuzz_input(), 8));
         u16 const align = shl_unsafe_u16(1, align_kind);
         SliceMut<u8> slice;
         AllocStatus const status =
@@ -50,17 +49,6 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
     }
 }
 
-Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 static SliceMut<u8> make_guarded_alloc(Backtrace *err_bt, u64 capacity) {
     assert(is_pow_two_u64(capacity));
     assert(capacity >= 4096);
@@ -84,12 +72,10 @@ static SliceMut<u8> make_guarded_alloc(Backtrace *err_bt, u64 capacity) {
 int main(void) {
     Backtrace err_bt = Backtrace::init();
 
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
     Ctx const ctx = Ctx{
         .mem = make_guarded_alloc(&err_bt, 8192),
     };
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });

@@ -122,7 +122,7 @@ src/<entry>/
 | `zx:tmp_file` | `O_TMPFILE` helper. |
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
-| `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, `FuzzInput`, `FuzzParams`, `fuzz()`. |
+| `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, global input storage with `get_fuzz_input()`, a mutation dictionary, `FuzzParams`, `fuzz()`. |
 
 Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
@@ -197,9 +197,9 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 ## Fuzz tests
 
 - A fuzz test is a regular `test/<name>_fuzz.cc`. No `#ifdef ZX_FUZZ` is needed in the test: `zx::fuzz()` returns immediately when `ZX_FUZZ` is not defined, but the test must still compile and pass in that mode.
-- Pattern (see `compression/test/noz_fuzz.cc`): allocate an arena of at least `FUZZ_MEM_CAP` (4 MiB), wrap input/output buffers with guard pages (`mprotect(PROT_NONE)` after the region) to catch overflows, derive all randomness from `FuzzInput::next()`, call `fuzz(FuzzParams{.alloc = &alloc, .usr_ctx = &ctx, .fuzz_one = fuzz_one})`, return 0.
+- Pattern (see `compression/test/noz_fuzz.cc`): allocate only the buffers the target needs, wrap input/output buffers with guard pages (`mprotect(PROT_NONE)` after the region) to catch overflows, derive all randomness from `get_fuzz_input()`, call `fuzz(FuzzParams{.usr_ctx = &ctx, .fuzz_one = fuzz_one})`, return 0. The engine allocates its own arena with `page_alloc` when `ZX_FUZZ` is defined; the target does not provide one.
 - The engine enforces a 20 s budget unless `ZX_FUZZ_UNLIMITED` is defined; that define requires `--fuzz` and a single test target.
-- `ZX_FUZZ_PATH` points to `build/fuzz/<entry>/<test>` for every test (created for all tests, cleared by `zxbs clean`). Persist corpora or crash inputs there if you add file-based fuzzing; the built-in engine is coverage-guided and in-memory.
+- `ZX_FUZZ_PATH` points to `build/fuzz/<entry>/<test>` for every test (created for all tests, cleared by `zxbs clean`). After a finite run the engine writes `<ZX_FUZZ_PATH>/output` with the total coverage percentage, `perf_record` counters and iterations/sec. On a panic, the panic handler writes the current input to `<ZX_FUZZ_PATH>/<rapidhash_v3(input)>.crash`; persist corpora there if you add file-based fuzzing, but the built-in engine is coverage-guided and in-memory.
 - Fuzz results are cached like test results, but a wall-clock-limited run can cache a "pass" that never reached the bug. When investigating, run the single target (optionally with `--fuzz-unlimited`); `zxbs clean` resets the fuzz and cache directories.
 
 ## How-tos

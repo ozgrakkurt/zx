@@ -4,40 +4,46 @@ import :slice;
 import :arith;
 import :assert;
 import :alloc;
+import :panic;
 
 export namespace zx {
 
-// Amount of memory that the fuzzing engine requies.
-//
-// This is generally the amount of capacity that the fuzzing engine
-// expects from FuzzParams.alloc.
+// Amount of memory that the fuzzing engine allocates for itself with
+// `page_alloc`. It is only allocated when `ZX_FUZZ` is defined.
 constexpr u64 FUZZ_MEM_CAP = u64{1} << 22;
 
-struct FuzzInput {
-    Slice<u64> m_input;
-    u64 m_consumed_count;
+// Storage for the fuzz input of the current run. The engine (lib/fuzz.cc)
+// sets it up before invoking a fuzz target; `get_fuzz_input()` consumes from
+// it and lib/panic.cc reads it to persist the crashing input.
+//
+// Fuzz targets are single-threaded, so these are plain globals with no
+// synchronization.
+extern u64 *FUZZ_INPUT_;
+extern u64 FUZZ_INPUT_LEN_;
 
-    inline static FuzzInput init_(Slice<u64> input) {
-        return FuzzInput{
-            .m_input = input,
-            .m_consumed_count = 0,
-        };
+// Index of the next word that `get_fuzz_input()` returns.
+extern u64 FUZZ_INPUT_CONSUMED_;
+
+// Value of the ZX_FUZZ_PATH environment variable. Borrowed from envp and set
+// once during process startup; lib/panic.cc writes crash inputs under it and
+// lib/fuzz.cc writes its end-of-run report there.
+extern char const *FUZZ_PATH_;
+
+// Returns the next u64 of the current fuzz input. Consuming more input than
+// the engine provided is a fuzz target bug, so this panics instead of reading
+// out of bounds.
+[[nodiscard]] inline u64 get_fuzz_input() {
+    u64 const consumed = FUZZ_INPUT_CONSUMED_;
+    if (consumed >= FUZZ_INPUT_LEN_) [[unlikely]] {
+        panic();
     }
+    FUZZ_INPUT_CONSUMED_ = add_unsafe_u64(consumed, 1);
+    return FUZZ_INPUT_[consumed];
+}
 
-    inline u64 next() {
-        u64 const offset = this->m_consumed_count;
-        this->m_consumed_count = add_unsafe_u64(offset, 1);
-        assert(this->m_input.len() > offset);
-        return this->m_input.read_unsafe(offset);
-    }
-
-    inline u64 consumed_count_() const { return this->m_consumed_count; }
-};
-
-typedef void (*fuzz_one_fn)(void *_Nullable usr_ctx, FuzzInput *fuzz_input);
+typedef void (*fuzz_one_fn)(void *_Nullable usr_ctx);
 
 struct FuzzParams {
-    Alloc *alloc;
     void *_Nullable usr_ctx;
     fuzz_one_fn fuzz_one;
 };

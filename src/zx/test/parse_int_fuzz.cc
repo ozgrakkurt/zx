@@ -67,14 +67,13 @@ static parse_int::Status ref_parse_i64(Slice<u8> input, i64 *out) {
     return parse_int::Status::Ok;
 }
 
-static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
+static void fuzz_one(void *usr_ctx) {
     (void)usr_ctx;
-    assert(fuzz_input != nullptr);
 
     u8 buf[BUF_LEN];
     SliceMut<u8> const mem = SliceMut<u8>::init_unsafe(buf, BUF_LEN);
 
-    u64 const u = fuzz_input->next();
+    u64 const u = get_fuzz_input();
     Fmt u_fmt = Fmt::init(mem);
     bool u_fmt_overflow = false;
     u_fmt.push_u64(u, &u_fmt_overflow);
@@ -85,7 +84,7 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
            parse_int::parse_u64(nullptr, u_fmt.written(), &parsed_u));
     assert(parsed_u == u);
 
-    i64 const i = (i64)fuzz_input->next();
+    i64 const i = (i64)get_fuzz_input();
     Fmt i_fmt = Fmt::init(mem);
     bool i_fmt_overflow = false;
     i_fmt.push_i64(i, &i_fmt_overflow);
@@ -96,10 +95,10 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
            parse_int::parse_i64(nullptr, i_fmt.written(), &parsed_i));
     assert(parsed_i == i);
 
-    u64 const n_bytes = mod_unsafe_u64(fuzz_input->next(), BUF_LEN + 1);
+    u64 const n_bytes = mod_unsafe_u64(get_fuzz_input(), BUF_LEN + 1);
     u64 n_filled = 0;
     while (n_filled < n_bytes) {
-        u64 const bits = fuzz_input->next();
+        u64 const bits = get_fuzz_input();
         for (u64 j = 0; j < 8 && n_filled < n_bytes; j++) {
             buf[n_filled] = (u8)(bits >> (8 * j));
             n_filled++;
@@ -129,21 +128,8 @@ static void fuzz_one(void *usr_ctx, FuzzInput *fuzz_input) {
     }
 }
 
-static Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    return Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-}
-
 int main(void) {
-    Backtrace err_bt = Backtrace::init();
-
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = nullptr,
         .fuzz_one = fuzz_one,
     });

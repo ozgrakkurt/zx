@@ -107,8 +107,7 @@ static void check_outside(SliceMut<u8> mem, u64 off, u64 len, u8 val) {
     assert(is_all(&ptr[end], after, val));
 }
 
-__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
-                                                 FuzzInput *fuzz_input) {
+__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx) {
     assert(usr_ctx != nullptr);
     Ctx const *const ctx = (Ctx const *)usr_ctx;
     SliceMut<u8> const left = ctx->left;
@@ -120,15 +119,15 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     u8 *const left_ptr = left.ptr();
     u8 *const right_ptr = right.ptr();
 
-    u64 const r = fuzz_input->next();
+    u64 const r = get_fuzz_input();
     // `1/16` of the time compare nothing, so the zero length path is covered.
     u64 const len =
         (r % 16__wbu) == 0
             ? 0
             : min_u64(add_unsafe_u64(mod_unsafe_u64(r, cap), 1), cap);
     u64 const max_off = sub_unsafe_u64(cap, len);
-    u64 const left_off = pick_offset(fuzz_input->next(), max_off);
-    u64 const right_off = pick_offset(fuzz_input->next(), max_off);
+    u64 const left_off = pick_offset(get_fuzz_input(), max_off);
+    u64 const right_off = pick_offset(get_fuzz_input(), max_off);
 
     for (u64 i = 0; i < len; i++) {
         u8 const v = payload(i);
@@ -142,7 +141,7 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     // sure it lands in the first block, the last block, the first 64 bytes and
     // at random positions (which covers both the 64 byte aligned loop and the
     // masked remainder at the end).
-    u64 const d = fuzz_input->next();
+    u64 const d = get_fuzz_input();
     bool const differ = len > 0 && (d % 2__wbu) == 0;
     u64 diff_idx = 0;
     u8 replaced = 0;
@@ -205,27 +204,14 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     check_outside(right, right_off, len, RIGHT_OUTSIDE);
 }
 
-static Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 int main(void) {
     Backtrace err_bt = Backtrace::init();
 
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
     Ctx const ctx = Ctx{
         .left = make_guarded(&err_bt, 8192),
         .right = make_guarded(&err_bt, 8192),
     };
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });

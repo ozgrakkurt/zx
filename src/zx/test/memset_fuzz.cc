@@ -73,23 +73,22 @@ static bool is_all(u8 const *ptr, u64 len, u8 val) {
     return ok;
 }
 
-__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
-                                                 FuzzInput *fuzz_input) {
+__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx) {
     assert(usr_ctx != nullptr);
     SliceMut<u8> const mem = ((Ctx const *)usr_ctx)->mem;
     u8 *const ptr = mem.ptr();
     u64 const cap = mem.len();
     assert(cap > 0);
 
-    u64 const r = fuzz_input->next();
+    u64 const r = get_fuzz_input();
     // `1/16` of the time fill nothing, so the zero length path is covered.
     u64 const len =
         (r % 16__wbu) == 0
             ? 0
             : min_u64(add_unsafe_u64(mod_unsafe_u64(r, cap), 1), cap);
     u64 const max_off = sub_unsafe_u64(cap, len);
-    u64 const off = pick_offset(fuzz_input->next(), max_off);
-    u8 const byte = (u8)fuzz_input->next();
+    u64 const off = pick_offset(get_fuzz_input(), max_off);
+    u8 const byte = (u8)get_fuzz_input();
     // `wrapping_add` never yields `byte` itself, so writes outside of the
     // filled range can't hide behind the fill value.
     u8 const marker = wrapping_add_u8(byte, 1__wbu);
@@ -119,26 +118,13 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     assert(is_all(&ptr[end], after, marker));
 }
 
-static Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 int main(void) {
     Backtrace err_bt = Backtrace::init();
 
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
     Ctx const ctx = Ctx{
         .mem = make_guarded(&err_bt, 8192),
     };
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });

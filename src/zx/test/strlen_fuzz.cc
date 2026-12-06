@@ -65,14 +65,13 @@ static u64 pick_offset(u64 bits, u64 max_off) {
     }
 }
 
-__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
-                                                 FuzzInput *fuzz_input) {
+__attribute__((no_builtin)) static void fuzz_one(void *usr_ctx) {
     assert(usr_ctx != nullptr);
     SliceMut<u8> const mem = ((Ctx const *)usr_ctx)->mem;
     u64 const cap = mem.len();
     assert(cap > 0);
 
-    u64 const off = pick_offset(fuzz_input->next(), sub_unsafe_u64(cap, 1));
+    u64 const off = pick_offset(get_fuzz_input(), sub_unsafe_u64(cap, 1));
     u64 const max_pos = sub_unsafe_u64(cap, add_unsafe_u64(off, 1));
 
     // Bytes before the string start are zero. For an unaligned `str` they are
@@ -89,7 +88,7 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     // Bias the terminator position so that the first (masked, when `off` is
     // unaligned) block, the last byte of the window and arbitrary blocks are
     // all covered.
-    u64 const s = fuzz_input->next();
+    u64 const s = get_fuzz_input();
     u64 pos;
     switch (s % 4__wbu) {
     case 0: {
@@ -118,26 +117,13 @@ __attribute__((no_builtin)) static void fuzz_one(void *usr_ctx,
     assert(got == pos);
 }
 
-static Alloc make_alloc(Backtrace *err_bt, u64 size) {
-    u8 *mem = nullptr;
-    assert_with_trace(page_alloc::AllocStatus::Ok ==
-                          page_alloc::alloc_4kb(err_bt, size, &mem),
-                      err_bt);
-
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 int main(void) {
     Backtrace err_bt = Backtrace::init();
 
-    Alloc alloc = make_alloc(&err_bt, FUZZ_MEM_CAP);
     Ctx const ctx = Ctx{
         .mem = make_guarded(&err_bt, 8192),
     };
     fuzz(FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });

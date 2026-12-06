@@ -11,9 +11,8 @@ struct Ctx {
     zx::SliceMut<zx::u8> compressed_copy;
 };
 
-static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
+static void fuzz_one(void *usr_ctx) {
     zx::assert(usr_ctx != nullptr);
-    zx::assert(fuzz_input != nullptr);
 
     Ctx const *ctx = (Ctx const *)usr_ctx;
 
@@ -21,7 +20,7 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
 
     zx::u64 const capacity = ctx->input.len();
     zx::assert(capacity == ctx->output.len());
-    zx::u64 const len = zx::mod_unsafe_u64(fuzz_input->next(), capacity);
+    zx::u64 const len = zx::mod_unsafe_u64(zx::get_fuzz_input(), capacity);
 
     zx::u64 const offset = zx::sub_unsafe_u64(capacity, len);
     zx::SliceMut<zx::u8> const input = ctx->input.slice_unsafe(offset, len);
@@ -29,9 +28,9 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
     zx::SliceMut<zx::u8> const compressed = ctx->compressed;
     zx::SliceMut<zx::u8> const compressed_copy = ctx->compressed_copy;
 
-    zx::Xoshiro256 rand = zx::Xoshiro256::init(fuzz_input->next());
+    zx::Xoshiro256 rand = zx::Xoshiro256::init(zx::get_fuzz_input());
 
-    zx::u64 const data_kind = fuzz_input->next() % 3;
+    zx::u64 const data_kind = zx::get_fuzz_input() % 3;
     switch (data_kind) {
     case 0: {
         rand.fill(input);
@@ -79,18 +78,6 @@ static void fuzz_one(void *usr_ctx, zx::FuzzInput *fuzz_input) {
     zx::assert(input.as_const().memcmp_unsafe(output.as_const()) == 0);
 }
 
-zx::Alloc make_alloc(zx::Backtrace *err_bt, zx::u64 size) {
-    zx::u8 *mem = nullptr;
-    zx::assert_with_trace(zx::page_alloc::AllocStatus::Ok ==
-                              zx::page_alloc::alloc_4kb(err_bt, size, &mem),
-                          err_bt);
-
-    zx::Alloc alloc =
-        zx::Alloc::init(zx::SliceMut<zx::u8>::init_unsafe(mem, size));
-
-    return alloc;
-}
-
 static zx::SliceMut<zx::u8> make_guarded_alloc(zx::Backtrace *err_bt,
                                                zx::u64 capacity) {
     zx::assert(zx::is_pow_two_u64(capacity));
@@ -116,8 +103,6 @@ static zx::SliceMut<zx::u8> make_guarded_alloc(zx::Backtrace *err_bt,
 int main(void) {
     zx::Backtrace err_bt = zx::Backtrace::init();
 
-    zx::Alloc alloc = make_alloc(&err_bt, zx::FUZZ_MEM_CAP);
-
     Ctx const ctx = Ctx{
         .input = make_guarded_alloc(&err_bt, 4096),
         .output = make_guarded_alloc(&err_bt, 4096),
@@ -127,7 +112,6 @@ int main(void) {
     };
 
     zx::fuzz(zx::FuzzParams{
-        .alloc = &alloc,
         .usr_ctx = (void *)&ctx,
         .fuzz_one = fuzz_one,
     });
