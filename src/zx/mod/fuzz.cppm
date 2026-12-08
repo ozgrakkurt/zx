@@ -32,7 +32,11 @@ extern char const *FUZZ_PATH_;
 // Returns the next u64 of the current fuzz input. Consuming more input than
 // the engine provided is a fuzz target bug, so this panics instead of reading
 // out of bounds.
-[[nodiscard]] inline u64 get_fuzz_input() {
+//
+// This is fuzzer plumbing, not target code: keep it out of the coverage map so
+// its hit count can't look like target progress.
+[[nodiscard]] __attribute__((no_sanitize("coverage"))) inline u64
+get_fuzz_input() {
     u64 const consumed = FUZZ_INPUT_CONSUMED_;
     if (consumed >= FUZZ_INPUT_LEN_) [[unlikely]] {
         panic();

@@ -11,14 +11,10 @@ int main() {
 
     Backtrace err = Backtrace::init();
 
-    // Use an unlocked mapping so this test also works with a low
-    // RLIMIT_MEMLOCK.
     u8 *mem = nullptr;
-    assert_with_trace(
-        sys::MMapStatus::Ok ==
-            sys::mmap(&err, nullptr, MEM_CAP, sys::PROT_READ | sys::PROT_WRITE,
-                      sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1, 0, &mem),
-        &err);
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(&err, MEM_CAP, &mem),
+                      &err);
     Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, MEM_CAP));
 
     CString const self_exe_path = CString::init_unsafe("/proc/self/exe");

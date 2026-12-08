@@ -122,7 +122,7 @@ src/<entry>/
 | `zx:tmp_file` | `O_TMPFILE` helper. |
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
-| `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, global input storage with `get_fuzz_input()`, a mutation dictionary, `FuzzParams`, `fuzz()`. |
+| `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, global input storage with `get_fuzz_input()`, a mutation dictionary, AFL-style hit-count bucket novelty, input snapshots, `FuzzParams`, `fuzz()`. |
 
 Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
@@ -164,8 +164,9 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 
 ## Memory
 
-- All memory comes from `page_alloc` (`mmap` with `MAP_PRIVATE|MAP_ANONYMOUS|MAP_POPULATE|MAP_LOCKED`), then from arena `Alloc` instances over slices of it. No `malloc`, no `new`, no per-object `mmap`.
-- `MAP_LOCKED` requires an adequate `RLIMIT_MEMLOCK` (huge pages more so). Tests that need large buffers take a plain unlocked `sys::mmap` instead (see `test/io.cc`) so they pass on machines with a low limit.
+- All allocations go through `zx:page_alloc`. Use `page_alloc::alloc_4kb` (or `alloc_huge_2mb`/`alloc_huge_1gb` when appropriate) to obtain whole pages, then carve them up with arena `Alloc` instances. No `malloc`, no `new`, and no direct `sys::mmap` for allocation: code must never call `mmap` to obtain memory for buffers, arenas, or objects.
+- `sys::mmap` is reserved for mappings that are not general allocations, such as kernel-shared rings (the perf-event page in `zx:time`, io_uring rings) and `test/sys.cc` exercising the wrapper itself. It is not an allocator and must not be used to dodge `MAP_LOCKED`/`RLIMIT_MEMLOCK`.
+- `MAP_LOCKED` requires an adequate `RLIMIT_MEMLOCK` (huge pages more so). Treat that as an environment requirement; do not work around it with a plain `sys::mmap` in tests or library code.
 - Under `ZX_DEV`, `Alloc::init`/`reset`/`resize` poison memory with `0xaa` to expose uninitialized reads. Do not rely on zeroed memory; `memset` explicitly.
 - `Alloc` is not thread-safe and never frees individual allocations; arena lifetimes are explicit and typically whole-program. `page_alloc::free` releases whole mappings only.
 - Stacks are 1 MiB with 4 KiB guard pages (`thread::setup_stack`). Large stack buffers exist in the panic path and tests; do not add big arrays to library code.
@@ -199,6 +200,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 - A fuzz test is a regular `test/<name>_fuzz.cc`. No `#ifdef ZX_FUZZ` is needed in the test: `zx::fuzz()` returns immediately when `ZX_FUZZ` is not defined, but the test must still compile and pass in that mode.
 - Pattern (see `compression/test/noz_fuzz.cc`): allocate only the buffers the target needs, wrap input/output buffers with guard pages (`mprotect(PROT_NONE)` after the region) to catch overflows, derive all randomness from `get_fuzz_input()`, call `fuzz(FuzzParams{.usr_ctx = &ctx, .fuzz_one = fuzz_one})`, return 0. The engine allocates its own arena with `page_alloc` when `ZX_FUZZ` is defined; the target does not provide one.
 - The engine enforces a 20 s budget unless `ZX_FUZZ_UNLIMITED` is defined; that define requires `--fuzz` and a single test target.
+- Improvement is detected with AFL-style hit-count buckets: each edge's per-run hit count is classified into buckets (`1`, `2`, `4`, `8`, ..., `128`) and compared against the highest bucket ever seen for that edge. Inputs that raise any bucket are saved as full-input snapshots; if nothing improves for a second, a random snapshot is restored and removed from the snapshot set.
 - `ZX_FUZZ_PATH` points to `build/fuzz/<entry>/<test>` for every test (created for all tests, cleared by `zxbs clean`). After a finite run the engine writes `<ZX_FUZZ_PATH>/output` with the total coverage percentage, `perf_record` counters and iterations/sec. On a panic, the panic handler writes the current input to `<ZX_FUZZ_PATH>/<rapidhash_v3(input)>.crash`; persist corpora there if you add file-based fuzzing, but the built-in engine is coverage-guided and in-memory.
 - Fuzz results are cached like test results, but a wall-clock-limited run can cache a "pass" that never reached the bug. When investigating, run the single target (optionally with `--fuzz-unlimited`); `zxbs clean` resets the fuzz and cache directories.
 

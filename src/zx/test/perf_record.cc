@@ -29,17 +29,16 @@ int main(void) {
     assert(m.cycles > 0);
     assert(m.instructions > 0);
 
-    // A fresh anonymous mapping is guaranteed to fault on first touch, so the
-    // second lap must see those minor faults in its getrusage delta.
+    // page_alloc prefaults the mapping with MAP_POPULATE, so the allocation
+    // itself must show up as page faults in the second getrusage delta. Touch
+    // the pages to make sure they are resident.
     constexpr u64 FAULT_BYTES = 64 * 1024;
     u8 *fault_mem = nullptr;
-    assert_with_trace(sys::MMapStatus::Ok ==
-                          sys::mmap(&err_bt, nullptr, FAULT_BYTES,
-                                    sys::PROT_READ | sys::PROT_WRITE,
-                                    sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1,
-                                    0, &fault_mem),
-                      &err_bt);
-    assert(fault_mem != nullptr);
+    assert_with_trace(
+        page_alloc::AllocStatus::Ok ==
+            page_alloc::alloc_4kb(&err_bt, FAULT_BYTES, &fault_mem),
+        &err_bt);
+
     volatile u8 *fault_ptr = fault_mem;
     for (u64 i = 0; i < FAULT_BYTES; i += 4096) {
         fault_ptr[i] = (u8)i;
@@ -49,8 +48,8 @@ int main(void) {
     assert_with_trace(
         rec.lap(&err_bt, &m2) == perf_record::Recorder::LapStatus::Ok, &err_bt);
     assert(m2.page_faults > 0);
-    assert_with_trace(sys::MMapStatus::Ok ==
-                          sys::munmap(&err_bt, fault_mem, FAULT_BYTES),
+    assert_with_trace(page_alloc::FreeStatus::Ok ==
+                          page_alloc::free(&err_bt, fault_mem, FAULT_BYTES),
                       &err_bt);
 
     rec.deinit();

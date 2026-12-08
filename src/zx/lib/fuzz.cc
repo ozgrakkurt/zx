@@ -10,10 +10,16 @@ char const *FUZZ_PATH_ = nullptr;
 // config {
 static constexpr u64 FUZZ_INPUT_CAP = u64{1} << 12;
 static constexpr u64 FUZZ_MUTATION_MAP_CAP_ = u64{1} << 12;
+// Full-input snapshots that can be restored when the current branch stalls.
+static constexpr u64 FUZZ_N_SNAPSHOTS_ = 16;
+static constexpr u64 FUZZ_SNAPSHOT_U64_CAP_ =
+    FUZZ_N_SNAPSHOTS_ * FUZZ_INPUT_CAP;
 static constexpr u64 FUZZ_N_MUTATIONS_ = 32;
 static constexpr u64 FUZZ_MAGIC_[] = {U64_MAX, 0};
 static constexpr u64 FUZZ_N_MAGIC_ =
     sizeof(FUZZ_MAGIC_) / sizeof(FUZZ_MAGIC_[0]);
+static constexpr u64 FUZZ_STALL_NANOS =
+    u64{1} * 1000__wbu * 1000__wbu * 1000__wbu;
 static constexpr u64 FUZZ_TIME_LIMIT_NANOS =
     u64{20} * 1000__wbu * 1000__wbu * 1000__wbu;
 // } config
@@ -46,7 +52,46 @@ extern "C" void __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
-    *guard_variable = (*guard_variable + 1__wbu) | u32{1};
+    *guard_variable = *guard_variable + u32_c{1};
+}
+
+// AFL-style hit count classes. The class values are powers of two so that a
+// larger class always contains the lower ones.
+struct FuzzCountClass_ {
+    u8 m_values[256];
+
+    constexpr FuzzCountClass_() {
+        for (u32 i = 0; i < 256; i++) {
+            if (i == 0) {
+                this->m_values[i] = u8{0};
+            } else if (i == 1) {
+                this->m_values[i] = u8{1};
+            } else if (i == 2) {
+                this->m_values[i] = u8{2};
+            } else if (i == 3) {
+                this->m_values[i] = u8{4};
+            } else if (i < 8) {
+                this->m_values[i] = u8{8};
+            } else if (i < 16) {
+                this->m_values[i] = u8{16};
+            } else if (i < 32) {
+                this->m_values[i] = u8{32};
+            } else if (i < 128) {
+                this->m_values[i] = u8{64};
+            } else {
+                this->m_values[i] = u8{128};
+            }
+        }
+    }
+};
+
+static constexpr FuzzCountClass_ FUZZ_COUNT_CLASS_ = FuzzCountClass_{};
+
+static u8 fuzz_count_class_(u32 count) {
+    if (count < 256) {
+        return FUZZ_COUNT_CLASS_.m_values[count];
+    }
+    return u8{128};
 }
 
 __attribute__((no_builtin, no_sanitize("coverage"))) static void
@@ -59,12 +104,12 @@ fuzz_reset_coverage() {
 }
 
 __attribute__((no_builtin, no_sanitize("coverage"))) static void
-fuzz_load_coverage(bool *dst, u64 dst_len) {
+fuzz_load_coverage(u8 *dst, u64 dst_len) {
     u32 const *src = FUZZ_SAN_COV_;
     u64 src_len = FUZZ_SAN_COV_LEN_;
     assert(src_len == dst_len);
     for (u64 i = 0; i < dst_len; i++) {
-        dst[i] = src[i] != 0;
+        dst[i] = fuzz_count_class_(src[i]);
     }
 }
 
@@ -75,27 +120,33 @@ struct FuzzCtx {
     // Indices of occupied `mutation_map` slots.
     SliceMut<u32> mutation_indices;
     u64 n_mutation_indices;
+    // `FUZZ_N_SNAPSHOTS_` full copies of the input, packed back to back.
+    SliceMut<u64> snapshots;
+    u64 n_snapshots;
+    u64 n_snapshot_restores;
     SliceMut<u64> fuzz_input;
-    SliceMut<bool> coverage;
-    SliceMut<bool> total_coverage;
+    // Hit-count class of every edge for the current run.
+    SliceMut<u8> coverage;
+    // Highest hit-count class seen so far for every edge.
+    SliceMut<u8> best_coverage;
     // Number of target executions (each `fuzz_wrapper` call).
     u64 n_runs;
 };
 
 static FuzzCtx fuzz_ctx_init(Backtrace *err_bt, Alloc *alloc) {
-    SliceMut<bool> coverage;
-    assert_with_trace(AllocStatus::Ok == alloc->alloc<bool>(err_bt,
-                                                            FUZZ_SAN_COV_LEN_,
-                                                            &coverage),
+    SliceMut<u8> coverage;
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<u8>(err_bt,
+                                                          FUZZ_SAN_COV_LEN_,
+                                                          &coverage),
                       err_bt);
     coverage.memset(0);
 
-    SliceMut<bool> total_coverage;
-    assert_with_trace(AllocStatus::Ok == alloc->alloc<bool>(err_bt,
-                                                            FUZZ_SAN_COV_LEN_,
-                                                            &total_coverage),
+    SliceMut<u8> best_coverage;
+    assert_with_trace(AllocStatus::Ok == alloc->alloc<u8>(err_bt,
+                                                          FUZZ_SAN_COV_LEN_,
+                                                          &best_coverage),
                       err_bt);
-    total_coverage.memset(0);
+    best_coverage.memset(0);
 
     SliceMut<u64> fuzz_input;
     assert_with_trace(AllocStatus::Ok == alloc->alloc<u64>(err_bt,
@@ -118,13 +169,22 @@ static FuzzCtx fuzz_ctx_init(Backtrace *err_bt, Alloc *alloc) {
                       err_bt);
     mutation_indices.memset(0);
 
+    SliceMut<u64> snapshots;
+    assert_with_trace(
+        AllocStatus::Ok ==
+            alloc->alloc<u64>(err_bt, FUZZ_SNAPSHOT_U64_CAP_, &snapshots),
+        err_bt);
+
     return FuzzCtx{
         .mutation_map = mutation_map,
         .mutation_indices = mutation_indices,
         .n_mutation_indices = 0,
+        .snapshots = snapshots,
+        .n_snapshots = 0,
+        .n_snapshot_restores = 0,
         .fuzz_input = fuzz_input,
         .coverage = coverage,
-        .total_coverage = total_coverage,
+        .best_coverage = best_coverage,
         .n_runs = 0,
     };
 }
@@ -187,31 +247,75 @@ static u64 fuzz_random_position(Xoshiro256 *rand, u64 consumed_count) {
     return rand_mulshift_mod_u64(rand->next(), consumed_count);
 }
 
-static bool fuzz_update_total_coverage(SliceMut<bool> total_coverage,
-                                       Slice<bool> coverage) {
-    assert(total_coverage.len() == coverage.len());
+// An input improves when any edge reaches a higher hit-count class than the
+// highest ever seen for that edge. This catches new edges and runs that take a
+// hotter loop path.
+static bool fuzz_update_best_coverage(SliceMut<u8> best_coverage,
+                                      Slice<u8> coverage) {
+    assert(best_coverage.len() == coverage.len());
 
-    bool new_coverage = false;
-    for (u64 i = 0; i < total_coverage.len(); i++) {
-        bool const hit = coverage.read_unsafe(i);
-        if (hit && !total_coverage.read_unsafe(i)) {
-            total_coverage.write_unsafe(i, true);
-            new_coverage = true;
+    bool improved = false;
+    for (u64 i = 0; i < best_coverage.len(); i++) {
+        u8 const bucket = coverage.read_unsafe(i);
+        if (bucket > best_coverage.read_unsafe(i)) {
+            best_coverage.write_unsafe(i, bucket);
+            improved = true;
         }
     }
-    return new_coverage;
+    return improved;
+}
+
+static SliceMut<u64> fuzz_snapshot_at_(FuzzCtx *ctx, u64 index) {
+    assert_dev(index < FUZZ_N_SNAPSHOTS_);
+    return ctx->snapshots.slice_unsafe(mul_unsafe_u64(index, FUZZ_INPUT_CAP),
+                                       FUZZ_INPUT_CAP);
+}
+
+static void fuzz_snapshot_save(FuzzCtx *ctx, Xoshiro256 *rand) {
+    u64 index = 0;
+    if (ctx->n_snapshots < FUZZ_N_SNAPSHOTS_) {
+        index = ctx->n_snapshots;
+        ctx->n_snapshots = add_unsafe_u64(ctx->n_snapshots, 1);
+    } else {
+        // Keep the set bounded by replacing a random old snapshot.
+        index = mod_unsafe_u64(rand->next(), FUZZ_N_SNAPSHOTS_);
+    }
+
+    fuzz_snapshot_at_(ctx, index)
+        .memcpy_from_unsafe(ctx->fuzz_input.as_const());
+}
+
+static bool fuzz_snapshot_restore(FuzzCtx *ctx, Xoshiro256 *rand) {
+    if (ctx->n_snapshots == 0) {
+        return false;
+    }
+
+    u64 const index = mod_unsafe_u64(rand->next(), ctx->n_snapshots);
+    ctx->fuzz_input.memcpy_from_unsafe(
+        fuzz_snapshot_at_(ctx, index).as_const());
+
+    // Remove the restored snapshot by moving the last one into its slot.
+    u64 const last = sub_unsafe_u64(ctx->n_snapshots, 1);
+    if (index != last) {
+        fuzz_snapshot_at_(ctx, index)
+            .memcpy_from_unsafe(fuzz_snapshot_at_(ctx, last).as_const());
+    }
+    ctx->n_snapshots = last;
+
+    ctx->n_snapshot_restores = add_unsafe_u64(ctx->n_snapshot_restores, 1);
+    return true;
 }
 
 struct FuzzResult {
     u64 consumed_count;
-    bool new_coverage;
+    bool improved;
 };
 
 static FuzzResult fuzz_wrapper(FuzzCtx *ctx, void *usr_ctx,
                                fuzz_one_fn fuzz_one) {
     ctx->n_runs = add_unsafe_u64(ctx->n_runs, 1);
 
-    bool *coverage = ctx->coverage.ptr();
+    u8 *coverage = ctx->coverage.ptr();
     u64 coverage_len = ctx->coverage.len();
     // don't break these up
     fuzz_reset_coverage();
@@ -220,12 +324,12 @@ static FuzzResult fuzz_wrapper(FuzzCtx *ctx, void *usr_ctx,
     fuzz_load_coverage(coverage, coverage_len);
     // don't break these up
 
-    bool const new_coverage = fuzz_update_total_coverage(
-        ctx->total_coverage, ctx->coverage.as_const());
+    bool const improved =
+        fuzz_update_best_coverage(ctx->best_coverage, ctx->coverage.as_const());
 
     return FuzzResult{
         .consumed_count = FUZZ_INPUT_CONSUMED_,
-        .new_coverage = new_coverage,
+        .improved = improved,
     };
 }
 
@@ -259,9 +363,9 @@ static void fuzz_write_output_(FuzzCtx const *ctx, u64 elapsed_nanos,
     path_mem[path_fmt.n_written()] = 0;
 
     u64 n_covered = 0;
-    u64 const n_slots = ctx->total_coverage.len();
+    u64 const n_slots = ctx->best_coverage.len();
     for (u64 i = 0; i < n_slots; i++) {
-        if (ctx->total_coverage.read_unsafe(i)) {
+        if (ctx->best_coverage.read_unsafe(i) > 0) {
             n_covered = add_unsafe_u64(n_covered, 1);
         }
     }
@@ -299,6 +403,8 @@ static void fuzz_write_output_(FuzzCtx const *ctx, u64 elapsed_nanos,
     fuzz_push_metric_(&fmt, "iterations", ctx->n_runs, &overflow);
     fuzz_push_metric_(&fmt, "elapsed_ns", elapsed_nanos, &overflow);
     fuzz_push_metric_(&fmt, "iterations_per_sec", iterations_per_sec,
+                      &overflow);
+    fuzz_push_metric_(&fmt, "snapshot_restores", ctx->n_snapshot_restores,
                       &overflow);
     fuzz_push_metric_(&fmt, "perf_ok", (u64)perf_ok, &overflow);
     fuzz_push_metric_(&fmt, "cycles", measurements->cycles, &overflow);
@@ -365,24 +471,48 @@ void fuzz(FuzzParams params) {
     // Learn how much of the input the target reads before mutating it.
     FuzzResult result = fuzz_wrapper(&ctx, params.usr_ctx, params.fuzz_one);
     u64 consumed_count = result.consumed_count;
+    u64 last_improvement_nanos = timer.elapsed();
+    if (result.improved) {
+        fuzz_snapshot_save(&ctx, &rand);
+        last_improvement_nanos = timer.elapsed();
+    }
 
     while (true) {
+        u64 const now_nanos = timer.elapsed();
 #ifndef ZX_FUZZ_UNLIMITED
-        if (timer.elapsed() >= FUZZ_TIME_LIMIT_NANOS) {
+        if (now_nanos >= FUZZ_TIME_LIMIT_NANOS) {
             break;
         }
 #else
-        (void)timer;
         (void)FUZZ_TIME_LIMIT_NANOS;
 #endif
 
+        if (sub_unsafe_u64(now_nanos, last_improvement_nanos) >=
+            FUZZ_STALL_NANOS) {
+            if (fuzz_snapshot_restore(&ctx, &rand)) {
+                // The restored input was already seen; just use this run to
+                // learn how much it consumes before mutating it.
+                result = fuzz_wrapper(&ctx, params.usr_ctx, params.fuzz_one);
+                consumed_count = result.consumed_count;
+                last_improvement_nanos = timer.elapsed();
+                continue;
+            }
+            // Nothing to restore; give the current branch another second.
+            last_improvement_nanos = now_nanos;
+        }
+
         u64 const position = fuzz_random_position(&rand, consumed_count);
 
-        // Magic values are never added to the dictionary.
+        // Magic values are never added to the dictionary, but an input that
+        // raises a hit-count bucket is still a good snapshot.
         for (u64 i = 0; i < FUZZ_N_MAGIC_; i++) {
             ctx.fuzz_input.write_unsafe(position, FUZZ_MAGIC_[i]);
             result = fuzz_wrapper(&ctx, params.usr_ctx, params.fuzz_one);
             consumed_count = result.consumed_count;
+            if (result.improved) {
+                last_improvement_nanos = timer.elapsed();
+                fuzz_snapshot_save(&ctx, &rand);
+            }
         }
 
         for (u64 i = 0; i < FUZZ_N_MUTATIONS_; i++) {
@@ -391,8 +521,12 @@ void fuzz(FuzzParams params) {
             result = fuzz_wrapper(&ctx, params.usr_ctx, params.fuzz_one);
             consumed_count = result.consumed_count;
 
-            if (result.new_coverage && !fuzz_is_magic_(value)) {
-                fuzz_mutation_insert(&ctx, value);
+            if (result.improved) {
+                last_improvement_nanos = timer.elapsed();
+                fuzz_snapshot_save(&ctx, &rand);
+                if (!fuzz_is_magic_(value)) {
+                    fuzz_mutation_insert(&ctx, value);
+                }
             }
         }
     }
