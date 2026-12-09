@@ -137,6 +137,7 @@ static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
 
     io::print_lossy(
         "Tests are expected to take less than 0.5, this test took more. "
+        "This might indicate infinite looping. "
         "Exiting with failure.\n");
 
     i32 const signum_ = signum;
