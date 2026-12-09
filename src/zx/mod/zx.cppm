@@ -28,7 +28,6 @@ export import :elf;
 export import :cursor;
 export import :elf_debug_line;
 export import :backtrace;
-export import :fuzz;
 export import :thread;
 export import :ucontext;
 export import :io;
