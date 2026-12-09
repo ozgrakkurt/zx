@@ -2,26 +2,15 @@ module zx;
 
 namespace zx {
 
-static void print_lossy_(char const *message) {
-    if (message == nullptr) {
-        return;
-    }
-
-    u64 const len = __builtin_strlen(message);
-    u64 n_written = 0;
-    (void)sys::write(nullptr, sys::STDERR, (u8 const *)message, len,
-                     &n_written);
-    (void)n_written;
-}
-
 static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
     if (fmt == nullptr || fmt->n_written() == 0) {
         return;
     }
 
     if (overflow) {
-        print_lossy_("Warning: This output was truncated because the formatter "
-                     "overflowed.\n");
+        io::print_lossy(
+            "Warning: This output was truncated because the formatter "
+            "overflowed.\n");
     }
 
     Slice<u8> buf = fmt->written();
@@ -197,11 +186,11 @@ static Status print_stack_traces_(Backtrace *err_bt,
     }
 
     if (err_trace != nullptr) {
-        print_lossy_("Trace for error:\n");
+        io::print_lossy("Trace for error:\n");
         print_trace_with_line_info_(err_trace, &dbg);
     }
 
-    print_lossy_("Trace for panic:\n");
+    io::print_lossy("Trace for panic:\n");
     print_trace_with_line_info_(panic_trace, &dbg);
 
     return Status::Ok;
@@ -215,11 +204,11 @@ static void guard_() {
     i32_c const tid = sys::gettid();
 
     if (tid <= 0) {
-        print_lossy_("Error: gettid returned an unexpected value in "
-                     "panic_handler, this "
-                     "should never "
-                     "happen. Exiting "
-                     "program.\n");
+        io::print_lossy("Error: gettid returned an unexpected value in "
+                        "panic_handler, this "
+                        "should never "
+                        "happen. Exiting "
+                        "program.\n");
         sys::exit_group(1);
     }
 
@@ -227,11 +216,11 @@ static void guard_() {
     if (!__atomic_compare_exchange_n(&global_owner_tid_, &owner_tid, tid, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         if (owner_tid == tid) {
-            print_lossy_("Error: Same thread tried to re-enter the "
-                         "panic_handler. Exiting process.\n");
+            io::print_lossy("Error: Same thread tried to re-enter the "
+                            "panic_handler. Exiting process.\n");
             sys::exit_group(1);
         } else {
-            print_lossy_(
+            io::print_lossy(
                 "Warning: another thread already acquired panic_handler guard. "
                 "This thread will just exit.\n");
             sys::exit(1);
@@ -255,7 +244,7 @@ panic_handler(i32 const *_Nullable signum,
         exit_code = signum_to_exit_code_(sig);
         print_signum_message_(sig);
     } else {
-        print_lossy_("Panicking.\n");
+        io::print_lossy("Panicking.\n");
     }
 
     Backtrace panic_trace = Backtrace::init();
@@ -270,19 +259,20 @@ panic_handler(i32 const *_Nullable signum,
     Backtrace trace = Backtrace::init();
     if (Status::Ok != print_stack_traces_(&trace, err_trace, &panic_trace))
         [[unlikely]] {
-        print_lossy_("Failed to print proper stack traces. Will print raw "
-                     "traces instead. These addresses in these traces can be "
-                     "resolved using llvm-symbolizer.\n");
+        io::print_lossy(
+            "Failed to print proper stack traces. Will print raw "
+            "traces instead. These addresses in these traces can be "
+            "resolved using llvm-symbolizer.\n");
 
-        print_lossy_("Trace for printing failure:\n");
+        io::print_lossy("Trace for printing failure:\n");
         print_raw_trace_(&trace);
 
         if (err_trace != nullptr) {
-            print_lossy_("Trace for error:\n");
+            io::print_lossy("Trace for error:\n");
             print_raw_trace_(err_trace);
         }
 
-        print_lossy_("Trace for panic:\n");
+        io::print_lossy("Trace for panic:\n");
         print_raw_trace_(&panic_trace);
     }
 
@@ -291,7 +281,7 @@ panic_handler(i32 const *_Nullable signum,
     (void)err_trace;
     (void)panic_trace;
 
-    print_lossy_(
+    io::print_lossy(
         "ZX_DEBUG_INFO is disabled, can't print any stack traces. Exiting.\n");
 
 #endif // ifdef ZX_DEBUG_INFO

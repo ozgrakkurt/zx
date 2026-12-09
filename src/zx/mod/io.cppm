@@ -12,6 +12,18 @@ export namespace zx {
 
 namespace io {
 
+inline void print_lossy(char const *message) {
+    if (message == nullptr) {
+        return;
+    }
+
+    u64 const len = __builtin_strlen(message);
+    u64 n_written = 0;
+    (void)sys::write(nullptr, sys::STDERR, (u8 const *)message, len,
+                     &n_written);
+    (void)n_written;
+}
+
 enum class [[nodiscard]] WriteAllStatus : u8_c {
     Ok = 0,
     UnexpectedErr,
