@@ -42,6 +42,13 @@ static void set_deathsig_(i8_c **envp) {
     env::GetStatus const env_status = env::get_unsafe(
         nullptr, envp, CString::init_unsafe("ZX_PARENT_PID").as_slice(),
         &parent_pid_str);
+
+    if (env_status != env::GetStatus::NotFound) {
+        // Don't do it if we are not running under `zxbs` or something else that
+        // explicitly sets ZX_PARENT_ID.
+        return;
+    }
+
     assert(env_status == env::GetStatus::Ok);
 
     u64 parent_pid_u64 = 0;

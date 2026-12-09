@@ -114,6 +114,11 @@ constexpr i32 RUSAGE_SELF = 0;
 constexpr i32 RUSAGE_CHILDREN = -1;
 constexpr i32 RUSAGE_THREAD = 1;
 
+// grep -n -A2 'ITIMER_REAL' /usr/include/linux/time.h
+constexpr i32 ITIMER_REAL = 0;
+constexpr i32 ITIMER_VIRTUAL = 1;
+constexpr i32 ITIMER_PROF = 2;
+
 // echo '#include <errno.h>' | gcc -E -dM -xc - | grep -E "^#define E"
 constexpr u64 EAGAIN = 11;
 constexpr u64 EMULTIHOP = 72;
@@ -261,6 +266,7 @@ constexpr u64 NR_MMAP = 9;
 constexpr u64 NR_MPROTECT = 10;
 constexpr u64 NR_MUNMAP = 11;
 constexpr u64 NR_MADVISE = 28;
+constexpr u64 NR_SETITIMER = 38;
 constexpr u64 NR_EXIT_GROUP = 231;
 constexpr u64 NR_EXIT = 60;
 constexpr u64 NR_UNLINKAT = 263;
@@ -1898,6 +1904,15 @@ extern "C" struct TimeVal {
 static_assert(sizeof(TimeVal) == 16);
 static_assert(alignof(TimeVal) == 8);
 
+// grep -n -A8 '^struct itimerval' /usr/include/sys/time.h
+extern "C" struct ITimerVal {
+    TimeVal it_interval;
+    TimeVal it_value;
+};
+static_assert(sizeof(ITimerVal) == 32);
+static_assert(alignof(ITimerVal) == 8);
+static_assert(__builtin_offsetof(ITimerVal, it_value) == 16);
+
 // echo '#include <sys/resource.h>' | gcc -E -xc - | grep -A20 'struct rusage'
 extern "C" struct RUsage {
     TimeVal ru_utime;
@@ -1962,6 +1977,48 @@ inline GetRUsageStatus getrusage(Backtrace *_Nullable err_bt, i32 who,
     }
 
     return GetRUsageStatus::Ok;
+}
+
+enum class [[nodiscard]] SetITimerStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EFault,
+    EInval,
+};
+
+// `new_value` is required: the kernel accepts a null pointer only as a
+// deprecated misfeature that it warns about and intends to remove. A null
+// `old_value` is documented and just skips the readback.
+inline SetITimerStatus setitimer(Backtrace *_Nullable err_bt, i32 which,
+                                 ITimerVal const *new_value,
+                                 ITimerVal *_Nullable old_value) {
+    if (new_value == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SetITimerStatus::Nullptr;
+    }
+
+    u64 const res =
+        syscall3(NR_SETITIMER, (u64)which, (u64)new_value, (u64)old_value);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return SetITimerStatus::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return SetITimerStatus::EInval;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return SetITimerStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    return SetITimerStatus::Ok;
 }
 
 // echo '#include <asm-generic/ioctl.h>' | gcc -E -dM -xc - | grep -E '^#define
