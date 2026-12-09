@@ -43,9 +43,9 @@ static void set_deathsig_(i8_c **envp) {
         nullptr, envp, CString::init_unsafe("ZX_PARENT_PID").as_slice(),
         &parent_pid_str);
 
-    if (env_status != env::GetStatus::NotFound) {
+    if (env_status == env::GetStatus::NotFound) {
         // Don't do it if we are not running under `zxbs` or something else that
-        // explicitly sets ZX_PARENT_ID.
+        // explicitly sets ZX_PARENT_PID.
         return;
     }
 
@@ -96,13 +96,7 @@ static void signal_handler(i32_c signum, signal::SigInfo *info,
     panic_handler(&signum_, &panic_trace_params, nullptr);
 }
 
-extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
-    (void)argc;
-    (void)argv;
-
-    run_init_array_();
-    set_deathsig_(envp);
-
+static void setup_panic_signal_handlers_() {
     u8 *signal_stack_mem = nullptr;
     u8 *signal_stack_ptr = nullptr;
     assert(thread::SetupStackStatus::Ok ==
@@ -134,7 +128,57 @@ extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
     }
 }
 
-#else // ifdef ZX_DEBUG_INFO
+#endif // ifdef ZX_DEBUG_INFO
+
+static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
+                                  void *ucontext) {
+    (void)info;
+    (void)ucontext;
+
+    io::print_lossy(
+        "Tests are expected to take less than 0.5, this test took more. "
+        "Exiting with failure.\n");
+
+    i32 const signum_ = signum;
+    panic_handler(&signum_, nullptr, nullptr);
+}
+
+static void setup_test_timeout_(i8_c **envp) {
+    // zxbs sets ZX_TEST only for regular test executables (fuzz targets use
+    // ZX_FUZZ instead), so the timeout is a no-op for binaries and fuzzing.
+    CString value;
+    env::GetStatus const status = env::get_unsafe(
+        nullptr, envp, CString::init_unsafe("ZX_TEST").as_slice(), &value);
+
+    if (status == env::GetStatus::NotFound) {
+        return;
+    }
+
+    assert(status == env::GetStatus::Ok);
+
+    if (value.len() != 1 || value.as_slice().read_unsafe(0) != (u8)'1') {
+        io::print_lossy(
+            "ZX_TEST env variable was set to something other than `1`\n");
+        panic();
+    }
+
+    signal::SigAction act = signal::SigAction{
+        .sigaction = test_timeout_handler_,
+        .flags = signal::SA_SIGINFO,
+        .mask = signal::SigSet::init(),
+    };
+    assert(sys::SigActionStatus::Ok ==
+           sys::sigaction(nullptr, signal::SIG::VTALRM, &act, nullptr));
+
+    // ITIMER_VIRTUAL counts user CPU time, so the limit is on how much work the
+    // test does rather than how long it waits.
+    sys::ITimerVal const timeout = {
+        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_value = {.tv_sec = 0, .tv_usec = 500000},
+    };
+    assert(sys::SetITimerStatus::Ok ==
+           sys::setitimer(nullptr, sys::ITIMER_VIRTUAL, &timeout, nullptr));
+}
 
 extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argc;
@@ -142,6 +186,10 @@ extern "C" void zx_start_setup_(i32_c argc, i8_c **argv, i8_c **envp) {
 
     run_init_array_();
     set_deathsig_(envp);
-}
 
-#endif // ifdef ZX_DEBUG_INFO
+#ifdef ZX_DEBUG_INFO
+    setup_panic_signal_handlers_();
+#endif
+
+    setup_test_timeout_(envp);
+}

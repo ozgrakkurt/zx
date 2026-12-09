@@ -10,7 +10,7 @@ This file is for coding agents working in the `zx` repository. It is the single 
 - One statically linked ELF per target; the program entry point (`_start`) comes from `zx` itself.
 - `x86_64-linux` only, compiled with `-march=native`. The code assumes modern AMD (Zen 4 / `znver4` class, AVX-512) and a recent kernel.
 - Linux ABIs are mirrored by hand from kernel headers (`sys`, `io_uring`, `statx`, `perf_event`, `signal`, `ucontext`). The library provides definitions and thin syscall wrappers, not portable abstractions.
-- Built with [zxbs](../zxbs), which uses C++ modules and content-hash caching. `zxbs` is on `PATH`; its source is in `../zxbs` and `../zxbs/AGENTS.md` covers changing the build system itself.
+- Built with [zxbs](../zxbs), which uses C++ modules and content-hash caching. `zxbs` is on `PATH`; its source is in `../zxbs`, `../zxbs/README.md` documents the CLI and project layout, and `../zxbs/AGENTS.md` covers changing the build system itself.
 
 Current size: ~20k lines.
 
@@ -29,21 +29,14 @@ Run from the repository root. `zxbs` flags must come *before* the subcommand; un
 
 ```bash
 zxbs build                       # build everything (dev mode, debug info, -O0)
-zxbs test                        # build and run all tests (successfully cached)
-zxbs test zx:arith               # one test
-zxbs test compression:noz
+zxbs test                        # build everything and run all tests (successful runs cached)
 zxbs run compression:noz_bench   # build and run one binary target
+zxbs --fuzz test                 # build everything and run all fuzz targets (never cached)
 zxbs fmt                         # clang-format every .cc/.cppm (LLVM style, 4 spaces; .s and deps untouched)
 zxbs clean                       # delete build/out, build/cache, build/fuzz
 ```
 
-Fuzzing (every fuzz target has a 20 s engine budget, so full runs are slow):
-
-```bash
-zxbs --fuzz --opt-level=2 test                                   # all fuzz tests
-zxbs --fuzz --opt-level=2 test zx:memcpy_fuzz                    # one fuzz test
-zxbs --fuzz --fuzz-unlimited --opt-level=2 test zx:memcpy_fuzz   # one target, forever
-```
+`build` and `test` take no arguments; there is no per-test or per-entry filter. To exercise a single test, run its built executable directly (it skips `ZX_TEST`/`ZX_PARENT_PID` handling when they are unset). Fuzz targets are only run by `zxbs --fuzz test`; `--fuzz-time=<seconds>` (requires `--fuzz`) sets the `ZX_FUZZ_TIME` hint, default 2, and does not enforce it. There are no fuzz targets in this repository today.
 
 Other configurations:
 
@@ -51,7 +44,7 @@ Other configurations:
 # release-like: disables ZX_DEV and ZX_DEBUG_INFO
 zxbs --no-dev-mode --no-debug-info --opt-level=2 test
 
-# annotated assembly next to every .o (requires debug info)
+# annotated assembly next to .cc object files (module objects excluded; useful with debug info)
 zxbs --opt-level=2 --no-dev-mode --emit-asm build
 
 # build-time profile, written to build/out/time_trace.json (chrome://tracing / Perfetto)
@@ -62,7 +55,8 @@ zxbs --time-trace test
 Notes:
 
 - A build-directory lock is held for `build`/`test`/`run`/`clean` (not `fmt`), so never run two builds or tests concurrently in this repository.
-- `zxbs` caches successful test runs by content hash. A cached test does not run again until its inputs change; to force a rerun without editing inputs, run `zxbs clean`.
+- `zxbs` caches successful test runs by content hash; fuzz runs are never cached. A cached test does not run again until its inputs change; to force a rerun without editing inputs, run `zxbs clean`.
+- `zxbs` sets `ZX_PARENT_PID` for every test, fuzz target and binary it runs, and additionally sets `ZX_TEST=1` for tests.
 - The default build is `-O0` with `ZX_DEV` and `ZX_DEBUG_INFO`. Anything performance-related must be measured with `--opt-level=2` (and usually `--no-dev-mode`).
 
 ## Layout
@@ -75,14 +69,15 @@ src/<entry>/
   lib/*.cc              # archived into lib<entry>.a
   asm/*.s               # assembled and archived into lib<entry>.a
   bin/*.cc              # executables, run with zxbs run <entry>:<name>
-  test/*.cc             # test executables, run with zxbs test <entry>:<name>
+  test/*.cc             # test executables, run by zxbs test
+  fuzz/*.cc             # fuzz targets, run by zxbs --fuzz test
 ```
 
 - Entries today: `zx` (no `deps` file, no binaries) and `compression` (`deps` = `zx`).
-- Every executable of an entry links the entry's archive plus every archive in its dependency chain. This is how `_start`, the libc shims, and the panic handler reach every test and binary. A new entry must depend on `zx`; only `zx` supplies `_start` and the libc shims today.
+- Every executable of an entry links the entry's archive plus every archive in its dependency chain. This is how `_start`, the libc shims, and the panic handler reach every test, fuzz target and binary. A new entry must depend on `zx`; only `zx` supplies `_start` and the libc shims today.
 - Import rules: `.cppm` may `import :sibling;` and `import <direct-dep-entry>;` but never its own root module. `.cc` may `import <own-entry>;` and `import <direct-dep-entry>;`. Importing a transitive dependency or another entry's submodule (`B:submodule`) is rejected by the build.
 - Entry, file and module names must be lowercase (`[a-z][a-z0-9_]*`) with exactly one `.` before the extension. The root module must import every submodule of its entry; adding a `.cppm` without updating the root module fails the scan stage.
-- `lib/*.cc` files are either ordinary translation units (`import zx;`) or module implementation units (`module zx;`) that define functions declared in a module out of line (see `lib/panic.cc`, `lib/fuzz.cc`).
+- `lib/*.cc` files are either ordinary translation units (`import zx;`) or module implementation units (`module zx;`) that define functions declared in a module out of line (see `lib/panic.cc`, `lib/start.cc`, `lib/thread.cc`).
 
 ## Module map
 
@@ -110,7 +105,7 @@ src/<entry>/
 | `zx:uuid_v4` | UUIDv4 generation and formatting. |
 | `zx:syscall` | Raw `syscall0`..`syscall6` inline asm. |
 | `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*`, and syscall-adjacent kernel constants (mmap, open, read/write, sigaction, statx, io_uring, perf_event ioctl/read-format, ...). |
-| `zx:io` | Whole-buffer/file helpers over fds: `read_all`, `write_all`, `read_file`, `write_file`. |
+| `zx:io` | Whole-buffer/file helpers over fds (`read_all`, `write_all`, `read_file`, `write_file`) and `print_lossy` for lossy STDERR messages. |
 | `zx:io_uring` | `io_uring` ABI structs, opcodes and flags only; callers build rings directly. |
 | `zx:statx` | `statx(2)` structs and flags. |
 | `zx:signal` | Signal numbers, `SigSet`, `SigAction`, `SigInfo`, alternate-stack `Stack`, `signum_to_name`. |
@@ -122,15 +117,17 @@ src/<entry>/
 | `zx:tmp_file` | `O_TMPFILE` helper. |
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
-| `zx:fuzz` | Coverage-guided fuzz engine: `FUZZ_MEM_CAP`, `FuzzInput`, `FuzzParams`, `fuzz()`. |
 
-Out-of-line implementations live in `lib/panic.cc`, `lib/fuzz.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
+Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims); `lib/fuzz.cc` provides the sanitizer-coverage callback stubs needed by `--fuzz` builds. Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
 ## Runtime model
 
 - `_start` (`asm/start.s`) clears `rbp`, saves `argc`/`argv`/`envp` in `r15`/`r14`/`r13`, calls `zx_start_setup_(argc, argv, envp)`, then `main(argc, argv, envp)`, then `exit_group(main_return)`.
 - `main` may ignore trailing parameters; `int main()`, `int main(void)` and `i32_c main(i32_c, i8_c **, i8_c **)` all work.
-- `zx_start_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in fuzz builds), sets `PR_SET_PDEATHSIG` to `SIGKILL`, and, under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`. `ZX_PARENT_PID` must be present and valid (a missing or malformed value asserts); after setting the death signal it compares `getppid()` with that PID and exits with `1` if they differ, because the death signal would never arrive.
+- `zx_start_setup_` (`lib/start.cc`) runs `.init_array` (needed for sanitizer-coverage globals in `--fuzz` builds) and then:
+  - If `ZX_PARENT_PID` is present, parses it, sets `PR_SET_PDEATHSIG` to `SIGKILL`, and exits with `1` if `getppid()` no longer matches. A missing variable skips this setup; a malformed value asserts.
+  - Under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
+  - If `ZX_TEST` is present, requires it to be exactly `1` (otherwise prints a message and calls `panic_handler`), installs a `SIGVTALRM` handler without an alternate stack, and arms `ITIMER_VIRTUAL` for 0.5 s of user CPU time. This is how `zxbs` enforces the test time limit; fuzz targets and binaries do not receive `ZX_TEST`.
 - `panic_handler` (`lib/panic.cc`) prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, then exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
 - The only libc symbols provided are `memcpy`, `memset`, `memcmp`, `strlen`. Linking uses `-z defs`; if an optimization starts emitting another libc call (for example `memmove`), the link fails.
 
@@ -173,7 +170,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 ## Concurrency and signals
 
 - Threads are raw `clone(2)` via `thread::spawn`. The thread function type is `noreturn`: a thread must run until process exit. There is no TLS, so no `thread_local`, no libc state.
-- Under `ZX_DEBUG_INFO`, every thread installs its own alternate signal stack in `zx_setup_thread_`; signal handlers must never panic. The default handlers collect a trace and exit.
+- Under `ZX_DEBUG_INFO`, every thread installs its own alternate signal stack in `zx_setup_thread_`. Signal handlers must avoid any path that can panic or assert; the panic handlers collect a trace and enter `panic_handler`, and the `ZX_TEST` timeout handler prints its message and calls `panic_handler` directly.
 - `panic_handler` admits exactly one thread through an atomic guard. A re-entrant panic from the same thread force-exits the process; a panic from another thread warns and exits that thread. Keep panic handling single-owner and non-recursive.
 - The library has no mutex/condition-variable primitives; use `__atomic_*` builtins when coordination is needed.
 
@@ -187,6 +184,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 ## Tests
 
 - `test/<name>.cc` is a plain executable; success means exit status `0`. The kernel-supplied `argc/argv/envp` reach `main` through `_start`, and `zxbs` logs a failing test's `stderr`.
+- `zxbs` runs tests with `ZX_TEST=1`, so `zx_start_setup_` arms a 0.5 s user-CPU `ITIMER_VIRTUAL`. A test that burns more than that exits through `panic_handler` after printing a timeout message. Keep tests well below the budget.
 - Tests must be deterministic: successful runs are cached by content hash, and a nondeterministic test produces confusing stale results. Use `Xoshiro256` with fixed seeds, never wall-clock time, PIDs, ASLR addresses, or uninitialized memory.
 - Use `assert`/`assert_dev` for invariants and `assert_with_trace(status == Expected, &err_bt)` for fallible calls, with `Backtrace err_bt = Backtrace::init();` initialized first.
 - After a `[[noreturn]]` call (for example `sys::exit_group(0)`), a `return 1;` sentinel documents that reaching it is a failure (see `test/sys_exit_group.cc`).
@@ -194,13 +192,13 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 - There is no `printf`: format into a buffer with `Fmt` and write it with `sys::write`/`io::write_all` (see `test/read_argv.cc`).
 - Extend the existing test of a module (for example `arith.cc`) instead of creating a file per function.
 
-## Fuzz tests
+## Fuzz targets
 
-- A fuzz test is a regular `test/<name>_fuzz.cc`. No `#ifdef ZX_FUZZ` is needed in the test: `zx::fuzz()` returns immediately when `ZX_FUZZ` is not defined, but the test must still compile and pass in that mode.
-- Pattern (see `compression/test/noz_fuzz.cc`): allocate an arena of at least `FUZZ_MEM_CAP` (4 MiB), wrap input/output buffers with guard pages (`mprotect(PROT_NONE)` after the region) to catch overflows, derive all randomness from `FuzzInput::next()`, call `fuzz(FuzzParams{.alloc = &alloc, .usr_ctx = &ctx, .fuzz_one = fuzz_one})`, return 0.
-- The engine enforces a 20 s budget unless `ZX_FUZZ_UNLIMITED` is defined; that define requires `--fuzz` and a single test target.
-- `ZX_FUZZ_PATH` points to `build/fuzz/<entry>/<test>` for every test (created for all tests, cleared by `zxbs clean`). Persist corpora or crash inputs there if you add file-based fuzzing; the built-in engine is coverage-guided and in-memory.
-- Fuzz results are cached like test results, but a wall-clock-limited run can cache a "pass" that never reached the bug. When investigating, run the single target (optionally with `--fuzz-unlimited`); `zxbs clean` resets the fuzz and cache directories.
+- zxbs supports fuzz targets as `.cc` files under `<entry>/fuzz/`. There are none in this repository today.
+- Fuzz executables are built by `build`, `test`, and `run`, but only executed by `test` with `--fuzz`. Fuzz runs are never cached.
+- `--fuzz` enables clang sanitizer coverage (`trace-pc-guard`, `trace-cmp`, `trace-div`, `indirect-calls`, `stack-depth`). The project has no compiler runtime, so `lib/fuzz.cc` provides the matching `__sanitizer_cov_*` callback stubs; extend them when adding instrumentation kinds.
+- Each fuzz target receives `ZX_FUZZ_PATH` (a persistent per-target directory at `build/fuzz/<entry>/<target>`), `ZX_FUZZ_TIME` (a hint in seconds, default 2, not enforced by `zxbs`), and `ZX_PARENT_PID`. It does not receive `ZX_TEST`, so the 0.5 s test timeout does not apply.
+- `zxbs clean` deletes `build/fuzz`.
 
 ## How-tos
 
@@ -209,7 +207,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 1. Create `mod/<name>.cppm` with `export module zx:<name>;` and `import :def;`-style sibling imports.
 2. Add `export import :<name>;` to `mod/zx.cppm`; the build rejects a root module that misses a submodule.
 3. Define everything `inline`; give private helpers a trailing `_`.
-4. Add `test/<name>.cc` (or extend an existing test) and run `zxbs test zx:<name>`.
+4. Add `test/<name>.cc` (or extend an existing test) and run `zxbs test`.
 
 ### Add a syscall or kernel struct
 
@@ -220,7 +218,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 
 ### Add an entry
 
-- `src/<entry>/mod/<entry>.cppm` as the root module (re-exporting its submodules), optional `lib/`, `asm/`, `bin/`, `test/`, and a `deps` file listing direct dependencies (at least `zx`) one per line.
+- `src/<entry>/mod/<entry>.cppm` as the root module (re-exporting its submodules), optional `lib/`, `asm/`, `bin/`, `test/`, `fuzz/`, and a `deps` file listing direct dependencies (at least `zx`) one per line.
 - Executables cannot link without `zx` (it supplies `_start` and the libc shims), so keep that dependency explicit.
 - Use a lowercase name and let `zxbs build` validate layout, names, and imports.
 
@@ -240,7 +238,7 @@ Before finishing, confirm:
 - `zxbs fmt` was run and the reflowed diff was reviewed.
 - `zxbs build` and `zxbs test` pass.
 - If `#ifdef ZX_DEV` or `#ifdef ZX_DEBUG_INFO` code changed, `zxbs --no-dev-mode --no-debug-info --opt-level=2 build` passes (and tests pass if behavior differs); the disabled configuration is not compiled by default.
-- If parsers (`elf`, `elf_debug_line`, `leb128`, `cursor`, `io_uring`, `sys`), `slice`, `arith`, `rapidhash_v3`, `alloc`/`page_alloc`, `libc` mem* code, or the fuzz engine changed, the relevant fuzz target was run with `--fuzz --opt-level=2`, or the change summary says which fuzzing was skipped.
+- There are no fuzz targets today. If one was added or `lib/fuzz.cc` changed, `zxbs --fuzz build` links and `zxbs --fuzz test` passes.
 - New or renamed module: root module updated, tests updated.
 - New syscall or ABI struct: layout `static_assert`s or a test cover the sizes/offsets, the status enum collects backtraces, and behavior is documented.
 - No `build/` edits, no git operations, no unrelated changes.
