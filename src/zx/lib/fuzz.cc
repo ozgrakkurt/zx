@@ -1,94 +1,204 @@
-#ifdef ZX_FUZZ
-
 module zx;
 
+#ifdef ZX_FUZZ
+
 namespace zx {
+
+namespace fuzz {
+
+// Set to true only while the fuzz target is executing.
+static bool IN_TARGET;
 
 extern "C" void __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
     (void)start;
     (void)stop;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_const_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_const_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_const_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
 }
 
 extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_stack_depth(void) {}
 
-} // namespace zx
+// Set to true if the timeout_handler_ was entered in the current run of the
+// fuzz target. This is reset to false every time before entring the fuzz
+// target.
+static bool TIMEOUT_IS_HIT;
+
+static void timeout_handler_(i32_c signum, signal::SigInfo *info,
+                             void *ucontext) {
+    (void)info;
+    (void)ucontext;
+
+    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+
+    if (__atomic_exchange_n(&TIMEOUT_IS_HIT, true, __ATOMIC_ACQUIRE)) {
+        io::print_lossy("Fuzz target is expected to take less than 0.5, this "
+                        "one took more. "
+                        "This might indicate infinite looping. "
+                        "Exiting with failure.\n");
+
+        i32 const signum_ = signum;
+        panic_handler(&signum_, nullptr, nullptr);
+    }
+}
+
+static void setup_timeout() {
+    signal::SigAction act = signal::SigAction{
+        .sigaction = timeout_handler_,
+        .flags = signal::SA_SIGINFO,
+        .mask = signal::SigSet::init(),
+    };
+    assert(sys::SigActionStatus::Ok ==
+           sys::sigaction(nullptr, signal::SIG::VTALRM, &act, nullptr));
+
+    // ITIMER_VIRTUAL counts user CPU time, so the limit is on how much work the
+    // test does rather than how long it waits.
+    sys::ITimerVal const timeout = {
+        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_value = {.tv_sec = 0, .tv_usec = 500000},
+    };
+    assert(sys::SetITimerStatus::Ok ==
+           sys::setitimer(nullptr, sys::ITIMER_VIRTUAL, &timeout, nullptr));
+}
 
 int main() {
+    // Not necessary since we expect the globals to start 0 initialized but do
+    // it anyway.
+    __atomic_store_n(&IN_TARGET, false, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&TIMEOUT_IS_HIT, false, __ATOMIC_ACQUIRE);
+
+    setup_timeout();
+
     // Re-load the fuzz crashing inputs and run them.
     //
     // Re-load the previous state if exists. We should save/restore state based
@@ -100,5 +210,9 @@ int main() {
 
     return 0;
 }
+
+} // namespace fuzz
+
+} // namespace zx
 
 #endif // ifdef ZX_FUZZ

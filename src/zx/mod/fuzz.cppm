@@ -16,7 +16,7 @@ struct Input {
 
     // Should only be used by the fuzz engine
     static inline Input init_(Slice<u8> knobs, SliceMut<u8> limits,
-                           bool is_crash_input) {
+                              bool is_crash_input) {
         assert(knobs.len() == limits.len());
 
         return Input{
@@ -50,12 +50,15 @@ struct Input {
                 // We do this to not crash when re-running previously
                 // crashing inputs.
                 //
-                // Specifically, we want to handle a case where we have some value >= limit here because
-                // the code for the fuzz target changed which cause the limit to be lower than what it was before
-                // when this saved crash input happened.
+                // Specifically, we want to handle a case where we have some
+                // value >= limit here because the code for the fuzz target
+                // changed which cause the limit to be lower than what it was
+                // before when this saved crash input happened.
                 //
-                // This will just run the fuzz target and exit because the target is expected to always accept 0 knob values.
-                // If the target crashes anyway, then we coincidentally found a bug in the fuzz target.
+                // This will just run the fuzz target and exit because the
+                // target is expected to always accept 0 knob values. If the
+                // target crashes anyway, then we coincidentally found a bug in
+                // the fuzz target.
                 return 0;
             } else {
                 // This should never happen. It indicates a bug in the fuzz
@@ -75,7 +78,7 @@ struct Input {
 //
 // The pointer it returns will be passed as `usr_ctx` to the `target`
 // function.
-// 
+//
 // Should always produce the same result.
 // Meaning it should be deterministic and idempotent.
 void *target_setup();
@@ -83,16 +86,18 @@ void *target_setup();
 // Expected to be defined by the specific fuzz target in
 // src/<entry>/fuzz/<fuzz_target_name>.cc
 //
-// Called before each call to `target` to construct a user-defined input based on the given `Input`.
-// 
+// Called before each call to `target` to construct a user-defined input based
+// on the given `Input`.
+//
 // The returned pointer will be passed as `usr_input` to the `target` function.
 //
-// The reason we want to have a seperate function for this is so we can avoid coverage pollution cause by input
+// The reason we want to have a seperate function for this is so we can avoid
+// coverage pollution cause by input
 //  construction operations.
 //
-// This function is expected to be idempotent and deterministic, meaning we expect it to generate the same exact output
-// given the same FuzzInput.
-void *target_make_input(void* usr_ctx, FuzzInput* input);
+// This function is expected to be idempotent and deterministic, meaning we
+// expect it to generate the same exact output given the same Input.
+void *target_make_input(void *usr_ctx, Input *input);
 
 // Expected to be defined by the specific fuzz target in
 // src/<entry>/fuzz/<fuzz_target_name>.cc
@@ -101,17 +106,15 @@ void *target_make_input(void* usr_ctx, FuzzInput* input);
 //
 // Should always produce the same result given the same input.
 // Meaning it should be deterministic and idempotent.
-void target(void *usr_ctx, void* usr_input);
+void target(void *usr_ctx, void *usr_input);
 
-// Used by panic_handler to save a crashing input to disk so it can be retried on next fuzz runs.
-Fuzz const* INPUT_;
-
-// Set to true only when the fuzz target code is executing.
-// 
-// This is used by the panic_handler to determine if it should save the crashing input to disk. if this is false
-//   then the crash happened in non fuzz target code so there is no need to save the input.
-bool GUARD_;
+// Used by panic_handler to save a crashing input to disk so it can be retried
+// on next fuzz runs.
+//
+// This being set to `nullptr` will make the panic_handler just not write a
+// crash input file.
+Input const *_Nullable INPUT_;
 
 } // namespace fuzz
 
-} // export namespace zx
+} // namespace zx
