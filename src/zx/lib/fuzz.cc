@@ -161,7 +161,7 @@ static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         return;
     }
 
-    if (__atomic_exchange_n(&TIMEOUT_IS_HIT, true, __ATOMIC_ACQUIRE)) {
+    if (__atomic_exchange_n(&TIMEOUT_IS_HIT, true, __ATOMIC_ACQ_REL)) {
         io::print_lossy("Fuzz target is expected to take less than 0.5, this "
                         "one took more. "
                         "This might indicate infinite looping. "
@@ -194,8 +194,9 @@ static void setup_timeout() {
 int main() {
     // Not necessary since we expect the globals to start 0 initialized but do
     // it anyway.
-    __atomic_store_n(&IN_TARGET, false, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&TIMEOUT_IS_HIT, false, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&IN_TARGET, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&TIMEOUT_IS_HIT, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&INPUT_, nullptr, __ATOMIC_RELEASE);
 
     setup_timeout();
 
