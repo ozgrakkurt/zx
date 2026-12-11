@@ -62,8 +62,12 @@ struct FuzzInput {
 };
 
 // Expected to be defined by the specific fuzz target in
-// src/<entry>/fuzz/<fuzz_target_name>.cc Called once before fuzzing starts. The
-// pointer it returns will be passed as `usr_ctx` to the `fuzz_target` function.
+// src/<entry>/fuzz/<fuzz_target_name>.cc
+//
+// Called once before fuzzing starts.
+//
+// The pointer it returns will be passed as `usr_ctx` to the `fuzz_target`
+// function.
 void *fuzz_target_setup();
 
 // Expected to be defined by the specific fuzz target in

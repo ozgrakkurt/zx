@@ -88,4 +88,17 @@ __sanitizer_cov_stack_depth(void) {}
 
 } // namespace zx
 
+int main() {
+    // Re-load the fuzz crashing inputs and run them.
+    //
+    // Re-load the previous state if exists. We should save/restore state based
+    // on hash of self binary bytes.
+
+    // Continue running until we reach time limit.
+
+    // Save state and exit.
+
+    return 0;
+}
+
 #endif // ifdef ZX_FUZZ
