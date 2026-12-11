@@ -133,7 +133,6 @@ static void setup_panic_signal_handlers_() {
 static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
                                   void *ucontext) {
     (void)info;
-    (void)ucontext;
 
     io::print_lossy(
         "Tests are expected to take less than 0.5, this test took more. "

@@ -238,6 +238,19 @@ panic_handler(i32 const *_Nullable signum,
               Backtrace const *_Nullable err_trace) {
     guard_();
 
+    // Clear timers so they don't fire while we are trying to execute the panic
+    // handling logic here. The timer might be set because we are running with
+    // $ZX_TEST=1 (in start.cc) or -DZX_FUZZ (fuzz.cc)
+    sys::ITimerVal const zero_timer = {
+        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_value = {.tv_sec = 0, .tv_usec = 0},
+    };
+    if (sys::SetITimerStatus::Ok !=
+        sys::setitimer(nullptr, sys::ITIMER_VIRTUAL, &zero_timer, nullptr)) {
+        io::print_lossy("Warning: Failed to clear the timer in panic_handler. "
+                        "This shouldn't happen.\n");
+    }
+
     i32 exit_code = 1;
     if (nullptr != signum) {
         i32 const sig = *signum;

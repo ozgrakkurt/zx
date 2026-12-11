@@ -148,14 +148,13 @@ extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
 __sanitizer_cov_stack_depth(void) {}
 
 // Set to true if the timeout_handler_ was entered in the current run of the
-// fuzz target. This is reset to false every time before entring the fuzz
+// fuzz target. This is reset to false every time before entering the fuzz
 // target.
 static bool TIMEOUT_IS_HIT;
 
 __attribute__((no_builtin, no_sanitize("coverage"))) static void
 timeout_handler_(i32_c signum, signal::SigInfo *info, void *ucontext) {
     (void)info;
-    (void)ucontext;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
         return;
