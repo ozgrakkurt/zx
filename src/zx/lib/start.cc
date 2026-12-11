@@ -140,8 +140,13 @@ static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
         "This might indicate infinite looping. "
         "Exiting with failure.\n");
 
+    ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
+    Backtrace::CollectFrom const panic_trace_params = Backtrace::CollectFrom{
+        .frame_pointer = uctx->uc_mcontext.rbp,
+        .program_counter = uctx->uc_mcontext.rip,
+    };
     i32 const signum_ = signum;
-    panic_handler(&signum_, nullptr, nullptr);
+    panic_handler(&signum_, &panic_trace_params, nullptr);
 }
 
 static void setup_test_timeout_(i8_c **envp) {

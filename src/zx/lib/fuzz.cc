@@ -1,4 +1,4 @@
-module zx;
+import zx;
 
 #ifdef ZX_FUZZ
 
@@ -152,8 +152,8 @@ __sanitizer_cov_stack_depth(void) {}
 // target.
 static bool TIMEOUT_IS_HIT;
 
-static void timeout_handler_(i32_c signum, signal::SigInfo *info,
-                             void *ucontext) {
+__attribute__((no_builtin, no_sanitize("coverage"))) static void
+timeout_handler_(i32_c signum, signal::SigInfo *info, void *ucontext) {
     (void)info;
     (void)ucontext;
 
@@ -167,8 +167,14 @@ static void timeout_handler_(i32_c signum, signal::SigInfo *info,
                         "This might indicate infinite looping. "
                         "Exiting with failure.\n");
 
+        ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
+        Backtrace::CollectFrom const panic_trace_params =
+            Backtrace::CollectFrom{
+                .frame_pointer = uctx->uc_mcontext.rbp,
+                .program_counter = uctx->uc_mcontext.rip,
+        };
         i32 const signum_ = signum;
-        panic_handler(&signum_, nullptr, nullptr);
+        panic_handler(&signum_, &panic_trace_params, nullptr);
     }
 }
 
@@ -182,16 +188,16 @@ static void setup_timeout() {
            sys::sigaction(nullptr, signal::SIG::VTALRM, &act, nullptr));
 
     // ITIMER_VIRTUAL counts user CPU time, so the limit is on how much work the
-    // test does rather than how long it waits.
+    // fuzz target does rather than how long it waits.
     sys::ITimerVal const timeout = {
-        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_interval = {.tv_sec = 0, .tv_usec = 500000},
         .it_value = {.tv_sec = 0, .tv_usec = 500000},
     };
     assert(sys::SetITimerStatus::Ok ==
            sys::setitimer(nullptr, sys::ITIMER_VIRTUAL, &timeout, nullptr));
 }
 
-int main() {
+static int main_impl() {
     // Not necessary since we expect the globals to start 0 initialized but do
     // it anyway.
     __atomic_store_n(&IN_TARGET, false, __ATOMIC_RELEASE);
@@ -215,5 +221,7 @@ int main() {
 } // namespace fuzz
 
 } // namespace zx
+
+__attribute__((weak)) int main() { return zx::fuzz::main_impl(); }
 
 #endif // ifdef ZX_FUZZ
