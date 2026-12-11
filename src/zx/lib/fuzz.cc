@@ -1,6 +1,6 @@
-module zx;
-
 #ifdef ZX_FUZZ
+
+module zx;
 
 namespace zx {
 
