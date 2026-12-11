@@ -2,6 +2,8 @@ import zx;
 
 #ifdef ZX_FUZZ
 
+#define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
+
 namespace zx {
 
 namespace fuzz {
@@ -9,8 +11,8 @@ namespace fuzz {
 // Set to true only while the fuzz target is executing.
 static bool IN_TARGET;
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
+                                                            u32_c *stop) {
     (void)start;
     (void)stop;
 
@@ -19,8 +21,7 @@ __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
@@ -28,8 +29,7 @@ __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -38,8 +38,7 @@ __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -48,8 +47,7 @@ __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -58,8 +56,7 @@ __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -68,8 +65,7 @@ __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -78,8 +74,8 @@ __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_const_cmp2(u16_c arg1, u16_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
+                                                         u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -88,8 +84,8 @@ __sanitizer_cov_trace_const_cmp2(u16_c arg1, u16_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_const_cmp4(u32_c arg1, u32_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
+                                                         u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -98,8 +94,8 @@ __sanitizer_cov_trace_const_cmp4(u32_c arg1, u32_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_const_cmp8(u64_c arg1, u64_c arg2) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
+                                                         u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
@@ -108,8 +104,7 @@ __sanitizer_cov_trace_const_cmp8(u64_c arg1, u64_c arg2) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
 
@@ -118,8 +113,7 @@ __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_div4(u32_c val) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
@@ -127,8 +121,7 @@ __sanitizer_cov_trace_div4(u32_c val) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_div8(u64_c val) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
@@ -136,8 +129,7 @@ __sanitizer_cov_trace_div8(u64_c val) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_trace_pc_indir(u64_c callee) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
@@ -145,16 +137,15 @@ __sanitizer_cov_trace_pc_indir(u64_c callee) {
     }
 }
 
-extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
-__sanitizer_cov_stack_depth(void) {}
+extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
 
 // Set to true if the timeout_handler_ was entered in the current run of the
 // fuzz target. This is reset to false every time before entering the fuzz
 // target.
 static bool TIMEOUT_IS_HIT;
 
-__attribute__((no_builtin, no_sanitize("coverage"))) static void
-timeout_handler_(i32_c signum, signal::SigInfo *info, void *ucontext) {
+FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
+                                     void *ucontext) {
     (void)info;
 
     if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
