@@ -9,7 +9,8 @@ namespace fuzz {
 // Set to true only while the fuzz target is executing.
 static bool IN_TARGET;
 
-extern "C" void __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
+extern "C" __attribute__((no_builtin, no_sanitize("coverage"))) void
+__sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
     (void)start;
     (void)stop;
 
