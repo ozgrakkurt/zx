@@ -317,6 +317,71 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     return ReadFileStatus::Ok;
 }
 
+struct DirEntry {
+    u64 d_ino;
+    i64 d_off;
+    u16 d_reclen;
+    u8 d_type;
+    CString d_name;
+};
+
+enum class [[nodiscard]] ReadDirStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidFd,
+    UnexpectedErr,
+    OutOfCapacity,
+    EntryNameTooLong,
+};
+
+inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt, i32 fd,
+                              SliceMut<DirEntry> out, u64 *n_read) {
+    if (n_read == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadDirStatus::Nullptr;
+    }
+
+    if (fd < 0) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadDirStatus::InvalidFd;
+    }
+
+    u8 buf_mem[1024];
+    __builtin_memset(buf_mem, 0, sizeof(buf_mem));
+    SliceMut<u8> buf = SliceMut<u8>::init_unsafe(
+        buf_mem, sizeof(buf_mem) / sizeof(buf_mem[0]));
+
+    constexpr u64 HEADER_SIZE_ =
+        sizeof(u64) + sizeof(i64) + sizeof(u16) + sizeof(u8);
+
+    u64 nr = 0;
+    u64 buf_offset = 0;
+
+    while (true) {
+        u64 n_bytes_read = 0;
+
+        bool overflow = false;
+
+        sys::GetDents64Status const status = sys::getdents64(
+            err_bt, fd, buf.ptr(), u64_to_u32_unsafe(buf.len()), &n_bytes_read);
+
+        if (sys::GetDents64Status::Ok != status) [[unlikely]] {
+            // TODO: return err
+        }
+
+        if (n_bytes_read == 0) {
+            // Check if we have dangling data at the end.
+            if (buf_offset != 0) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ReadDirStatus::UnexpectedErr;
+            }
+
+            *n_read = nr;
+            return ReadDirStatus::Ok;
+        }
+    }
+}
+
 } // namespace io
 
 } // namespace zx
