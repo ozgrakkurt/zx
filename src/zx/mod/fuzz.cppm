@@ -83,7 +83,7 @@ struct Input {
 //
 // Should always produce the same result.
 // Meaning it should be deterministic and idempotent.
-void *target_setup();
+void *target_setup(Backtrace *_Nullable err_bt);
 
 // Expected to be defined by the specific fuzz target in
 // src/<entry>/fuzz/<fuzz_target_name>.cc
@@ -99,7 +99,8 @@ void *target_setup();
 //
 // This function is expected to be idempotent and deterministic, meaning we
 // expect it to generate the same exact output given the same Input.
-void *target_make_input(void *usr_ctx, Input *input);
+void *target_make_input(Backtrace *_Nullable err_bt, void *usr_ctx,
+                        Input *input);
 
 // Expected to be defined by the specific fuzz target in
 // src/<entry>/fuzz/<fuzz_target_name>.cc
@@ -108,16 +109,26 @@ void *target_make_input(void *usr_ctx, Input *input);
 //
 // Should always produce the same result given the same input.
 // Meaning it should be deterministic and idempotent.
-void target(void *usr_ctx, void *usr_input);
+void target(Backtrace *_Nullable err_bt, void *usr_ctx, void *usr_input);
 
 constexpr u64 INPUT_SIZE_ = u64{1} << 12;
 
-// Used by panic_handler to save a crashing input to disk so it can be retried
-// on next fuzz runs.
-//
 // This being set to `nullptr` will make the panic_handler just not write a
 // crash input file.
-u8 const *_Nullable INPUT_;
+volatile u8 const *_Nullable INPUT_;
+
+// Used by panic_handler to save a crashing input to disk so it can be retried
+// on next fuzz runs.
+inline void save_crashing_input_() {
+    // TODO:
+}
+
+// Used by the fuzz engine impl to load previous crashing inputs and re-run
+// them.
+inline Slice<Slice<u8>> load_crashing_inputs_() {
+    // TODO:
+    panic();
+}
 
 } // namespace fuzz
 

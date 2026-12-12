@@ -2,8 +2,6 @@ import zx;
 
 using namespace zx;
 
-#ifdef ZX_FUZZ
-
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
 // Set to true only while the fuzz target is executing.
@@ -236,18 +234,35 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     assert(!overflow);
     assert(time_limit_nanos >= mul_unsafe_u64(1, SECONDS_TO_NANOS));
 
-    // TODO: Allocate memory.
+    // Allocate memory.
+    constexpr u64 MEMORY_BUDGET = u64{1} << 20;
+    u8 *mem = nullptr;
+    assert_with_trace(page_alloc::AllocStatus::Ok ==
+                          page_alloc::alloc_4kb(&err_bt, MEMORY_BUDGET, &mem),
+                      &err_bt);
+    assert(mem != nullptr);
 
-    // TODO:
-    // set this so the panic_handler can save crashing input ifdef ZX_FUZZ
-    // fuzz::INPUT_ = &input;
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, MEMORY_BUDGET));
 
-    // TODO: Re-load the previous crashing inputs.
-    //
+    SliceMut<u8> fuzz_input_bytes;
+    assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(&err_bt,
+                                                         fuzz::INPUT_SIZE_,
+                                                         &fuzz_input_bytes),
+                      &err_bt);
+    fuzz_input_bytes.memset(0);
+
+    SliceMut<u8> limits;
+    assert_with_trace(AllocStatus::Ok ==
+                          alloc.alloc<u8>(&err_bt, fuzz::INPUT_SIZE_, &limits),
+                      &err_bt);
+    limits.memset(0);
+
+    Slice<Slice<u8>> const crashing_inputs = fuzz::load_crashing_inputs_();
+
     // TODO: Re-load the previous state if exists. We should save/restore state
     // based on hash of self binary bytes.
 
-    void *const usr_ctx = fuzz::target_setup();
+    void *const usr_ctx = fuzz::target_setup(&err_bt);
 
     TimeInfo time_info;
     assert_with_trace(TimeInfo::InitStatus::Ok ==
@@ -257,14 +272,25 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     TIMEOUT_HEARTBEAT = 1;
     setup_timeout(&err_bt);
 
-    Timer timer = Timer::init(time_info);
-
-    // TODO: Previous crashing inputs loop
     // Iterate the previous crashing inputs and run them one-by-one.
+    //
     // We don't need to update the state or collect coverage for this. We will
     // just do a basic run to check if running one of these crashes or hangs the
     // target again.
+    for (u64 i = 0; i < crashing_inputs.len(); i++) {
+        Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
+        assert(input_bytes.len() == fuzz::INPUT_SIZE_);
+        fuzz::Input input = fuzz::Input::init_(input_bytes, limits, true);
+        void *const usr_input =
+            fuzz::target_make_input(&err_bt, usr_ctx, &input);
+        fuzz::target(&err_bt, usr_ctx, usr_input);
+    }
 
+    // set this so the panic_handler can save crashing input ifdef ZX_FUZZ
+    assert(fuzz_input_bytes.len() == fuzz::INPUT_SIZE_);
+    fuzz::INPUT_ = fuzz_input_bytes.ptr();
+
+    Timer timer = Timer::init(time_info);
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
         // Set this to 1 on every fuzz iteration. The timeout sighandler runs
@@ -276,15 +302,16 @@ FN_ATTR static int main_(i8_c const *const *envp) {
         // something is taking an unexpected amount of time.
         TIMEOUT_HEARTBEAT = 1;
 
-        FuzzInput input = FuzzInput{
-
-        };
-        void *const usr_input = fuzz::target_make_input(usr_ctx, &input);
+        fuzz::Input input =
+            fuzz::Input::init_(fuzz_input_bytes.as_const(), limits, false);
+        void *const usr_input =
+            fuzz::target_make_input(&err_bt, usr_ctx, &input);
         IN_TARGET = true;
-        fuzz::target(usr_ctx, usr_input);
+        fuzz::target(&err_bt, usr_ctx, usr_input);
         IN_TARGET = false;
 
-        // TODO: Read coverage and check how many knobs the fuzz target used.
+        // TODO: Read/Clear coverage and check how many knobs the fuzz target
+        // used.
         // TODO: update input
     }
 
@@ -303,5 +330,3 @@ __attribute__((weak)) int main(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argv;
     return main_(envp);
 }
-
-#endif // ifdef ZX_FUZZ
