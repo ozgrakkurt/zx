@@ -274,7 +274,6 @@ FN_ATTR static int main_(i8_c const *const *envp) {
         IN_TARGET = true;
         // TODO:  fuzz::target();
         IN_TARGET = false;
-        fuzz::INPUT_ = nullptr;
 
         // TODO: Read coverage and check how many knobs the fuzz target used.
         // TODO: update input
