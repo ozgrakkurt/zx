@@ -8,6 +8,10 @@ export namespace zx {
 
 namespace signal {
 
+// grep -n "sig_atomic_t" /usr/include/bits/types/sig_atomic_t.h
+// /usr/include/bits/types.h
+using sig_atomic_t = i32_c;
+
 // echo '#define _GNU_SOURCE 1
 //   #include <signal.h>' | gcc -E -dM -xc - | grep -i "SA_"
 constexpr u64 SA_SIGINFO = 4;

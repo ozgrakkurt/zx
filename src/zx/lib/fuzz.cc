@@ -18,7 +18,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -27,7 +27,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -36,7 +36,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -45,7 +45,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -54,7 +54,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -63,7 +63,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -73,7 +73,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -83,7 +83,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -93,7 +93,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -102,7 +102,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -110,7 +110,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -118,7 +118,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
@@ -126,28 +126,28 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
 
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
+    if (!IN_TARGET) {
         return;
     }
 }
 
 extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
 
-// Set to true on every fuzz iteration. Set to false by the timeout_handler_
+// Set to 1 on every fuzz iteration. Set to 0 by the timeout_handler_
 // which is invoked by kernel every second.
 //
-// If the timeout_handler sees this was already false while setting it to false,
+// If the timeout_handler sees this was already 0 while setting it to 0,
 // this means the fuzz iteration took more than one second. We never want this
 // to happen because we ideally want to do > 100k iterations per second. This
 // probably indicates something very wrong with the fuzz engine or the fuzz
 // target or something else. So we panic if we find that this is the case.
-static bool TIMEOUT_HEARTBEAT;
+static volatile signal::sig_atomic_t TIMEOUT_HEARTBEAT;
 
 FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
                                      void *ucontext) {
     (void)info;
 
-    if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
+    if (TIMEOUT_HEARTBEAT == 0) {
         io::print_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
@@ -163,6 +163,8 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         i32 const signum_ = signum;
         panic_handler(&signum_, &panic_trace_params, nullptr);
     }
+
+    TIMEOUT_HEARTBEAT = 0;
 }
 
 FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
@@ -192,18 +194,11 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
         err_bt);
 }
 
-inline void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
-
 FN_ATTR static int main_(i8_c const *const *envp) {
-    // Set this to true here and keep setting it to try on every fuzz iteration.
-    // This mechanism is used to make sure we are not infinite looping or
-    // something is taking an unexpected amount of time.
-    __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
-
     // Not necessary since we expect the globals to start 0 initialized but do
     // it anyway.
-    __atomic_store_n(&IN_TARGET, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&fuzz::INPUT_, nullptr, __ATOMIC_RELEASE);
+    IN_TARGET = false;
+    fuzz::INPUT_ = nullptr;
 
     // Setup config and resources for the fuzz loop:
 
@@ -244,7 +239,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     // TODO: Allocate memory.
 
     // TODO:
-    // __atomic_store_n(&fuzz::INPUT_, &input, __ATOMIC_RELEASE);
+    // fuzz::INPUT_ = &input;
 
     // TODO: Re-load the fuzz crashing inputs and run them.
     //
@@ -259,29 +254,34 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                           TimeInfo::init(&err_bt, &time_info),
                       &err_bt);
 
+    TIMEOUT_HEARTBEAT = 1;
     setup_timeout(&err_bt);
 
     Timer timer = Timer::init(time_info);
 
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
-        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+        // Set this to 1 on every fuzz iteration. The timeout sighandler runs
+        // every second and it will set it to 0 every time it runs. If
+        // sighandler sees that the value is already 0 before it sets it to
+        // 0 then it will panic because we overshot our iteration budget.
+        //
+        // This mechanism is used to make sure we are not infinite looping or
+        // something is taking an unexpected amount of time.
+        TIMEOUT_HEARTBEAT = 1;
 
         // TODO: fuzz::target_make_input();
-        compiler_barrier();
-        __atomic_store_n(&IN_TARGET, true, __ATOMIC_RELEASE);
-        compiler_barrier();
+        IN_TARGET = true;
         // TODO:  fuzz::target();
-        compiler_barrier();
-        __atomic_store_n(&IN_TARGET, false, __ATOMIC_RELEASE);
-        __atomic_store_n(&fuzz::INPUT_, nullptr, __ATOMIC_RELEASE);
-        compiler_barrier();
+        IN_TARGET = false;
+        fuzz::INPUT_ = nullptr;
 
         // TODO: Read coverage and check how many knobs the fuzz target used.
         // TODO: update input
     }
 
-    // TODO: write metrics. iterations/sec. perf_record. max knob depth. num pc edges covered.
+    // TODO: write metrics. iterations/sec. perf_record. max knob depth. num pc
+    // edges covered.
     // TODO: Save state and exit.
 
     return 0;
