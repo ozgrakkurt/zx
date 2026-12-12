@@ -79,13 +79,24 @@ static void test_real_timer(Backtrace *err_bt) {
 static void test_cpu_timers(Backtrace *err_bt) {
     i32 const selectors[] = {sys::ITIMER_VIRTUAL, sys::ITIMER_PROF};
 
+    // zx_start_setup_ arms ITIMER_VIRTUAL as the test watchdog when ZX_TEST is
+    // set. Testing that selector has to overwrite the watchdog, so remember
+    // the remaining time on the disarm below and put it back before returning;
+    // otherwise the rest of this test would run without a timeout.
+    sys::ITimerVal watchdog = ZERO_TIMER;
+
     for (u64 i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
         i32 const which = selectors[i];
 
+        sys::ITimerVal prior = ZERO_TIMER;
         assert_with_trace(
             sys::SetITimerStatus::Ok ==
-                sys::setitimer(err_bt, which, &ZERO_TIMER, nullptr),
+                sys::setitimer(err_bt, which, &ZERO_TIMER, &prior),
             err_bt);
+
+        if (which == sys::ITIMER_VIRTUAL) {
+            watchdog = prior;
+        }
 
         // The value is CPU-time based, so a 3600 second budget cannot expire
         // during the test.
@@ -109,6 +120,14 @@ static void test_cpu_timers(Backtrace *err_bt) {
         assert(old.it_value.tv_sec > 0);
         assert(old.it_value.tv_sec <= armed.it_value.tv_sec);
     }
+
+    // Restoring the remaining time read above grants back the few microseconds
+    // this function used, which only makes the watchdog slightly more lenient.
+    // With ZX_TEST unset the saved value is zero and this disarms nothing.
+    assert_with_trace(
+        sys::SetITimerStatus::Ok ==
+            sys::setitimer(err_bt, sys::ITIMER_VIRTUAL, &watchdog, nullptr),
+        err_bt);
 }
 
 static void test_efault(Backtrace *err_bt) {
