@@ -108,12 +108,14 @@ void *target_make_input(void *usr_ctx, Input *input);
 // Meaning it should be deterministic and idempotent.
 void target(void *usr_ctx, void *usr_input);
 
+constexpr u64 INPUT_SIZE_ = u64{1} << 12;
+
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
 //
 // This being set to `nullptr` will make the panic_handler just not write a
 // crash input file.
-Input const *_Nullable INPUT_;
+u8 const *_Nullable INPUT_;
 
 } // namespace fuzz
 

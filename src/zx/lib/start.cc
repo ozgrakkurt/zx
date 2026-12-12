@@ -134,10 +134,10 @@ static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
                                   void *ucontext) {
     (void)info;
 
-    io::print_lossy(
-        "Tests are expected to take less than 0.5, this test took more. "
-        "This might indicate infinite looping. "
-        "Exiting with failure.\n");
+    io::print_lossy("Tests are expected to take less than half a second, this "
+                    "test took more. "
+                    "This might indicate infinite looping. "
+                    "Exiting with failure.\n");
 
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
     Backtrace::CollectFrom const panic_trace_params = Backtrace::CollectFrom{
