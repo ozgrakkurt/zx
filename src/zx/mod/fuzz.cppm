@@ -40,10 +40,12 @@ struct Input {
 
         // Fuzz target read too much input, it should be re-designed so it
         // doesn't read so much.
-        assert(this->m_offset < this->m_knobs.len());
-        u8 const out = this->m_knobs.read_unsafe(this->m_offset);
+        u64 const offset = this->m_offset;
+        assert(offset < this->m_knobs.len());
+        u8 const out = this->m_knobs.read_unsafe(offset);
+        this->m_limits.write_unsafe(offset, limit);
 
-        this->m_offset++;
+        this->m_offset = add_unsafe_u64(offset, 1);
 
         if (out >= limit) {
             if (this->is_crash_input) {

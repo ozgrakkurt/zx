@@ -13,10 +13,6 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
     (void)start;
     (void)stop;
-
-    if (!__atomic_load_n(&IN_TARGET, __ATOMIC_ACQUIRE)) {
-        return;
-    }
 }
 
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
@@ -243,7 +239,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     u64 const time_limit_nanos =
         mul_u64(time_limit_secs, SECONDS_TO_NANOS, &overflow);
     assert(!overflow);
-    assert(time_limit_nanos > mul_unsafe_u64(1, SECONDS_TO_NANOS));
+    assert(time_limit_nanos >= mul_unsafe_u64(1, SECONDS_TO_NANOS));
 
     // TODO: Allocate memory.
 
@@ -285,6 +281,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
         // TODO: update input
     }
 
+    // TODO: write metrics. iterations/sec. perf_record. max knob depth. num pc edges covered.
     // TODO: Save state and exit.
 
     return 0;
