@@ -84,6 +84,17 @@ constexpr u32 S_IWOTH = (S_IWGRP >> 3);
 constexpr u32 S_IRGRP = (S_IRUSR >> 3);
 constexpr u32 S_IROTH = (S_IRGRP >> 3);
 
+// grep -n -A18 'DT_UNKNOWN = 0' /usr/include/dirent.h
+constexpr u8 DT_UNKNOWN = 0;
+constexpr u8 DT_FIFO = 1;
+constexpr u8 DT_CHR = 2;
+constexpr u8 DT_DIR = 4;
+constexpr u8 DT_BLK = 6;
+constexpr u8 DT_REG = 8;
+constexpr u8 DT_LNK = 10;
+constexpr u8 DT_SOCK = 12;
+constexpr u8 DT_WHT = 14;
+
 // echo '#define _GNU_SOURCE 1
 // #include <sys/fcntl.h>' | gcc -E -dM -xc - | grep -i "AT_"
 constexpr i32 AT_EMPTY_PATH = 0x1000;
@@ -274,6 +285,7 @@ constexpr u64 NR_PREAD64 = 17;
 constexpr u64 NR_PWRITE64 = 18;
 constexpr u64 NR_LSEEK = 8;
 constexpr u64 NR_GETRANDOM = 318;
+constexpr u64 NR_GETDENTS64 = 217;
 constexpr u64 NR_FTRUNCATE = 77;
 constexpr u64 NR_RT_SIGRETURN = 15;
 constexpr u64 NR_RT_SIGACTION = 13;
@@ -1375,6 +1387,85 @@ inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
     }
 
     return UnlinkAtStatus::Ok;
+}
+
+// getdents(2) has no public uapi header; the record layout lives in the
+// kernel's internal include/linux/dirent.h. d_name is a flexible array whose
+// length is d_reclen - offsetof(LinuxDirent64, d_name).
+//
+// grep -n -A6 'struct linux_dirent64' \
+//     /usr/lib/modules/$(uname -r)/build/include/linux/dirent.h
+extern "C" struct LinuxDirent64 {
+    u64 d_ino;
+    i64 d_off;
+    u16 d_reclen;
+    u8 d_type;
+    char d_name[];
+};
+static_assert(sizeof(LinuxDirent64) == 24);
+static_assert(alignof(LinuxDirent64) == 8);
+static_assert(__builtin_offsetof(LinuxDirent64, d_name) == 19);
+
+enum class [[nodiscard]] GetDents64Status : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EBadF,
+    EFault,
+    EInval,
+    ENoEnt,
+    ENotDir,
+};
+
+inline GetDents64Status getdents64(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
+                                   u32 count, u64 *n_read) {
+    if (buf == nullptr || n_read == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return GetDents64Status::Nullptr;
+    }
+
+    u64 const res = syscall3(NR_GETDENTS64, (u64)fd, (u64)buf, (u64)count);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        // The returned byte count isn't supposed to be used on error case.
+        // Set to max value so the caller will do something unexpected if it
+        // tries to use this value on error case. Then we can hope to catch this
+        // in tests.
+        *n_read = U64_MAX;
+
+        switch (errno) {
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EBadF;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EFault;
+        }
+        case EINVAL: {
+            // Also returned when the buffer is too small to hold a single
+            // entry.
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EInval;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::ENoEnt;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::ENotDir;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::UnexpectedErr;
+        }
+        }
+    }
+
+    // Zero only signals end of directory; it is not an error.
+    *n_read = res;
+    return GetDents64Status::Ok;
 }
 
 enum class [[nodiscard]] PReadStatus : u8_c {

@@ -171,6 +171,120 @@ static void test_file(Backtrace *err_bt) {
     assert(out.memcmp_unsafe(data) == 0);
 }
 
+static void test_getdents64(Backtrace *err_bt) {
+    i32 dir_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, (u8 const *)"/tmp",
+                                    sys::O_RDONLY | sys::O_DIRECTORY, 0,
+                                    &dir_fd),
+                      err_bt);
+
+    constexpr u64 BUF_SIZE = 4096;
+    alignas(8) u8 buf[BUF_SIZE];
+
+    // A buffer smaller than a single entry is rejected while entries are still
+    // pending. At end of directory the kernel reports zero instead.
+    u64 n_read = 0;
+    assert_with_trace(sys::GetDents64Status::EInval ==
+                          sys::getdents64(err_bt, dir_fd, buf, 16, &n_read),
+                      err_bt);
+    assert(n_read == U64_MAX);
+
+    bool saw_dot = false;
+    bool saw_dotdot = false;
+
+    while (true) {
+        n_read = 0;
+        assert_with_trace(
+            sys::GetDents64Status::Ok ==
+                sys::getdents64(err_bt, dir_fd, buf, (u32)sizeof(buf), &n_read),
+            err_bt);
+        assert(n_read <= sizeof(buf));
+
+        // Zero only signals end of directory.
+        if (n_read == 0) {
+            break;
+        }
+
+        // The kernel fills the buffer with records whose d_reclen keeps every
+        // entry 8-byte aligned and covers its own d_name.
+        u64 offset = 0;
+        while (offset < n_read) {
+            assert(n_read - offset >= sizeof(sys::LinuxDirent64));
+
+            sys::LinuxDirent64 const *entry =
+                (sys::LinuxDirent64 const *)(buf + offset);
+            assert(entry->d_reclen >= sizeof(sys::LinuxDirent64));
+            assert(entry->d_reclen % 8 == 0);
+            assert(offset + entry->d_reclen <= n_read);
+
+            u64 const name_cap = (u64)entry->d_reclen -
+                                 __builtin_offsetof(sys::LinuxDirent64, d_name);
+            u64 name_len = 0;
+            while (name_len < name_cap && entry->d_name[name_len] != 0) {
+                name_len++;
+            }
+            assert(name_len < name_cap);
+
+            if (name_len == 1 && entry->d_name[0] == '.') {
+                saw_dot = true;
+            } else if (name_len == 2 && entry->d_name[0] == '.' &&
+                       entry->d_name[1] == '.') {
+                saw_dotdot = true;
+            }
+
+            switch (entry->d_type) {
+            case sys::DT_UNKNOWN:
+            case sys::DT_FIFO:
+            case sys::DT_CHR:
+            case sys::DT_DIR:
+            case sys::DT_BLK:
+            case sys::DT_REG:
+            case sys::DT_LNK:
+            case sys::DT_SOCK:
+            case sys::DT_WHT: {
+                break;
+            }
+            default: {
+                assert(false);
+            }
+            }
+
+            offset += entry->d_reclen;
+        }
+        assert(offset == n_read);
+    }
+
+    assert(saw_dot);
+    assert(saw_dotdot);
+
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
+                      err_bt);
+
+    // A regular file is not a directory.
+    i32 const file_fd = open_temporary_file(err_bt);
+    n_read = 0;
+    assert_with_trace(
+        sys::GetDents64Status::ENotDir ==
+            sys::getdents64(err_bt, file_fd, buf, (u32)sizeof(buf), &n_read),
+        err_bt);
+    assert(n_read == U64_MAX);
+
+    // An invalid fd is rejected.
+    n_read = 0;
+    assert_with_trace(
+        sys::GetDents64Status::EBadF ==
+            sys::getdents64(err_bt, -1, buf, (u32)sizeof(buf), &n_read),
+        err_bt);
+    assert(n_read == U64_MAX);
+
+    // Null required arguments are reported.
+    assert(sys::GetDents64Status::Nullptr ==
+           sys::getdents64(err_bt, -1, nullptr, (u32)sizeof(buf), &n_read));
+    assert(sys::GetDents64Status::Nullptr ==
+           sys::getdents64(err_bt, -1, buf, (u32)sizeof(buf), nullptr));
+}
+
 static void test_getrusage(Backtrace *err_bt) {
     sys::RUsage usage;
     assert_with_trace(sys::GetRUsageStatus::Ok ==
@@ -235,6 +349,7 @@ int main() {
 
     test_mmap(&err_bt);
     test_file(&err_bt);
+    test_getdents64(&err_bt);
     test_getrusage(&err_bt);
     test_ioctl(&err_bt);
 }

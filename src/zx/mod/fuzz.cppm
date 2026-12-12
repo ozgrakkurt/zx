@@ -113,8 +113,8 @@ void target(Backtrace *_Nullable err_bt, void *usr_ctx, void *usr_input);
 
 constexpr u64 INPUT_SIZE_ = u64{1} << 12;
 
-// This being set to `nullptr` will make the panic_handler just not write a
-// crash input file.
+// This being set to `nullptr` means we just won't write a fuzz-crashing input
+// file.
 u8 const *_Nullable INPUT_;
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
