@@ -332,10 +332,19 @@ enum class [[nodiscard]] ReadDirStatus : u8_c {
     UnexpectedErr,
     OutOfCapacity,
     EntryNameTooLong,
+    OutOfMemory,
+    IntegerOverflow,
+    // From syscall:
+    EBadF,
+    EFault,
+    EInval,
+    ENoEnt,
+    ENotDir,
 };
 
-inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt, i32 fd,
-                              SliceMut<DirEntry> out, u64 *n_read) {
+inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt,
+                              SliceMut<u8> scratch_buffer, Alloc *alloc, i32 fd,
+                              SliceMut<DirEntry> out, u64 *n_written) {
     if (n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return ReadDirStatus::Nullptr;
@@ -346,39 +355,42 @@ inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt, i32 fd,
         return ReadDirStatus::InvalidFd;
     }
 
-    u8 buf_mem[1024];
-    __builtin_memset(buf_mem, 0, sizeof(buf_mem));
-    SliceMut<u8> buf = SliceMut<u8>::init_unsafe(
-        buf_mem, sizeof(buf_mem) / sizeof(buf_mem[0]));
+    bool overflow = false;
+    u32 const scratch_buf_len = u64_to_u32(scratch_buffer.len(), &overflow);
+    if (overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadDirStatus::IntegerOverflow;
+    }
 
-    constexpr u64 HEADER_SIZE_ =
-        sizeof(u64) + sizeof(i64) + sizeof(u16) + sizeof(u8);
+    u32 n_bytes_read = 0;
+    sys::GetDents64Status const status = sys::getdents64(
+        err_bt, fd, scratch_buf.ptr(), scratch_buf_len, &n_bytes_read);
 
-    u64 nr = 0;
-    u64 buf_offset = 0;
-
-    while (true) {
-        u64 n_bytes_read = 0;
-
-        bool overflow = false;
-
-        sys::GetDents64Status const status = sys::getdents64(
-            err_bt, fd, buf.ptr(), u64_to_u32_unsafe(buf.len()), &n_bytes_read);
-
-        if (sys::GetDents64Status::Ok != status) [[unlikely]] {
-            // TODO: return err
+    if (sys::GetDents64Status::Ok != status) [[unlikely]] {
+        switch (status) {
+        case sys::GetDents64Status::EBadF: {
+            return ReadDirStatus::EBadF;
         }
-
-        if (n_bytes_read == 0) {
-            // Check if we have dangling data at the end.
-            if (buf_offset != 0) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return ReadDirStatus::UnexpectedErr;
-            }
-
-            *n_read = nr;
-            return ReadDirStatus::Ok;
+        case sys::GetDents64Status::EFault: {
+            return ReadDirStatus::EFault;
         }
+        case sys::GetDents64Status::EInval: {
+            return ReadDirStatus::EInval;
+        }
+        case sys::GetDents64Status::ENoEnt: {
+            return ReadDirStatus::ENoEnt;
+        }
+        case sys::GetDents64Status::ENotDir: {
+            return ReadDirStatus::ENotDir;
+        }
+        default: {
+            return ReadDirStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    u32 offset = 0;
+    while (offset < n_bytes_read) {
     }
 }
 

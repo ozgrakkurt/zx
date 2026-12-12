@@ -2156,7 +2156,7 @@ enum class [[nodiscard]] GetDents64Status : u8_c {
 };
 
 inline GetDents64Status getdents64(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
-                                   u32 count, u64 *n_read) {
+                                   u32 count, u32 *n_read) {
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return GetDents64Status::Nullptr;
@@ -2195,7 +2195,12 @@ inline GetDents64Status getdents64(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
         }
     }
 
-    *n_read = res;
+    if (res > U32_MAX) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return GetDents64Status::UnexpectedErr;
+    }
+
+    *n_read = (u32)res;
     return GetDents64Status::Ok;
 }
 
