@@ -115,7 +115,7 @@ constexpr u64 INPUT_SIZE_ = u64{1} << 12;
 
 // This being set to `nullptr` will make the panic_handler just not write a
 // crash input file.
-volatile u8 const *_Nullable INPUT_;
+u8 const *_Nullable INPUT_;
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.

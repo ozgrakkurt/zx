@@ -131,21 +131,21 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
 
 extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
 
-// Set to 1 on every fuzz iteration. Set to 0 by the timeout_handler_
+// Set to true on every fuzz iteration. Set to false by the timeout_handler_
 // which is invoked by kernel every second.
 //
-// If the timeout_handler sees this was already 0 while setting it to 0,
+// If the timeout_handler sees this was already false while setting it to false,
 // this means the fuzz iteration took more than one second. We never want this
 // to happen because we ideally want to do > 100k iterations per second. This
 // probably indicates something very wrong with the fuzz engine or the fuzz
 // target or something else. So we panic if we find that this is the case.
-static volatile signal::sig_atomic_t TIMEOUT_HEARTBEAT;
+static bool TIMEOUT_HEARTBEAT;
 
 FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
                                      void *ucontext) {
     (void)info;
 
-    if (TIMEOUT_HEARTBEAT == 0) {
+    if (!TIMEOUT_HEARTBEAT) {
         io::print_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
@@ -162,7 +162,7 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         panic_handler(&signum_, &panic_trace_params, nullptr);
     }
 
-    TIMEOUT_HEARTBEAT = 0;
+    TIMEOUT_HEARTBEAT = false;
 }
 
 FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
@@ -269,7 +269,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                           TimeInfo::init(&err_bt, &time_info),
                       &err_bt);
 
-    TIMEOUT_HEARTBEAT = 1;
+    TIMEOUT_HEARTBEAT = true;
     setup_timeout(&err_bt);
 
     // Iterate the previous crashing inputs and run them one-by-one.
@@ -293,14 +293,14 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     Timer timer = Timer::init(time_info);
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
-        // Set this to 1 on every fuzz iteration. The timeout sighandler runs
-        // every second and it will set it to 0 every time it runs. If
-        // sighandler sees that the value is already 0 before it sets it to
-        // 0 then it will panic because we overshot our iteration budget.
+        // Set this to true on every fuzz iteration. The timeout sighandler runs
+        // every second and it will set it to false every time it runs. If
+        // sighandler sees that the value is already false before it sets it to
+        // false then it will panic because we overshot our Iiteration budget.
         //
         // This mechanism is used to make sure we are not infinite looping or
         // something is taking an unexpected amount of time.
-        TIMEOUT_HEARTBEAT = 1;
+        TIMEOUT_HEARTBEAT = true;
 
         fuzz::Input input =
             fuzz::Input::init_(fuzz_input_bytes.as_const(), limits, false);
