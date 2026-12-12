@@ -239,15 +239,15 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     // TODO: Allocate memory.
 
     // TODO:
+    // set this so the panic_handler can save crashing input ifdef ZX_FUZZ
     // fuzz::INPUT_ = &input;
 
-    // TODO: Re-load the fuzz crashing inputs and run them.
+    // TODO: Re-load the previous crashing inputs.
     //
     // TODO: Re-load the previous state if exists. We should save/restore state
     // based on hash of self binary bytes.
 
-    // TODO:
-    // fuzz::target_setup();
+    void *const usr_ctx = fuzz::target_setup();
 
     TimeInfo time_info;
     assert_with_trace(TimeInfo::InitStatus::Ok ==
@@ -258,6 +258,12 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     setup_timeout(&err_bt);
 
     Timer timer = Timer::init(time_info);
+
+    // TODO: Previous crashing inputs loop
+    // Iterate the previous crashing inputs and run them one-by-one.
+    // We don't need to update the state or collect coverage for this. We will
+    // just do a basic run to check if running one of these crashes or hangs the
+    // target again.
 
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
@@ -270,9 +276,12 @@ FN_ATTR static int main_(i8_c const *const *envp) {
         // something is taking an unexpected amount of time.
         TIMEOUT_HEARTBEAT = 1;
 
-        // TODO: fuzz::target_make_input();
+        FuzzInput input = FuzzInput{
+
+        };
+        void *const usr_input = fuzz::target_make_input(usr_ctx, &input);
         IN_TARGET = true;
-        // TODO:  fuzz::target();
+        fuzz::target(usr_ctx, usr_input);
         IN_TARGET = false;
 
         // TODO: Read coverage and check how many knobs the fuzz target used.
