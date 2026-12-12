@@ -289,6 +289,7 @@ constexpr u64 NR_PERF_EVENT_OPEN = 298;
 constexpr u64 NR_IO_URING_SETUP = 425;
 constexpr u64 NR_IO_URING_ENTER = 426;
 constexpr u64 NR_IO_URING_REGISTER = 427;
+constexpr u64 NR_GETDENTS64 = 217;
 
 // echo '#include <sys/random.h>' | gcc -E -dM -xc - | grep -E "GRND"
 constexpr u32 GRND_INSECURE = 0x04;
@@ -2131,6 +2132,72 @@ inline IoCtlStatus ioctl(Backtrace *_Nullable err_bt, i32 fd, u64 request,
 inline i32 getppid() { return (i32)syscall0(NR_GETPPID); }
 
 inline i32 gettid() { return (i32)syscall0(NR_GETTID); }
+
+// grep -n -A18 'DT_UNKNOWN = 0' /usr/include/dirent.h
+constexpr u8 DT_UNKNOWN = 0;
+constexpr u8 DT_FIFO = 1;
+constexpr u8 DT_CHR = 2;
+constexpr u8 DT_DIR = 4;
+constexpr u8 DT_BLK = 6;
+constexpr u8 DT_REG = 8;
+constexpr u8 DT_LNK = 10;
+constexpr u8 DT_SOCK = 12;
+constexpr u8 DT_WHT = 14;
+
+enum class [[nodiscard]] GetDents64Status : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EBadF,
+    EFault,
+    EInval,
+    ENoEnt,
+    ENotDir,
+};
+
+inline GetDents64Status getdents64(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
+                                   u32 count, u64 *n_read) {
+    if (buf == nullptr || n_read == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return GetDents64Status::Nullptr;
+    }
+
+    u64 const res = syscall3(NR_GETDENTS64, (u64)fd, (u64)buf, (u64)count);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        *n_read = U64_MAX;
+
+        switch (errno) {
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EBadF;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::EInval;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::ENoEnt;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::ENotDir;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return GetDents64Status::UnexpectedErr;
+        }
+        }
+    }
+
+    *n_read = res;
+    return GetDents64Status::Ok;
+}
 
 } // namespace sys
 
