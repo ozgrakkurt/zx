@@ -6,7 +6,7 @@ This file is for coding agents working in the `zx` repository. It is the single 
 
 `zx` is a base library for server software (databases, web servers) plus one consumer entry, `compression`. It is deliberately non-portable:
 
-- Freestanding C++23: no libc, no C++ standard library, no headers, no external code. The only macros are the build system's `-D` definitions: `ZX_DEV`, `ZX_DEBUG_INFO` and `ZX_FUZZ`.
+- Freestanding C++23: no libc, no C++ standard library, no headers, no external code. The only macros are the build system's `-D` definitions: `ZX_DEV` and `ZX_DEBUG_INFO`.
 - One statically linked ELF per target; the program entry point (`_start`) comes from `zx` itself.
 - `x86_64-linux` only, compiled with `-march=native`. The code assumes modern AMD (Zen 4 / `znver4` class, AVX-512) and a recent kernel.
 - Linux ABIs are mirrored by hand from kernel headers (`sys`, `io_uring`, `statx`, `perf_event`, `signal`, `ucontext`). The library provides definitions and thin syscall wrappers, not portable abstractions.
@@ -37,7 +37,7 @@ zxbs fmt                         # clang-format every .cc/.cppm (LLVM style, 4 s
 zxbs clean                       # delete build/out, build/cache, build/fuzz
 ```
 
-`build` and `test` take no arguments; there is no per-test or per-entry filter. To exercise a single test, run its built executable directly (it skips `ZX_TEST`/`ZX_PARENT_PID` handling when they are unset). Fuzz targets are only run by `zxbs --fuzz test`; `--fuzz-secs=<seconds>` (requires `--fuzz`) sets the `ZX_FUZZ_SECS` hint, default 2, and does not enforce it. There are no fuzz targets in this repository today; the fuzz engine and target interface are being implemented on this branch.
+`build` and `test` take no arguments; there is no per-test or per-entry filter. To exercise a single test, run its built executable directly (it skips `ZX_TEST`/`ZX_PARENT_PID` handling when they are unset). Fuzz targets are only run by `zxbs --fuzz test`, with `ZX_FUZZ=1` in their environment to mark the run as a fuzz run; `--fuzz-secs=<seconds>` (requires `--fuzz`) sets the `ZX_FUZZ_SECS` hint, default 2, and does not enforce it. There are no fuzz targets in this repository today; the fuzz engine and target interface are being implemented on this branch.
 
 Other configurations:
 
@@ -122,7 +122,7 @@ src/<entry>/
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
 
-Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). `lib/fuzz.cc` is an ordinary translation unit holding the in-progress `--fuzz` engine (weak `main`, `ZX_FUZZ_SECS` loop, per-iteration watchdog, sanitizer-coverage callbacks). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
+Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). `lib/fuzz.cc` is an ordinary translation unit holding the in-progress fuzz engine (weak `main`, `ZX_FUZZ_SECS` loop, per-iteration watchdog, sanitizer-coverage callbacks); it is compiled and archived in every build, and its weak `main` is only used by executables that do not define their own. Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
 ## Runtime model
 
@@ -132,7 +132,7 @@ Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_se
   - If `ZX_PARENT_PID` is present, parses it, sets `PR_SET_PDEATHSIG` to `SIGKILL`, and exits with `1` if `getppid()` no longer matches. A missing variable skips this setup; a malformed value asserts.
   - Under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
   - If `ZX_TEST` is present, requires it to be exactly `1` (otherwise prints a message and calls `panic_handler`), installs a `SIGVTALRM` handler without an alternate stack, and arms `ITIMER_VIRTUAL` for 0.5 s of user CPU time. This is how `zxbs` enforces the test time limit; fuzz targets and binaries do not receive `ZX_TEST`.
-- `--fuzz` builds link a weak `main` from `lib/fuzz.cc`; a fuzz target must not define its own. It reads `ZX_FUZZ_SECS` (0 exits immediately) and stops after that hint. It installs a 1 s user-CPU `ITIMER_VIRTUAL` heartbeat that panics with a trace if one fuzz iteration exceeds it. Sanitizer-coverage callbacks check `IN_TARGET` so coverage generated while constructing inputs can be excluded, but they do not record coverage yet.
+- Fuzz targets use the weak `main` from `lib/fuzz.cc` (every build compiles and archives it; a fuzz target must not define its own, while a test or binary's strong `main` wins). It prints a message and calls `panic()` unless `ZX_FUZZ` is exactly `1`, so a binary or test target that forgot `main` cannot silently start the fuzz loop. The engine reads `ZX_FUZZ_SECS` (0 exits immediately) and stops after that hint. It installs a 1 s user-CPU `ITIMER_VIRTUAL` heartbeat that panics with a trace if one fuzz iteration exceeds it. Sanitizer-coverage callbacks check `IN_TARGET` so coverage generated while constructing inputs can be excluded, but they do not record coverage yet.
 - `panic_handler` (`lib/panic.cc`) first disarms `ITIMER_VIRTUAL` so the test or fuzz watchdog cannot re-enter it, then prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, and exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
 - The only libc symbols provided are `memcpy`, `memset`, `memcmp`, `strlen`. `zxbs` runs the linker directly (`ld.lld` by default, selectable with `--linker`) with `-z defs`; if an optimization starts emitting another libc call (for example `memmove`), the link fails.
 
@@ -184,7 +184,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 - Vector types live in `zx:vec` (`v128_*`, `v256_*`, `v512_*` `vector_size` typedefs).
 - For AVX2 and below, prefer clang builtins (`__builtin_ia32_*`, `__builtin_elementwise_*`) and vector operators. To translate an `immintrin.h` intrinsic, read the corresponding header in llvm-project and inline what it does; do not build an immintrin wrapper layer.
 - For AVX-512, prefer inline asm; clang's builtins produce worse code.
-- Standalone assembly belongs in `asm/*.s`: plain assembly, no preprocessor, no module imports, but it receives the build definitions (`ZX_DEV`, `ZX_DEBUG_INFO`, `ZX_FUZZ`). Symbols called from C++ are declared `extern "C"` in the owning module (for example `zx_spawn_thread_`). End every file with `.section .note.GNU-stack,"",@progbits` and keep the `#`-comment style plus `.type`/`.size` directives.
+- Standalone assembly belongs in `asm/*.s`: plain assembly, no preprocessor, no module imports, but it receives the build definitions (`ZX_DEV` and `ZX_DEBUG_INFO`); `--fuzz` adds no assembly flags. Symbols called from C++ are declared `extern "C"` in the owning module (for example `zx_spawn_thread_`). End every file with `.section .note.GNU-stack,"",@progbits` and keep the `#`-comment style plus `.type`/`.size` directives.
 
 ## Tests
 
@@ -201,11 +201,11 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 
 - The fuzz engine and target interface are in progress on this branch: `zx:fuzz` declares the target contract and `lib/fuzz.cc` holds the engine scaffold. Input allocation, calling the target hooks, coverage collection and mutation, crash-input persistence, and state save/restore are not implemented yet.
 - zxbs supports fuzz targets as `.cc` files under `<entry>/fuzz/`. There are none in this repository today.
-- A fuzz target defines `fuzz::target_setup`, `fuzz::target_make_input` and `fuzz::target`, and must not define `main`: `lib/fuzz.cc` supplies the weak `main` in `--fuzz` builds. Input construction is meant to stay outside the coverage signal; only `target` should run with `IN_TARGET` set. The target reads knobs with `fuzz::Input::next(limit)` (a value in `[0, limit)`, `limit > 0`); one input is bounded by `INPUT_SIZE_`. Fuzz targets must not spawn threads: the engine keeps `IN_TARGET`/`INPUT_` as plain globals because coverage callbacks run on the target thread.
+- A fuzz target defines `fuzz::target_setup`, `fuzz::target_make_input` and `fuzz::target`, and must not define `main`: `lib/fuzz.cc` supplies the weak `main` and is compiled in every build, so fuzz targets also link in normal builds (they are only run by `--fuzz`). Input construction is meant to stay outside the coverage signal; only `target` should run with `IN_TARGET` set. The target reads knobs with `fuzz::Input::next(limit)` (a value in `[0, limit)`, `limit > 0`); one input is bounded by `INPUT_SIZE_`. Fuzz targets must not spawn threads: the engine keeps `IN_TARGET`/`INPUT_` as plain globals because coverage callbacks run on the target thread.
 - Fuzz executables are built by `build`, `test`, and `run`, but only executed by `test` with `--fuzz`. Fuzz runs are never cached.
-- `--fuzz` is a separate build configuration: it passes `-DZX_FUZZ` to C++ and assembly compilation and enables clang sanitizer coverage for C++ sources (`trace-pc-guard`, `trace-cmp`, `trace-div`, `indirect-calls`, `stack-depth` with a stack-depth callback minimum of 16). Code under `#ifdef ZX_FUZZ`, including all of `lib/fuzz.cc`, is only compiled by `--fuzz` builds.
+- `--fuzz` is a separate build configuration that only enables clang sanitizer coverage for C++ sources (`trace-pc-guard`, `trace-cmp`, `trace-div`, `indirect-calls`, `stack-depth` with a stack-depth callback minimum of 16); it defines no macro and adds no assembly flags. There is no `ZX_FUZZ` compile-time macro: a fuzz run is distinguished at run time by the `ZX_FUZZ=1` environment variable.
 - The project has no compiler runtime, so `lib/fuzz.cc` provides the matching callbacks (`__sanitizer_cov_trace_pc_guard_init`, `__sanitizer_cov_trace_pc_guard`, `__sanitizer_cov_trace_cmp1/2/4/8`, `__sanitizer_cov_trace_const_cmp1/2/4/8`, `__sanitizer_cov_trace_switch`, `__sanitizer_cov_trace_div4/8`, `__sanitizer_cov_trace_pc_indir`, `__sanitizer_cov_stack_depth`); extend them when adding instrumentation kinds.
-- Each fuzz target receives `ZX_FUZZ_PATH` (a persistent per-target directory at `build/fuzz/<entry>/<target>`), `ZX_FUZZ_SECS` (a hint in seconds from `--fuzz-secs`, default 2, not enforced by `zxbs`), and `ZX_PARENT_PID`. It does not receive `ZX_TEST`, so the 0.5 s test timeout does not apply; the engine installs its own 1 s per-iteration watchdog.
+- Each fuzz target runs with `ZX_FUZZ=1`, `ZX_FUZZ_PATH` (a persistent per-target directory at `build/fuzz/<entry>/<target>`), `ZX_FUZZ_SECS` (a hint in seconds from `--fuzz-secs`, default 2, not enforced by `zxbs`), and `ZX_PARENT_PID`. It does not receive `ZX_TEST`, so the 0.5 s test timeout does not apply; the engine installs its own 1 s per-iteration watchdog.
 - `zxbs clean` deletes `build/fuzz`.
 
 ## How-tos
@@ -246,7 +246,7 @@ Before finishing, confirm:
 - `zxbs fmt` was run and the reflowed diff was reviewed.
 - `zxbs build` and `zxbs test` pass.
 - If `#ifdef ZX_DEV` or `#ifdef ZX_DEBUG_INFO` code changed, `zxbs --no-dev-mode --no-debug-info --opt-level=2 build` passes (and tests pass if behavior differs); the disabled configuration is not compiled by default.
-- If `#ifdef ZX_FUZZ` code changed (including `lib/fuzz.cc`) or a fuzz target was added (there are none today), `zxbs --fuzz build` links and `zxbs --fuzz test` passes; normal builds do not compile that code.
+- If the fuzz engine (`lib/fuzz.cc`, `zx:fuzz`) or a fuzz target changed (there are none today), `zxbs --fuzz build` links and `zxbs --fuzz test` passes; the engine is compiled in normal builds too, so `zxbs build` and `zxbs test` must still pass.
 - New or renamed module: root module updated, tests updated.
 - New syscall or ABI struct: layout `static_assert`s or a test cover the sizes/offsets, the status enum collects backtraces, and behavior is documented.
 - No `build/` edits, no git operations, no unrelated changes.

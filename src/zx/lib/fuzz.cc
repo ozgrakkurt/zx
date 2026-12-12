@@ -5,7 +5,7 @@ using namespace zx;
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
 // Set to true only while the fuzz target is executing.
-static bool IN_TARGET;
+static bool ENABLE_COVERAGE;
 
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
@@ -16,7 +16,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -25,7 +25,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -34,7 +34,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -43,7 +43,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -52,7 +52,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -61,7 +61,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -71,7 +71,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -81,7 +81,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -91,7 +91,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -100,7 +100,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -108,7 +108,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -116,7 +116,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -124,7 +124,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
 
-    if (!IN_TARGET) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 }
@@ -145,7 +145,7 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
                                      void *ucontext) {
     (void)info;
 
-    if (!TIMEOUT_HEARTBEAT) {
+    if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
         io::print_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
@@ -161,8 +161,6 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         i32 const signum_ = signum;
         panic_handler(&signum_, &panic_trace_params, nullptr);
     }
-
-    TIMEOUT_HEARTBEAT = false;
 }
 
 FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
@@ -195,8 +193,8 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
 FN_ATTR static int main_(i8_c const *const *envp) {
     // Not necessary since we expect the globals to start 0 initialized but do
     // it anyway.
-    IN_TARGET = false;
-    fuzz::INPUT_ = nullptr;
+    __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&fuzz::INPUT_, nullptr, __ATOMIC_RELEASE);
 
     // Setup config and resources for the fuzz loop:
 
@@ -269,7 +267,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                           TimeInfo::init(&err_bt, &time_info),
                       &err_bt);
 
-    TIMEOUT_HEARTBEAT = true;
+    __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
     setup_timeout(&err_bt);
 
     // Iterate the previous crashing inputs and run them one-by-one.
@@ -278,6 +276,8 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     // just do a basic run to check if running one of these crashes or hangs the
     // target again.
     for (u64 i = 0; i < crashing_inputs.len(); i++) {
+        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz::INPUT_SIZE_);
         fuzz::Input input = fuzz::Input::init_(input_bytes, limits, true);
@@ -286,29 +286,22 @@ FN_ATTR static int main_(i8_c const *const *envp) {
         fuzz::target(&err_bt, usr_ctx, usr_input);
     }
 
-    // set this so the panic_handler can save crashing input ifdef ZX_FUZZ
+    // Set this so the panic_handler can save crashing input
     assert(fuzz_input_bytes.len() == fuzz::INPUT_SIZE_);
-    fuzz::INPUT_ = fuzz_input_bytes.ptr();
+    __atomic_store_n(&fuzz::INPUT_, fuzz_input_bytes.ptr(), __ATOMIC_RELEASE);
 
     Timer timer = Timer::init(time_info);
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
-        // Set this to true on every fuzz iteration. The timeout sighandler runs
-        // every second and it will set it to false every time it runs. If
-        // sighandler sees that the value is already false before it sets it to
-        // false then it will panic because we overshot our Iiteration budget.
-        //
-        // This mechanism is used to make sure we are not infinite looping or
-        // something is taking an unexpected amount of time.
-        TIMEOUT_HEARTBEAT = true;
+        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 
         fuzz::Input input =
             fuzz::Input::init_(fuzz_input_bytes.as_const(), limits, false);
         void *const usr_input =
             fuzz::target_make_input(&err_bt, usr_ctx, &input);
-        IN_TARGET = true;
+        __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
         fuzz::target(&err_bt, usr_ctx, usr_input);
-        IN_TARGET = false;
+        __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
 
         // TODO: Read/Clear coverage and check how many knobs the fuzz target
         // used.
@@ -322,11 +315,31 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     return 0;
 }
 
+// The weak `main` below is only linked into an executable that does not define
+// its own `main`, which is only valid for fuzz targets. Verify the runtime
+// marker so a binary or test target that forgot its `main` fails loudly instead
+// of silently starting the fuzz loop.
+FN_ATTR static void check_fuzz_env_(i8_c const *const *envp) {
+    CString fuzz_str;
+    env::GetStatus const status = env::get_unsafe(
+        nullptr, envp, CString::init_unsafe("ZX_FUZZ").as_slice(), &fuzz_str);
+
+    if (env::GetStatus::Ok != status || fuzz_str.len() != 1 ||
+        fuzz_str.as_slice().read_unsafe(0) != (u8)'1') [[unlikely]] {
+        io::print_lossy("Expected $ZX_FUZZ=1 when running a fuzz target "
+                        "binary. Panicking.\n");
+        panic();
+    }
+}
+
 // We don't want this to be linked to the binary/test executables so we mark it
 // `weak`. We only want it to be linked to the fuzz executables so they
 // shouldn't provide a `main` implementation.
 __attribute__((weak)) int main(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argc;
     (void)argv;
+
+    check_fuzz_env_(envp);
+
     return main_(envp);
 }

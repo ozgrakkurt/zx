@@ -149,8 +149,7 @@ static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
 }
 
 static void setup_test_timeout_(i8_c **envp) {
-    // zxbs sets ZX_TEST only for regular test executables (fuzz targets use
-    // ZX_FUZZ instead), so the timeout is a no-op for binaries and fuzzing.
+    // ZX_TEST is expected to be defined when running test executables.
     CString value;
     env::GetStatus const status = env::get_unsafe(
         nullptr, envp, CString::init_unsafe("ZX_TEST").as_slice(), &value);

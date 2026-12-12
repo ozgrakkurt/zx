@@ -240,7 +240,7 @@ panic_handler(i32 const *_Nullable signum,
 
     // Clear timers so they don't fire while we are trying to execute the panic
     // handling logic here. The timer might be set because we are running with
-    // $ZX_TEST=1 (in start.cc) or -DZX_FUZZ (fuzz.cc)
+    // $ZX_TEST=1 (in start.cc) or $ZX_FUZZ=1 (fuzz.cc)
     sys::ITimerVal const zero_timer = {
         .it_interval = {.tv_sec = 0, .tv_usec = 0},
         .it_value = {.tv_sec = 0, .tv_usec = 0},
