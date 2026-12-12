@@ -16,7 +16,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -25,7 +25,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -34,7 +34,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -43,7 +43,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -52,7 +52,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -61,7 +61,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -71,7 +71,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -81,7 +81,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -91,7 +91,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -100,7 +100,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -108,7 +108,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -116,7 +116,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -124,7 +124,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
 
-    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
 }
@@ -145,7 +145,7 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
                                      void *ucontext) {
     (void)info;
 
-    if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
+    if (!TIMEOUT_HEARTBEAT) {
         io::print_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
@@ -161,6 +161,8 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         i32 const signum_ = signum;
         panic_handler(&signum_, &panic_trace_params, nullptr);
     }
+
+    TIMEOUT_HEARTBEAT = false;
 }
 
 FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
@@ -190,11 +192,14 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
         err_bt);
 }
 
+FN_ATTR static void barrier() { __asm__ volatile("" ::: "memory"); }
+
 FN_ATTR static int main_(i8_c const *const *envp) {
     // Not necessary since we expect the globals to start 0 initialized but do
     // it anyway.
-    __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&fuzz::INPUT_, nullptr, __ATOMIC_RELEASE);
+    ENABLE_COVERAGE = false;
+    fuzz::INPUT_ = nullptr;
+    barrier();
 
     // Setup config and resources for the fuzz loop:
 
@@ -267,7 +272,8 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                           TimeInfo::init(&err_bt, &time_info),
                       &err_bt);
 
-    __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+    TIMEOUT_HEARTBEAT = true;
+    barrier();
     setup_timeout(&err_bt);
 
     // Iterate the previous crashing inputs and run them one-by-one.
@@ -276,7 +282,8 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     // just do a basic run to check if running one of these crashes or hangs the
     // target again.
     for (u64 i = 0; i < crashing_inputs.len(); i++) {
-        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+        TIMEOUT_HEARTBEAT = true;
+        barrier();
 
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz::INPUT_SIZE_);
@@ -288,20 +295,26 @@ FN_ATTR static int main_(i8_c const *const *envp) {
 
     // Set this so the panic_handler can save crashing input
     assert(fuzz_input_bytes.len() == fuzz::INPUT_SIZE_);
-    __atomic_store_n(&fuzz::INPUT_, fuzz_input_bytes.ptr(), __ATOMIC_RELEASE);
+    fuzz::INPUT_ = fuzz_input_bytes.ptr();
+    barrier();
 
     Timer timer = Timer::init(time_info);
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
-        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+        TIMEOUT_HEARTBEAT = true;
+        barrier();
 
         fuzz::Input input =
             fuzz::Input::init_(fuzz_input_bytes.as_const(), limits, false);
         void *const usr_input =
             fuzz::target_make_input(&err_bt, usr_ctx, &input);
-        __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
+        barrier();
+        ENABLE_COVERAGE = true;
+        barrier();
         fuzz::target(&err_bt, usr_ctx, usr_input);
-        __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
+        barrier();
+        ENABLE_COVERAGE = false;
+        barrier();
 
         // TODO: Read/Clear coverage and check how many knobs the fuzz target
         // used.
