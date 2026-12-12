@@ -37,7 +37,7 @@ zxbs fmt                         # clang-format every .cc/.cppm (LLVM style, 4 s
 zxbs clean                       # delete build/out, build/cache, build/fuzz
 ```
 
-`build` and `test` take no arguments; there is no per-test or per-entry filter. To exercise a single test, run its built executable directly (it skips `ZX_TEST`/`ZX_PARENT_PID` handling when they are unset). Fuzz targets are only run by `zxbs --fuzz test`; `--fuzz-time=<seconds>` (requires `--fuzz`) sets the `ZX_FUZZ_TIME` hint, default 2, and does not enforce it. There are no fuzz targets in this repository today.
+`build` and `test` take no arguments; there is no per-test or per-entry filter. To exercise a single test, run its built executable directly (it skips `ZX_TEST`/`ZX_PARENT_PID` handling when they are unset). Fuzz targets are only run by `zxbs --fuzz test`; `--fuzz-secs=<seconds>` (requires `--fuzz`) sets the `ZX_FUZZ_SECS` hint, default 2, and does not enforce it. There are no fuzz targets in this repository today; the fuzz engine and target interface are being implemented on this branch.
 
 Other configurations:
 
@@ -96,6 +96,7 @@ src/<entry>/
 | `zx:slice` | `Slice<T>`, `SliceMut<T>`, `CString`; checked operations return `*Status` enums, `_unsafe` variants skip checks, mem* helpers. |
 | `zx:vec` | `v128_*`, `v256_*`, `v512_*` clang vector typedefs. |
 | `zx:fmt` | `Fmt`: non-allocating formatter into a byte slice, `bool*` overflow flag. |
+| `zx:fuzz` | Fuzz target interface (in progress): `fuzz::Input` knob/limit pairs and `next`, the `target_setup`/`target_make_input`/`target` hooks, and `INPUT_SIZE_`/`INPUT_` engine globals. |
 | `zx:libc` | Freestanding `memcpy`, `memset`, `memcmp`, `strlen`, all `__attribute__((no_builtin))`. |
 | `zx:cursor` | `Cursor` (read) and `WriteCursor` (write) over byte buffers. |
 | `zx:list` | Fixed-capacity `List<T>` (push/pop) over a preallocated slice. |
@@ -121,7 +122,7 @@ src/<entry>/
 | `zx:elf` | Minimal ELF parser for the running executable. |
 | `zx:elf_debug_line` | DWARF `.debug_line` parser used to map addresses to `file:line`. |
 
-Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims); `lib/fuzz.cc` provides the sanitizer-coverage callback stubs needed by `--fuzz` builds. Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
+Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_setup_`), `lib/thread.cc` (`zx_setup_thread_`), and `lib/libc.cc` (ABI shims). `lib/fuzz.cc` is an ordinary translation unit holding the in-progress `--fuzz` engine (weak `main`, `ZX_FUZZ_SECS` loop, per-iteration watchdog, sanitizer-coverage callbacks). Assembly: `asm/start.s` (`_start`) and `asm/thread.s` (`zx_spawn_thread_`).
 
 ## Runtime model
 
@@ -131,7 +132,8 @@ Out-of-line implementations live in `lib/panic.cc`, `lib/start.cc` (`zx_start_se
   - If `ZX_PARENT_PID` is present, parses it, sets `PR_SET_PDEATHSIG` to `SIGKILL`, and exits with `1` if `getppid()` no longer matches. A missing variable skips this setup; a malformed value asserts.
   - Under `ZX_DEBUG_INFO`, installs handlers for `SIGSEGV`/`SIGBUS`/`SIGILL`/`SIGFPE` on a dedicated signal stack. Those handlers enter `panic_handler`.
   - If `ZX_TEST` is present, requires it to be exactly `1` (otherwise prints a message and calls `panic_handler`), installs a `SIGVTALRM` handler without an alternate stack, and arms `ITIMER_VIRTUAL` for 0.5 s of user CPU time. This is how `zxbs` enforces the test time limit; fuzz targets and binaries do not receive `ZX_TEST`.
-- `panic_handler` (`lib/panic.cc`) prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, then exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
+- `--fuzz` builds link a weak `main` from `lib/fuzz.cc`; a fuzz target must not define its own. It reads `ZX_FUZZ_SECS` (0 exits immediately) and stops after that hint. It installs a 1 s user-CPU `ITIMER_VIRTUAL` heartbeat that panics with a trace if one fuzz iteration exceeds it. Sanitizer-coverage callbacks check `IN_TARGET` so coverage generated while constructing inputs can be excluded, but they do not record coverage yet.
+- `panic_handler` (`lib/panic.cc`) first disarms `ITIMER_VIRTUAL` so the test or fuzz watchdog cannot re-enter it, then prints error and panic traces by parsing the executable's own ELF plus DWARF line tables, and exits via `exit_group(1)` or `128 + signum` (`ZX_DEBUG_INFO` only; without it, it prints a message and exits).
 - The only libc symbols provided are `memcpy`, `memset`, `memcmp`, `strlen`. `zxbs` runs the linker directly (`ld.lld` by default, selectable with `--linker`) with `-z defs`; if an optimization starts emitting another libc call (for example `memmove`), the link fails.
 
 ## Language and style rules
@@ -173,7 +175,7 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 ## Concurrency and signals
 
 - Threads are raw `clone(2)` via `thread::spawn`. The thread function type is `noreturn`: a thread must run until process exit. There is no TLS, so no `thread_local`, no libc state.
-- Under `ZX_DEBUG_INFO`, every thread installs its own alternate signal stack in `zx_setup_thread_`. Signal handlers must avoid any path that can panic or assert; the panic handlers collect a trace and enter `panic_handler`, and the `ZX_TEST` timeout handler prints its message and calls `panic_handler` directly.
+- Under `ZX_DEBUG_INFO`, every thread installs its own alternate signal stack in `zx_setup_thread_`. Signal handlers must avoid any path that can panic or assert; the panic handlers collect a trace and enter `panic_handler`, and the `ZX_TEST` timeout handler and the `--fuzz` per-iteration watchdog print their message and call `panic_handler` with a trace from the interrupted context.
 - `panic_handler` admits exactly one thread through an atomic guard. A re-entrant panic from the same thread force-exits the process; a panic from another thread warns and exits that thread. Keep panic handling single-owner and non-recursive.
 - The library has no mutex/condition-variable primitives; use `__atomic_*` builtins when coordination is needed.
 
@@ -197,11 +199,13 @@ Allowed: structs, methods, templates, `constexpr`, designated initializers, `enu
 
 ## Fuzz targets
 
+- The fuzz engine and target interface are in progress on this branch: `zx:fuzz` declares the target contract and `lib/fuzz.cc` holds the engine scaffold. Input allocation, calling the target hooks, coverage collection and mutation, crash-input persistence, and state save/restore are not implemented yet.
 - zxbs supports fuzz targets as `.cc` files under `<entry>/fuzz/`. There are none in this repository today.
+- A fuzz target defines `fuzz::target_setup`, `fuzz::target_make_input` and `fuzz::target`, and must not define `main`: `lib/fuzz.cc` supplies the weak `main` in `--fuzz` builds. Input construction is meant to stay outside the coverage signal; only `target` should run with `IN_TARGET` set. The target reads knobs with `fuzz::Input::next(limit)` (a value in `[0, limit)`, `limit > 0`); one input is bounded by `INPUT_SIZE_`.
 - Fuzz executables are built by `build`, `test`, and `run`, but only executed by `test` with `--fuzz`. Fuzz runs are never cached.
 - `--fuzz` is a separate build configuration: it passes `-DZX_FUZZ` to C++ and assembly compilation and enables clang sanitizer coverage for C++ sources (`trace-pc-guard`, `trace-cmp`, `trace-div`, `indirect-calls`, `stack-depth` with a stack-depth callback minimum of 16). Code under `#ifdef ZX_FUZZ`, including all of `lib/fuzz.cc`, is only compiled by `--fuzz` builds.
 - The project has no compiler runtime, so `lib/fuzz.cc` provides the matching callbacks (`__sanitizer_cov_trace_pc_guard_init`, `__sanitizer_cov_trace_pc_guard`, `__sanitizer_cov_trace_cmp1/2/4/8`, `__sanitizer_cov_trace_const_cmp1/2/4/8`, `__sanitizer_cov_trace_switch`, `__sanitizer_cov_trace_div4/8`, `__sanitizer_cov_trace_pc_indir`, `__sanitizer_cov_stack_depth`); extend them when adding instrumentation kinds.
-- Each fuzz target receives `ZX_FUZZ_PATH` (a persistent per-target directory at `build/fuzz/<entry>/<target>`), `ZX_FUZZ_TIME` (a hint in seconds, default 2, not enforced by `zxbs`), and `ZX_PARENT_PID`. It does not receive `ZX_TEST`, so the 0.5 s test timeout does not apply.
+- Each fuzz target receives `ZX_FUZZ_PATH` (a persistent per-target directory at `build/fuzz/<entry>/<target>`), `ZX_FUZZ_SECS` (a hint in seconds from `--fuzz-secs`, default 2, not enforced by `zxbs`), and `ZX_PARENT_PID`. It does not receive `ZX_TEST`, so the 0.5 s test timeout does not apply; the engine installs its own 1 s per-iteration watchdog.
 - `zxbs clean` deletes `build/fuzz`.
 
 ## How-tos
