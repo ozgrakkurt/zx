@@ -90,6 +90,7 @@ constexpr i32 AT_EMPTY_PATH = 0x1000;
 constexpr i32 AT_REMOVEDIR = 0x200;
 constexpr i32 AT_NO_AUTOMOUNT = 0x800;
 constexpr i32 AT_SYMLINK_NOFOLLOW = 0x100;
+constexpr i32 AT_SYMLINK_FOLLOW = 0x400;
 constexpr i32 AT_STATX_SYNC_AS_STAT = 0x0000;
 constexpr i32 AT_STATX_FORCE_SYNC = 0x2000;
 constexpr i32 AT_STATX_DONT_SYNC = 0x4000;
@@ -270,6 +271,7 @@ constexpr u64 NR_SETITIMER = 38;
 constexpr u64 NR_EXIT_GROUP = 231;
 constexpr u64 NR_EXIT = 60;
 constexpr u64 NR_UNLINKAT = 263;
+constexpr u64 NR_LINKAT = 265;
 constexpr u64 NR_PREAD64 = 17;
 constexpr u64 NR_PWRITE64 = 18;
 constexpr u64 NR_LSEEK = 8;
@@ -1372,6 +1374,124 @@ inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
     }
 
     return UnlinkAtStatus::Ok;
+}
+
+enum class [[nodiscard]] LinkAtStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EAcces,
+    EDQuot,
+    EExist,
+    EFault,
+    EIo,
+    ELoop,
+    EMLink,
+    ENameTooLong,
+    ENoEnt,
+    ENoMem,
+    ENoSpC,
+    ENotDir,
+    EPerm,
+    ERoFs,
+    EXDev,
+    EBadF,
+    EInval,
+};
+
+// linkat(2): create a hard link from `oldpath` to `newpath`. `oldpath` is
+// interpreted relative to `olddirfd` and `newpath` relative to `newdirfd`
+// (both may be AT_FDCWD). `flags` may be 0, AT_EMPTY_PATH or
+// AT_SYMLINK_FOLLOW.
+inline LinkAtStatus link_at(Backtrace *_Nullable err_bt, u8 const *oldpath,
+                            i32 olddirfd, u8 const *newpath, i32 newdirfd,
+                            i32 flags) {
+    if (oldpath == nullptr || newpath == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LinkAtStatus::Nullptr;
+    }
+
+    u64 const res = syscall5(NR_LINKAT, (u64)olddirfd, (u64)oldpath,
+                             (u64)newdirfd, (u64)newpath, (u64)flags);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EACCES: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EAcces;
+        }
+        case EDQUOT: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EDQuot;
+        }
+        case EEXIST: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EExist;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EFault;
+        }
+        case EIO: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EIo;
+        }
+        case ELOOP: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ELoop;
+        }
+        case EMLINK: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EMLink;
+        }
+        case ENAMETOOLONG: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ENameTooLong;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ENoEnt;
+        }
+        case ENOMEM: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ENoMem;
+        }
+        case ENOSPC: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ENoSpC;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ENotDir;
+        }
+        case EPERM: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EPerm;
+        }
+        case EROFS: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::ERoFs;
+        }
+        case EXDEV: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EXDev;
+        }
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EBadF;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::EInval;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return LinkAtStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    return LinkAtStatus::Ok;
 }
 
 enum class [[nodiscard]] PReadStatus : u8_c {

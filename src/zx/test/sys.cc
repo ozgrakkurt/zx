@@ -2,9 +2,9 @@ import zx;
 
 using namespace zx;
 
-static i32 open_temporary_file(Backtrace *err_bt) {
-    u8 fmt_buf[64];
-    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
+// Writes a unique "/tmp/<uuid>" NUL-terminated path into `buf`.
+static void make_tmp_path(u8 *buf, u64 buf_len, Backtrace *err_bt) {
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
 
     bool fmt_overflow = false;
 
@@ -28,6 +28,12 @@ static i32 open_temporary_file(Backtrace *err_bt) {
     u8 const *path = fmt.written().ptr();
     u64 const path_len = __builtin_strlen((char const *)path);
     assert(sub_unsafe_u64(fmt.written().len(), 1) == path_len);
+}
+
+static i32 open_temporary_file(Backtrace *err_bt) {
+    u8 fmt_buf[64];
+    make_tmp_path(fmt_buf, sizeof(fmt_buf), err_bt);
+    u8 const *path = fmt_buf;
 
     i32 fd = -1;
     assert_with_trace(sys::OpenStatus::Ok ==
@@ -380,6 +386,128 @@ static void test_ioctl(Backtrace *err_bt) {
                       err_bt);
 }
 
+static void test_link_at(Backtrace *err_bt) {
+    u8 src_buf[64];
+    make_tmp_path(src_buf, sizeof(src_buf), err_bt);
+    u8 const *src = src_buf;
+
+    u8 link_buf[64];
+    make_tmp_path(link_buf, sizeof(link_buf), err_bt);
+    u8 const *link = link_buf;
+
+    // Create the source file and write some data to it.
+    i32 fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, src, sys::O_RDWR | sys::O_CREAT,
+                                    sys::S_IWUSR | sys::S_IRUSR, &fd),
+                      err_bt);
+    assert(fd != -1);
+
+    u8 data_buf[5] = {1, 2, 3, 4, 5};
+    Slice<u8> const data = Slice<u8>::init_unsafe(data_buf, sizeof(data_buf));
+
+    u64 n = 0;
+    assert_with_trace(sys::WriteStatus::Ok ==
+                          sys::write(err_bt, fd, data.ptr(), data.len(), &n),
+                      err_bt);
+    assert(n == data.len());
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    // A hard link makes both names refer to the same inode.
+    assert_with_trace(sys::LinkAtStatus::Ok == sys::link_at(err_bt, src,
+                                                            sys::AT_FDCWD, link,
+                                                            sys::AT_FDCWD, 0),
+                      err_bt);
+
+    i32 link_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, link, sys::O_RDONLY, 0, &link_fd),
+                      err_bt);
+    assert(link_fd != -1);
+
+    u8 out_buf[5];
+    SliceMut<u8> out = SliceMut<u8>::init_unsafe(out_buf, sizeof(out_buf));
+    n = 0;
+    assert_with_trace(sys::ReadStatus::Ok ==
+                          sys::read(err_bt, link_fd, out.ptr(), out.len(), &n),
+                      err_bt);
+    assert(n == data.len());
+    assert(__builtin_memcmp(out.ptr(), data.ptr(), data.len()) == 0);
+
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, link_fd),
+                      err_bt);
+
+    // Both names report two hard links to the same inode.
+    statx::StatX statx_src;
+    __builtin_memset(&statx_src, 0, sizeof(statx_src));
+    assert_with_trace(sys::StatXStatus::Ok ==
+                          sys::statx(err_bt, sys::AT_FDCWD, src, 0,
+                                     statx::STATX_NLINK, &statx_src),
+                      err_bt);
+    assert(statx_src.stx_nlink == 2);
+    assert((statx_src.stx_mask & statx::STATX_NLINK) != 0);
+
+    statx::StatX statx_link;
+    __builtin_memset(&statx_link, 0, sizeof(statx_link));
+    assert_with_trace(sys::StatXStatus::Ok ==
+                          sys::statx(err_bt, sys::AT_FDCWD, link, 0,
+                                     statx::STATX_NLINK, &statx_link),
+                      err_bt);
+    assert(statx_link.stx_nlink == 2);
+    assert(statx_link.stx_ino == statx_src.stx_ino);
+
+    // The new name already exists.
+    assert_with_trace(
+        sys::LinkAtStatus::EExist ==
+            sys::link_at(err_bt, src, sys::AT_FDCWD, link, sys::AT_FDCWD, 0),
+        err_bt);
+
+    // The source does not exist.
+    u8 missing_buf[64];
+    make_tmp_path(missing_buf, sizeof(missing_buf), err_bt);
+    u8 const *missing = missing_buf;
+    assert_with_trace(sys::LinkAtStatus::ENoEnt ==
+                          sys::link_at(err_bt, missing, sys::AT_FDCWD, link,
+                                       sys::AT_FDCWD, 0),
+                      err_bt);
+
+    // A directory cannot be linked. Linking /tmp (a directory) to a fresh
+    // name under /tmp keeps both on the same device, so the kernel rejects it
+    // with EPERM rather than EXDEV.
+    u8 dir_link_buf[64];
+    make_tmp_path(dir_link_buf, sizeof(dir_link_buf), err_bt);
+    u8 const *dir_link = dir_link_buf;
+    assert_with_trace(sys::LinkAtStatus::EPerm ==
+                          sys::link_at(err_bt, (u8 const *)"/tmp",
+                                       sys::AT_FDCWD, dir_link, sys::AT_FDCWD,
+                                       0),
+                      err_bt);
+
+    // An unknown flag is rejected; no AT_ flag defines bit 30.
+    constexpr i32 UNKNOWN_FLAG = 0x40000000;
+    assert_with_trace(sys::LinkAtStatus::EInval ==
+                          sys::link_at(err_bt, src, sys::AT_FDCWD, dir_link,
+                                       sys::AT_FDCWD, UNKNOWN_FLAG),
+                      err_bt);
+
+    // Null arguments are rejected before reaching the kernel.
+    assert_with_trace(sys::LinkAtStatus::Nullptr ==
+                          sys::link_at(err_bt, nullptr, sys::AT_FDCWD, link,
+                                       sys::AT_FDCWD, 0),
+                      err_bt);
+    assert_with_trace(
+        sys::LinkAtStatus::Nullptr ==
+            sys::link_at(err_bt, src, sys::AT_FDCWD, nullptr, sys::AT_FDCWD, 0),
+        err_bt);
+
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlink_at(err_bt, sys::AT_FDCWD, src, 0),
+                      err_bt);
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlink_at(err_bt, sys::AT_FDCWD, link, 0),
+                      err_bt);
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
@@ -388,4 +516,5 @@ int main() {
     test_getdents64(&err_bt);
     test_getrusage(&err_bt);
     test_ioctl(&err_bt);
+    test_link_at(&err_bt);
 }
