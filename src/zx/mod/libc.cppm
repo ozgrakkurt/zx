@@ -55,10 +55,10 @@ memcpy(void *__restrict dest, void const *__restrict src, u64_c count) {
 
     for (; offset < count; offset += 64__wbu) {
         __asm__ volatile(
-            "vmovups (%[input]), %%ymm31\n\t"
-            "vmovups 32(%[input]), %%ymm30\n\t"
-            "vmovups %%ymm31, (%[output])\n\t"
-            "vmovups %%ymm30, 32(%[output])\n\t"
+            "vmovdqu8 (%[input]), %%ymm31\n\t"
+            "vmovdqu8 32(%[input]), %%ymm30\n\t"
+            "vmovdqu8 %%ymm31, (%[output])\n\t"
+            "vmovdqu8 %%ymm30, 32(%[output])\n\t"
             :
             : [input] "r"(&input[offset]), [output] "r"(&output[offset])
             : "ymm31", "ymm30", "memory");
