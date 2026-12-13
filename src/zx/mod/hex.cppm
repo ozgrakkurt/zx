@@ -50,90 +50,90 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
     u8 const *in = input.ptr();
     u8 *out = &output.ptr()[initial_offset];
 
-    // We will shuffle this table using the input bytes which means the least
-    // significant 5bits of each byte will be used to index into the table. 5th
-    // bit won't matter because we repeat the pattern.
-    //
-    // This means we can do shuffle on input bytes directly and then shift right
-    // by 4bits and do another shuffle to get the output bytes.
+    // The 16 ASCII digits replicated to 32 bytes, so vpshufb can index it
+    // inside every 128-bit lane.
     v256_u8 const lut = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a',
                          'b', 'c', 'd', 'e', 'f', '0', '1', '2', '3', '4', '5',
                          '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 
-    u64 offs = count % 64;
-    if (offs > 0) {
-        u64_c const loadmask = __builtin_ia32_bzhi_di(U64_MAX, offs);
+    // vpermt2b reads two 32-byte tables and picks one byte per output lane;
+    // index bit 5 selects the table. Table 1 is the high-nibble digits, table 2
+    // the low-nibble digits, so a single instruction interleaves both halves of
+    // the output *and* places them in the order a 128-bit-lane-local unpack
+    // cannot produce. That matters because on this core every byte shuffle,
+    // permute and shift competes for one port that issues one 512-bit (or two
+    // 256-bit) operation per cycle; an unpack-based encoder needs two unpacks
+    // plus two lane-fix shuffles per 32 input bytes where these two permutes
+    // suffice.
+    v256_u8 const idx_lo = {0,  32, 1,  33, 2,  34, 3,  35, 4,  36, 5,
+                            37, 6,  38, 7,  39, 8,  40, 9,  41, 10, 42,
+                            11, 43, 12, 44, 13, 45, 14, 46, 15, 47};
+    v256_u8 const idx_hi = {16, 48, 17, 49, 18, 50, 19, 51, 20, 52, 21,
+                            53, 22, 54, 23, 55, 24, 56, 25, 57, 26, 58,
+                            27, 59, 28, 60, 29, 61, 30, 62, 31, 63};
 
-        u32_c const load0 = (u32_c)loadmask;
-        u32_c const load1 = (u32_c)(loadmask >> 32);
+    // vpshufb zeroes a lane when bit 7 of its index is set (vpermb instead
+    // ignores the upper index bits), so the nibbles have to be masked.
+    v256_u8 const mask_0f = {15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+                             15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+                             15, 15, 15, 15, 15, 15, 15, 15, 15, 15};
 
-        u64 const out_len = mul_unsafe_u64(offs, 2);
+    u8 const *in_ptr = in;
+    u8 *out_ptr = out;
+
+    u64 const rem = count % 32;
+    if (rem > 0) {
+        u32_c const load_mask = (u32_c)__builtin_ia32_bzhi_di(U64_MAX, rem);
+
+        u64 const out_len = mul_unsafe_u64(rem, 2);
 
         u32_c const store0 = (u32_c)__builtin_ia32_bzhi_di(U64_MAX, out_len);
         u32_c const store1 = (u32_c)__builtin_ia32_bzhi_di(
             U64_MAX, saturating_sub_u64(out_len, 32));
-        u32_c const store2 = (u32_c)__builtin_ia32_bzhi_di(
-            U64_MAX, saturating_sub_u64(out_len, 64));
-        u32_c const store3 = (u32_c)__builtin_ia32_bzhi_di(
-            U64_MAX, saturating_sub_u64(out_len, 96));
 
-        __asm__ volatile("vmovdqu8 (%[input]), %%ymm31 %{%[load0]%}%{z%}\n\t"
-                         "vmovdqu8 32(%[input]), %%ymm30 %{%[load1]%}%{z%}\n\t"
-                         "vpsrlw $4, %%ymm31, %%ymm29\n\t"
-                         "vpsrlw $4, %%ymm30, %%ymm28\n\t"
-                         "vpermb %[lut], %%ymm29, %%ymm27\n\t"
-                         "vpermb %[lut], %%ymm31, %%ymm26\n\t"
-                         "vpermb %[lut], %%ymm28, %%ymm25\n\t"
-                         "vpermb %[lut], %%ymm30, %%ymm24\n\t"
-                         "vpunpcklbw %%ymm26, %%ymm27, %%ymm23\n\t"
-                         "vpunpckhbw %%ymm26, %%ymm27, %%ymm22\n\t"
-                         "vpunpcklbw %%ymm24, %%ymm25, %%ymm21\n\t"
-                         "vpunpckhbw %%ymm24, %%ymm25, %%ymm20\n\t"
-                         "vshufi64x2 $0, %%ymm22, %%ymm23, %%ymm29\n\t"
-                         "vshufi64x2 $3, %%ymm22, %%ymm23, %%ymm28\n\t"
-                         "vshufi64x2 $0, %%ymm20, %%ymm21, %%ymm27\n\t"
-                         "vshufi64x2 $3, %%ymm20, %%ymm21, %%ymm26\n\t"
-                         "vmovdqu8 %%ymm29, (%[output]) %{%[store0]%}\n\t"
-                         "vmovdqu8 %%ymm28, 32(%[output]) %{%[store1]%}\n\t"
-                         "vmovdqu8 %%ymm27, 64(%[output]) %{%[store2]%}\n\t"
-                         "vmovdqu8 %%ymm26, 96(%[output]) %{%[store3]%}\n\t"
-                         :
-                         : [store0] "Yk"(store0), [store1] "Yk"(store1),
-                           [store2] "Yk"(store2), [store3] "Yk"(store3),
-                           [load0] "Yk"(load0), [load1] "Yk"(load1),
-                           [input] "r"(in), [output] "r"(out), [lut] "v"(lut)
-                         : "ymm31", "ymm30", "ymm29", "ymm28", "ymm27", "ymm26",
-                           "ymm25", "ymm24", "ymm23", "ymm22", "ymm21", "ymm20",
-                           "memory");
+        __asm__ volatile(
+            "vmovdqu8 (%[input]), %%ymm1 %{%[load_mask]%}%{z%}\n\t"
+            "vpsrlw $4, %%ymm1, %%ymm2\n\t"
+            "vpand %[mask], %%ymm1, %%ymm3\n\t"
+            "vpand %[mask], %%ymm2, %%ymm2\n\t"
+            "vmovdqa %%ymm2, %%ymm4\n\t"
+            "vpermt2b %%ymm3, %[idx_lo], %%ymm4\n\t"
+            "vpermt2b %%ymm3, %[idx_hi], %%ymm2\n\t"
+            "vpshufb %%ymm4, %[lut], %%ymm4\n\t"
+            "vpshufb %%ymm2, %[lut], %%ymm2\n\t"
+            "vmovdqu8 %%ymm4, (%[output]) %{%[store0]%}\n\t"
+            "vmovdqu8 %%ymm2, 32(%[output]) %{%[store1]%}\n\t"
+            :
+            : [store0] "Yk"(store0), [store1] "Yk"(store1),
+              [load_mask] "Yk"(load_mask), [input] "r"(in_ptr),
+              [output] "r"(out_ptr), [lut] "v"(lut), [idx_lo] "v"(idx_lo),
+              [idx_hi] "v"(idx_hi), [mask] "v"(mask_0f)
+            : "ymm1", "ymm2", "ymm3", "ymm4", "memory");
+
+        in_ptr = &in_ptr[rem];
+        out_ptr = &out_ptr[out_len];
     }
 
-    for (; offs < count; offs = add_unsafe_u64(offs, 64)) {
+    for (u64 blocks = sub_unsafe_u64(count, rem) / 32; blocks > 0; blocks--) {
         __asm__ volatile(
-            "vmovdqu8 (%[input]), %%ymm31\n\t"
-            "vmovdqu8 32(%[input]), %%ymm30\n\t"
-            "vpsrlw $4, %%ymm31, %%ymm29\n\t"
-            "vpsrlw $4, %%ymm30, %%ymm28\n\t"
-            "vpermb %[lut], %%ymm29, %%ymm27\n\t"
-            "vpermb %[lut], %%ymm31, %%ymm26\n\t"
-            "vpermb %[lut], %%ymm28, %%ymm25\n\t"
-            "vpermb %[lut], %%ymm30, %%ymm24\n\t"
-            "vpunpcklbw %%ymm26, %%ymm27, %%ymm23\n\t"
-            "vpunpckhbw %%ymm26, %%ymm27, %%ymm22\n\t"
-            "vpunpcklbw %%ymm24, %%ymm25, %%ymm21\n\t"
-            "vpunpckhbw %%ymm24, %%ymm25, %%ymm20\n\t"
-            "vshufi64x2 $0, %%ymm22, %%ymm23, %%ymm29\n\t"
-            "vshufi64x2 $3, %%ymm22, %%ymm23, %%ymm28\n\t"
-            "vshufi64x2 $0, %%ymm20, %%ymm21, %%ymm27\n\t"
-            "vshufi64x2 $3, %%ymm20, %%ymm21, %%ymm26\n\t"
-            "vmovdqu8 %%ymm29, (%[output])\n\t"
-            "vmovdqu8 %%ymm28, 32(%[output])\n\t"
-            "vmovdqu8 %%ymm27, 64(%[output])\n\t"
-            "vmovdqu8 %%ymm26, 96(%[output])\n\t"
+            "vmovdqu8 (%[input]), %%ymm1\n\t"
+            "vpsrlw $4, %%ymm1, %%ymm2\n\t"
+            "vpand %[mask], %%ymm1, %%ymm3\n\t"
+            "vpand %[mask], %%ymm2, %%ymm2\n\t"
+            "vmovdqa %%ymm2, %%ymm4\n\t"
+            "vpermt2b %%ymm3, %[idx_lo], %%ymm4\n\t"
+            "vpermt2b %%ymm3, %[idx_hi], %%ymm2\n\t"
+            "vpshufb %%ymm4, %[lut], %%ymm4\n\t"
+            "vpshufb %%ymm2, %[lut], %%ymm2\n\t"
+            "vmovdqu8 %%ymm4, (%[output])\n\t"
+            "vmovdqu8 %%ymm2, 32(%[output])\n\t"
             :
-            : [input] "r"(&in[offs]),
-              [output] "r"(&out[mul_unsafe_u64(offs, 2)]), [lut] "v"(lut)
-            : "ymm31", "ymm30", "ymm29", "ymm28", "ymm27", "ymm26", "ymm25",
-              "ymm24", "ymm23", "ymm22", "ymm21", "ymm20", "memory");
+            : [input] "r"(in_ptr), [output] "r"(out_ptr), [lut] "v"(lut),
+              [idx_lo] "v"(idx_lo), [idx_hi] "v"(idx_hi), [mask] "v"(mask_0f)
+            : "ymm1", "ymm2", "ymm3", "ymm4", "memory");
+
+        in_ptr = &in_ptr[32];
+        out_ptr = &out_ptr[64];
     }
 
     return EncodeStatus::Ok;
