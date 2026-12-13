@@ -330,10 +330,6 @@ inline ReadStatus read(Backtrace *_Nullable err_bt, i32 fd, u8 *buf, u64 count,
     u64 const res = syscall3(NR_READ, (u64)fd, (u64)buf, count);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
-        // The returned n_read count isn't supposed to be used on error case.
-        // Set to max value so the caller will do something unexpected if it
-        // tries to use this value on error case. Then we can hope to catch this
-        // in tests.
         *n_read = U64_MAX;
 
         // don't need to handle these separately since they are the same value.
@@ -1404,10 +1400,6 @@ inline PReadStatus pread(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
     u64 const res = syscall4(NR_PREAD64, (u64)fd, (u64)buf, count, (u64)offset);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
-        // The returned n_read count isn't supposed to be used on error case.
-        // Set to max value so the caller will do something unexpected if it
-        // tries to use this value on error case. Then we can hope to catch this
-        // in tests.
         *n_read = U64_MAX;
 
         // don't need to handle these separately since they are the same value.
@@ -2144,10 +2136,31 @@ constexpr u8 DT_LNK = 10;
 constexpr u8 DT_SOCK = 12;
 constexpr u8 DT_WHT = 14;
 
+extern "C" struct LinuxDirent64Header {
+    u64 d_ino;
+    i64 d_off;
+    u16 d_reclen;
+    u8 d_type;
+    // d_name is a null terminated string that comes directly after the fixed
+    // header.
+    //
+    // Header can be read by doing memcpy(&my_header, ptr, 19);
+    // Pay attention that sizeof(LinuxDirent64Header) != 19 because there is
+    // padding.
+    //
+    // d_name can be read by doing strlen from the end of the header (position
+    // 19) and using Slice::init(&ptr[19], strlen(&ptr[19]));
+    //
+    // The next header is located at <start_position_of_this_header> + d_reclen
+};
+constexpr u64 LINUX_DIRENT64_HEADER_SIZE = 19;
+static_assert(alignof(LinuxDirent64Header) == 8);
+
 enum class [[nodiscard]] GetDents64Status : u8_c {
     Ok = 0,
     Nullptr,
     UnexpectedErr,
+    UnalignedBuf,
     EBadF,
     EFault,
     EInval,
@@ -2156,13 +2169,20 @@ enum class [[nodiscard]] GetDents64Status : u8_c {
 };
 
 inline GetDents64Status getdents64(Backtrace *_Nullable err_bt, i32 fd, u8 *buf,
-                                   u32 count, u64 *n_read) {
+                                   u64 count, u64 *n_read) {
     if (buf == nullptr || n_read == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return GetDents64Status::Nullptr;
     }
 
-    u64 const res = syscall3(NR_GETDENTS64, (u64)fd, (u64)buf, (u64)count);
+    if (!__builtin_is_aligned(buf, alignof(LinuxDirent64Header))) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return GetDents64Status::UnalignedBuf;
+    }
+
+    count = min_u64(count, I32_MAX);
+
+    u64 const res = syscall3(NR_GETDENTS64, (u64)fd, (u64)buf, count);
     u64 const errno = errno_(res);
     if (errno != SUCCESS) [[unlikely]] {
         *n_read = U64_MAX;
