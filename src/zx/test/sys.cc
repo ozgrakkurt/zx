@@ -43,6 +43,31 @@ static i32 open_temporary_file(Backtrace *err_bt) {
     return fd;
 }
 
+// Length of the NUL-terminated name within `max_len` bytes, or U64_MAX when the
+// record does not contain a terminator.
+static u64 dirent_name_len(u8 const *name, u64 max_len) {
+    for (u64 i = 0; i < max_len; ++i) {
+        if (name[i] == 0) {
+            return i;
+        }
+    }
+    return U64_MAX;
+}
+
+static bool dirent_name_equals(u8 const *name, u64 name_len,
+                               char const *expected) {
+    u64 const expected_len = (u64)__builtin_strlen(expected);
+    if (name_len != expected_len) {
+        return false;
+    }
+    for (u64 i = 0; i < name_len; ++i) {
+        if (name[i] != (u8)expected[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void test_mmap(Backtrace *err_bt) {
     i32 const fd = open_temporary_file(err_bt);
 
@@ -171,6 +196,131 @@ static void test_file(Backtrace *err_bt) {
     assert(out.memcmp_unsafe(data) == 0);
 }
 
+static void test_getdents64(Backtrace *err_bt) {
+    // The wrapper requires alignof(LinuxDirent64Header) so records can be cast
+    // in place; a plain u8 array is only byte aligned.
+    constexpr u64 BUF_LEN = 4096;
+    alignas(alignof(sys::LinuxDirent64Header)) u8 buf[BUF_LEN];
+    u64 n = 0;
+
+    // A regular file is not a directory.
+    i32 const file_fd = open_temporary_file(err_bt);
+    n = 0;
+    assert_with_trace(sys::GetDents64Status::ENotDir ==
+                          sys::getdents64(err_bt, file_fd, buf, BUF_LEN, &n),
+                      err_bt);
+    assert(n == U64_MAX);
+
+    // A closed file descriptor is rejected.
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, file_fd),
+                      err_bt);
+    n = 0;
+    assert_with_trace(sys::GetDents64Status::EBadF ==
+                          sys::getdents64(err_bt, file_fd, buf, BUF_LEN, &n),
+                      err_bt);
+    assert(n == U64_MAX);
+
+    // Null arguments are rejected before reaching the kernel.
+    assert_with_trace(sys::GetDents64Status::Nullptr ==
+                          sys::getdents64(err_bt, -1, nullptr, BUF_LEN, &n),
+                      err_bt);
+    assert_with_trace(sys::GetDents64Status::Nullptr ==
+                          sys::getdents64(err_bt, -1, buf, BUF_LEN, nullptr),
+                      err_bt);
+
+    // An unaligned buffer cannot be cast to the header type.
+    assert_with_trace(sys::GetDents64Status::UnalignedBuf ==
+                          sys::getdents64(err_bt, -1, buf + 1, BUF_LEN - 1, &n),
+                      err_bt);
+
+    i32 dir_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, (u8 const *)".",
+                                    sys::O_RDONLY | sys::O_DIRECTORY, 0,
+                                    &dir_fd),
+                      err_bt);
+
+    // A count smaller than the smallest possible record (24 bytes) makes the
+    // kernel return EINVAL. Use a separate descriptor: a failing getdents64 is
+    // not guaranteed to leave the directory position untouched.
+    i32 small_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, (u8 const *)".",
+                                    sys::O_RDONLY | sys::O_DIRECTORY, 0,
+                                    &small_fd),
+                      err_bt);
+    n = 0;
+    assert_with_trace(sys::GetDents64Status::EInval ==
+                          sys::getdents64(err_bt, small_fd, buf, 8, &n),
+                      err_bt);
+    assert(n == U64_MAX);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, small_fd),
+                      err_bt);
+
+    // d_name starts right after the fixed 19-byte header even though sizeof()
+    // reports 24 because of tail padding; d_reclen skips to the next record.
+    constexpr u64 NAME_OFFSET =
+        (u64) __builtin_offsetof(sys::LinuxDirent64Header, d_type) + 1;
+    static_assert(NAME_OFFSET == 19);
+    static_assert(NAME_OFFSET == sys::LINUX_DIRENT64_HEADER_SIZE);
+
+    bool saw_dot = false;
+    bool saw_dotdot = false;
+    bool reached_eof = false;
+
+    // The test runs from the repository root, a normal directory where "."
+    // and ".." are always returned. Cap the scan so a broken kernel cannot
+    // hang the test.
+    for (u64 iter = 0; iter < 1024; ++iter) {
+        n = 0;
+        assert_with_trace(sys::GetDents64Status::Ok ==
+                              sys::getdents64(err_bt, dir_fd, buf, BUF_LEN, &n),
+                          err_bt);
+        assert(n <= BUF_LEN);
+        assert(n % 8 == 0);
+
+        u64 off = 0;
+        while (off < n) {
+            sys::LinuxDirent64Header const *header =
+                (sys::LinuxDirent64Header const *)(buf + off);
+            u64 const reclen = (u64)header->d_reclen;
+
+            // Smallest record: the 19-byte header, a one byte name and its
+            // NUL, rounded up to 8 bytes.
+            assert(reclen >= 24);
+            assert(reclen % 8 == 0);
+            assert(reclen <= n - off);
+
+            u64 const name_max = reclen - NAME_OFFSET;
+            u8 const *name = buf + off + NAME_OFFSET;
+            u64 const name_len = dirent_name_len(name, name_max);
+            assert(name_len != U64_MAX);
+
+            if (dirent_name_equals(name, name_len, ".")) {
+                saw_dot = true;
+            } else if (dirent_name_equals(name, name_len, "..")) {
+                saw_dotdot = true;
+            }
+
+            off += reclen;
+        }
+
+        assert(off == n);
+
+        if (n == 0) {
+            reached_eof = true;
+            break;
+        }
+    }
+
+    assert(reached_eof);
+    assert(saw_dot);
+    assert(saw_dotdot);
+
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
+                      err_bt);
+}
+
 static void test_getrusage(Backtrace *err_bt) {
     sys::RUsage usage;
     assert_with_trace(sys::GetRUsageStatus::Ok ==
@@ -235,6 +385,7 @@ int main() {
 
     test_mmap(&err_bt);
     test_file(&err_bt);
+    test_getdents64(&err_bt);
     test_getrusage(&err_bt);
     test_ioctl(&err_bt);
 }
