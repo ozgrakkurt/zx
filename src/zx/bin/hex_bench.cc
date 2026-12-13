@@ -194,6 +194,35 @@ void verify(Backtrace *err_bt, Slice<u8> in, SliceMut<u8> out,
                out.slice_unsafe(0, offset).as_const()) == 0);
 }
 
+// Decodes the same text into the same output `iters` times and returns the
+// elapsed nanoseconds.
+u64 measure_decode(Backtrace *err_bt, Timer *timer, Slice<u8> in,
+                   SliceMut<u8> out, u64 iters) {
+    (void)timer->lap();
+
+    hex::DecodeStatus status = hex::DecodeStatus::Ok;
+    for (u64 i = 0; i < iters; i++) {
+        u64 offset = 0;
+        status = hex::decode(err_bt, in, out, &offset);
+    }
+
+    u64 const ns = timer->lap();
+    assert_with_trace(status == hex::DecodeStatus::Ok, err_bt);
+    return ns;
+}
+
+void verify_decode(Backtrace *err_bt, Slice<u8> text, Slice<u8> expected,
+                   SliceMut<u8> out) {
+    u64 offset = 0;
+    assert_with_trace(hex::DecodeStatus::Ok ==
+                          hex::decode(err_bt, text, out, &offset),
+                      err_bt);
+    assert(offset == expected.len());
+    assert(out.slice_unsafe(0, expected.len())
+               .as_const()
+               .memcmp_unsafe(expected) == 0);
+}
+
 } // namespace
 
 int main(void) {
@@ -209,6 +238,8 @@ int main(void) {
     u8 *input_mem = nullptr;
     u8 *output_mem = nullptr;
     u8 *scratch_mem = nullptr;
+    u8 *text_mem = nullptr;
+    u8 *decoded_mem = nullptr;
 
     u64 const input_len = MAX_INPUT + SLACK;
     u64 const output_len = mul_unsafe_u64(MAX_INPUT, 2) + SLACK;
@@ -233,12 +264,39 @@ int main(void) {
                                     0, &scratch_mem),
                       err_btp);
 
+    u64 const text_len = mul_unsafe_u64(MAX_INPUT, 2) + SLACK;
+    u64 const decoded_len = MAX_INPUT + SLACK;
+
+    assert_with_trace(sys::MMapStatus::Ok ==
+                          sys::mmap(err_btp, nullptr, text_len,
+                                    sys::PROT_READ | sys::PROT_WRITE,
+                                    sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1,
+                                    0, &text_mem),
+                      err_btp);
+    assert_with_trace(sys::MMapStatus::Ok ==
+                          sys::mmap(err_btp, nullptr, decoded_len,
+                                    sys::PROT_READ | sys::PROT_WRITE,
+                                    sys::MAP_PRIVATE | sys::MAP_ANONYMOUS, -1,
+                                    0, &decoded_mem),
+                      err_btp);
+
     SliceMut<u8> input = SliceMut<u8>::init_unsafe(input_mem, input_len);
     SliceMut<u8> output = SliceMut<u8>::init_unsafe(output_mem, output_len);
     SliceMut<u8> scratch = SliceMut<u8>::init_unsafe(scratch_mem, scratch_len);
+    SliceMut<u8> text = SliceMut<u8>::init_unsafe(text_mem, text_len);
+    SliceMut<u8> decoded = SliceMut<u8>::init_unsafe(decoded_mem, decoded_len);
 
     Xoshiro256 rand = Xoshiro256::init(0x68657862);
     rand.fill(input);
+
+    // The decode benchmark consumes the hex form of the whole input arena.
+    u64 arena_text_len = 0;
+    assert_with_trace(
+        hex::EncodeStatus::Ok ==
+            hex::encode(err_btp, input.slice_unsafe(0, MAX_INPUT).as_const(),
+                        text, &arena_text_len),
+        err_btp);
+    assert(arena_text_len == mul_unsafe_u64(MAX_INPUT, 2));
 
     u8 line_buf[256];
 
@@ -335,6 +393,56 @@ int main(void) {
             assert_with_trace(!fail, err_btp);
             print_line(err_btp, &fmt);
         }
+    }
+
+    {
+        Fmt fmt =
+            Fmt::init(SliceMut<u8>::init_unsafe(line_buf, sizeof(line_buf)));
+        bool fail = false;
+        fmt.push_cstr_unsafe("decode, hot cache\n", &fail);
+        assert_with_trace(!fail, err_btp);
+        print_line(err_btp, &fmt);
+    }
+
+    for (u64 s = 0; s < N_SIZE_CASES; s++) {
+        SizeCase const size_case = SIZE_CASES[s];
+        u64 const len = size_case.m_bytes;
+
+        Slice<u8> const expected = input.slice_unsafe(0, len).as_const();
+        Slice<u8> const hex_text =
+            text.slice_unsafe(0, mul_unsafe_u64(len, 2)).as_const();
+        SliceMut<u8> const out = decoded.slice_unsafe(0, len);
+
+        verify_decode(err_btp, hex_text, expected, out);
+
+        u64 const iters = iteration_count(len);
+        u64 const ns = measure_decode(err_btp, &timer, hex_text, out, iters);
+        u64 const bytes = mul_unsafe_u64(len, iters);
+
+        if (s == 0) {
+            Fmt fmt = Fmt::init(
+                SliceMut<u8>::init_unsafe(line_buf, sizeof(line_buf)));
+            push_header(err_btp, &fmt);
+        }
+
+        Fmt fmt =
+            Fmt::init(SliceMut<u8>::init_unsafe(line_buf, sizeof(line_buf)));
+        bool fail = false;
+        push_padded_str(&fmt, size_case.m_name, 8, &fail);
+        fmt.push_char(' ', &fail);
+        push_padded_u64(&fmt, 0, 3, &fail);
+        fmt.push_char(' ', &fail);
+        push_padded_u64(&fmt, 0, 4, &fail);
+        fmt.push_char(' ', &fail);
+        push_padded_u64(&fmt, iters, 9, &fail);
+        fmt.push_char(' ', &fail);
+        push_padded_fixed2(&fmt, gbps_x100(mul_unsafe_u64(bytes, 2), ns), 11,
+                           &fail);
+        fmt.push_char(' ', &fail);
+        push_padded_fixed2(&fmt, gbps_x100(bytes, ns), 12, &fail);
+        fmt.push_cstr_unsafe("\n", &fail);
+        assert_with_trace(!fail, err_btp);
+        print_line(err_btp, &fmt);
     }
 
     return 0;
