@@ -141,20 +141,6 @@ enum class [[nodiscard]] DecodeStatus : u8_c {
     InvalidInput,
 };
 
-// Value of an ASCII hex digit, or -1 when the byte is not one.
-inline i32 hex_nibble_(u8 byte) {
-    if (byte >= (u8)'0' && byte <= (u8)'9') {
-        return (i32)(byte - (u8)'0');
-    }
-
-    u8 const folded = (u8)(byte | (u8)0x20);
-    if (folded >= (u8)'a' && folded <= (u8)'f') {
-        return add_unsafe_i32((i32)(folded - (u8)'a'), 10);
-    }
-
-    return -1;
-}
-
 inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
                            SliceMut<u8> output, u64 *offset) {
     if (offset == nullptr) [[unlikely]] {
@@ -189,111 +175,124 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     }
     *offset = end_offs;
 
-    u8 const *in_ptr = input.ptr();
-    u8 *out_ptr = &output.ptr()[initial_offset];
+    u8 const *in = input.ptr();
+    u8 *out = &output.ptr()[initial_offset];
 
-    // Folding the case bit turns 'A'..'F' into 'a'..'f', so differencing a
-    // block against the '0' and 'a' bases moves both accepted ranges to zero:
-    // 0..9 for digits and 0..5 for letters.  Both differences are checked
-    // against their limit, the two results are OR-ed into the block's validity,
-    // validity is AND-ed across the input, and one movemask at the end decides.
-    // The same two differences also yield the nibble: the digit one is the
-    // value, the letter one needs ten added, so their minimum picks the right
-    // one.
-    v256_u8 const ascii_0 = {0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
-                             0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
-                             0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
-                             0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30};
-    v256_u8 const ascii_a = {0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61,
-                             0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61,
-                             0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61,
-                             0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61};
-    // x < 10 is spelled min(x, 9) == x: AVX2 has no unsigned byte compare, and
-    // this keeps the whole check in vector registers.
-    // '0'..'9' spans ten values, 'a'..'f' only six, so the two differences have
-    // different limits.  x < limit is spelled min(x, limit - 1) == x: AVX2 has
-    // no unsigned byte compare and this keeps the check in vector registers.
-    v256_u8 const digit_limit = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-                                 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-                                 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
-    v256_u8 const letter_limit = {5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-                                  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-                                  5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
-    v256_u8 const case_bit = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                              0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                              0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20,
-                              0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20};
-    v256_u8 const ten = {10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
-                         10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
-                         10, 10, 10, 10, 10, 10, 10, 10, 10, 10};
-    v256_u8 const pair_mul = {16, 1,  16, 1,  16, 1,  16, 1,  16, 1,  16,
-                              1,  16, 1,  16, 1,  16, 1,  16, 1,  16, 1,
-                              16, 1,  16, 1,  16, 1,  16, 1,  16, 1};
+    // vpermi2b at 512 bits indexes with the low six bits of each byte and bit 6
+    // to select one of two 64-byte tables, so the pair covers the whole 7-bit
+    // ASCII range with one entry per byte: the bytes below 0x40 live in
+    // `tab_lo`, the ones above in `tab_hi`, and every entry that is not a hex
+    // digit holds 0x80. A nibble never exceeds 0x0f, so the sign bit of the
+    // mapped byte is the invalid marker; bytes >= 0x80 alias into the tables
+    // through their low seven bits, so their own sign bits are collected too.
+    //
+    // The block is 64 characters but both memory sides stay 32 bytes wide: the
+    // two halves are merged into the zmm with vinserti64x4, which keeps every
+    // access at the width where unaligned accesses stay cheap.
+    v512_u8 const tab_lo = {
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+        0x07, 0x08, 0x09, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    };
+    v512_u8 const tab_hi = {
+        0x80, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    };
+    // vpmaddubsw multiplies adjacent byte pairs into words: 16 * high + low
+    // puts one output byte in the low half of every word, and vpmovwb drops the
+    // high halves.
+    v512_u8 const pair_mul = {16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1};
 
-    // 32 hex characters per block, decoded into 16 bytes.
-    u64_c const blocks = (u64_c)(count / 32);
-    if (blocks > 0) {
-        v256_u8 valid = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    u8 const *in_ptr = in;
+    u8 *out_ptr = out;
 
-        for (u64_c i = 0; i < blocks; i++) {
-            __asm__ volatile(
-                "vmovdqu8 (%[input]), %%ymm1\n\t"
-                // The two differences against the ASCII bases.
-                "vpsubb %[ascii_0], %%ymm1, %%ymm2\n\t"
-                "vpord %[case_bit], %%ymm1, %%ymm7\n\t"
-                "vpsubb %[ascii_a], %%ymm7, %%ymm3\n\t"
-                // x < 10 for each, then OR into the block's validity.
-                "vpminub %[digit_limit], %%ymm2, %%ymm4\n\t"
-                "vpcmpeqb %%ymm2, %%ymm4, %%ymm4\n\t"
-                "vpminub %[letter_limit], %%ymm3, %%ymm5\n\t"
-                "vpcmpeqb %%ymm3, %%ymm5, %%ymm5\n\t"
-                "vpor %%ymm5, %%ymm4, %%ymm4\n\t"
-                "vpand %%ymm4, %[valid], %[valid]\n\t"
-                // decode: the digit difference is the value, the letter
-                // difference plus ten is, so the minimum picks the nibble.
-                "vpaddb %[ten], %%ymm3, %%ymm5\n\t"
-                "vpminub %%ymm2, %%ymm5, %%ymm5\n\t"
-                "vpmaddubsw %[pair_mul], %%ymm5, %%ymm5\n\t"
-                "vpmovwb %%ymm5, %%xmm6\n\t"
-                "vmovdqu8 %%xmm6, (%[output])\n\t"
-                : [valid] "+v"(valid)
-                : [input] "r"(in_ptr), [output] "r"(out_ptr),
-                  [ascii_0] "v"(ascii_0), [ascii_a] "v"(ascii_a),
-                  [digit_limit] "v"(digit_limit),
-                  [letter_limit] "v"(letter_limit), [ten] "v"(ten),
-                  [pair_mul] "v"(pair_mul), [case_bit] "v"(case_bit)
-                : "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
-                  "memory");
+    // Whatever does not fill a whole block, with masked accesses on both sides.
+    u64 const rem = count % 64;
+    v512_u8 invalid = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-            in_ptr = &in_ptr[32];
-            out_ptr = &out_ptr[16];
-        }
+    if (rem > 0) {
+        u64_c const load0 =
+            (u64_c)__builtin_ia32_bzhi_di(U64_MAX, min_u64(rem, 32));
+        u64_c const load1 =
+            (u64_c)__builtin_ia32_bzhi_di(U64_MAX, saturating_sub_u64(rem, 32));
+        // Lanes past the end of the input are zero-filled, would map to the
+        // invalid marker, and are masked out of the collected sign bits here.
+        u64_c const lanes = load0 | (u64_c)(load1 << 32);
+        u64_c const store_mask =
+            (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem / 2);
 
-        u32_c valid_mask = 0;
-        __asm__ volatile("vpmovmskb %[valid], %[mask]"
-                         : [mask] "=r"(valid_mask)
-                         : [valid] "v"(valid));
+        __asm__ volatile(
+            "vmovdqu8 (%[input]), %%ymm1 %{%[load0]%}%{z%}\n\t"
+            "vmovdqu8 32(%[input]), %%ymm2 %{%[load1]%}%{z%}\n\t"
+            "vinserti64x4 $1, %%ymm2, %%zmm1, %%zmm1\n\t"
+            "vmovdqa64 %%zmm1, %%zmm3\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
+            "vporq %%zmm3, %%zmm1, %%zmm3\n\t"
+            "vmovdqu8 %%zmm3, %%zmm3 %{%[lanes]%}%{z%}\n\t"
+            "vporq %%zmm3, %[invalid], %[invalid]\n\t"
+            "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
+            "vpmovwb %%zmm1, %%ymm2\n\t"
+            "vmovdqu8 %%ymm2, (%[output]) %{%[store_mask]%}\n\t"
+            : [invalid] "+v"(invalid)
+            : [input] "r"(in_ptr), [output] "r"(out_ptr), [load0] "Yk"(load0),
+              [load1] "Yk"(load1), [store_mask] "Yk"(store_mask),
+              [lanes] "Yk"(lanes), [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
+              [pair_mul] "v"(pair_mul)
+            : "zmm1", "zmm3", "ymm2", "memory");
 
-        if (valid_mask != U32_MAX) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return DecodeStatus::InvalidInput;
-        }
+        in_ptr = &in_ptr[rem];
+        out_ptr = &out_ptr[rem / 2];
     }
 
-    // Fewer than 32 characters are left; they are decoded one pair at a time.
-    for (; in_ptr < &input.ptr()[count]; in_ptr = &in_ptr[2]) {
-        i32 const hi = hex_nibble_(in_ptr[0]);
-        i32 const lo = hex_nibble_(in_ptr[1]);
-        if (hi < 0 || lo < 0) [[unlikely]] {
+    // One 64-character block per iteration, decoded into 32 bytes.
+    for (u64 blocks = sub_unsafe_u64(count, rem) / 64; blocks > 0; blocks--) {
+        __asm__ volatile(
+            "vmovdqu (%[input]), %%ymm1\n\t"
+            "vinserti64x4 $1, 32(%[input]), %%zmm1, %%zmm1\n\t"
+            "vmovdqa64 %%zmm1, %%zmm3\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
+            "vporq %%zmm3, %%zmm1, %%zmm3\n\t"
+            "vporq %%zmm3, %[invalid], %[invalid]\n\t"
+            "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
+            "vpmovwb %%zmm1, %%ymm2\n\t"
+            "vmovdqu %%ymm2, (%[output])\n\t"
+            : [invalid] "+v"(invalid)
+            : [input] "r"(in_ptr), [output] "r"(out_ptr), [tab_lo] "v"(tab_lo),
+              [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
+            : "zmm1", "zmm3", "ymm2", "memory");
+
+        in_ptr = &in_ptr[64];
+        out_ptr = &out_ptr[32];
+    }
+
+    // One horizontal step: any set sign bit anywhere in the accumulated vector
+    // means some byte was not a hex digit.
+    if (count > 0) {
+        u64_c invalid_mask = 0;
+        __asm__ volatile("vpmovb2m %[invalid], %%k1\n\t"
+                         "kmovq %%k1, %[mask]"
+                         : [mask] "=r"(invalid_mask)
+                         : [invalid] "v"(invalid)
+                         : "k1");
+
+        if (invalid_mask != 0) [[unlikely]] {
             Backtrace::collect(err_bt);
             return DecodeStatus::InvalidInput;
         }
-
-        out_ptr[0] = (u8)(((u32)hi << 4) | (u32)lo);
-        out_ptr = &out_ptr[1];
     }
 
     return DecodeStatus::Ok;
