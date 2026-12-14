@@ -86,21 +86,22 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
         u32_c const store1 = (u32_c)__builtin_ia32_bzhi_di(
             U64_MAX, saturating_sub_u64(out_len, 32));
 
-        __asm__ volatile("vmovdqu8 (%[input]), %%ymm1 %{%[load_mask]%}%{z%}\n\t"
-                         "vpsrlw $4, %%ymm1, %%ymm2\n\t"
-                         "vmovdqa %%ymm2, %%ymm4\n\t"
-                         "vpermt2b %%ymm1, %[idx_lo], %%ymm4\n\t"
-                         "vpermt2b %%ymm1, %[idx_hi], %%ymm2\n\t"
-                         "vpermb %[lut], %%ymm4, %%ymm4\n\t"
-                         "vpermb %[lut], %%ymm2, %%ymm2\n\t"
-                         "vmovdqu8 %%ymm4, (%[output]) %{%[store0]%}\n\t"
-                         "vmovdqu8 %%ymm2, 32(%[output]) %{%[store1]%}\n\t"
-                         :
-                         : [store0] "Yk"(store0), [store1] "Yk"(store1),
-                           [load_mask] "Yk"(load_mask), [input] "r"(in_ptr),
-                           [output] "r"(out_ptr), [lut] "v"(lut),
-                           [idx_lo] "v"(idx_lo), [idx_hi] "v"(idx_hi)
-                         : "ymm1", "ymm2", "ymm4", "memory");
+        __asm__ volatile(
+            "vmovdqu8 (%[input]), %%ymm31 %{%[load_mask]%}%{z%}\n\t"
+            "vpsrlw $4, %%ymm31, %%ymm30\n\t"
+            "vmovdqa64 %%ymm30, %%ymm29\n\t"
+            "vpermt2b %%ymm31, %[idx_lo], %%ymm29\n\t"
+            "vpermt2b %%ymm31, %[idx_hi], %%ymm30\n\t"
+            "vpermb %[lut], %%ymm29, %%ymm29\n\t"
+            "vpermb %[lut], %%ymm30, %%ymm30\n\t"
+            "vmovdqu8 %%ymm29, (%[output]) %{%[store0]%}\n\t"
+            "vmovdqu8 %%ymm30, 32(%[output]) %{%[store1]%}\n\t"
+            :
+            : [store0] "Yk"(store0), [store1] "Yk"(store1),
+              [load_mask] "Yk"(load_mask), [input] "r"(in_ptr),
+              [output] "r"(out_ptr), [lut] "v"(lut), [idx_lo] "v"(idx_lo),
+              [idx_hi] "v"(idx_hi)
+            : "ymm31", "ymm30", "ymm29", "memory");
 
         in_ptr = &in_ptr[rem];
         out_ptr = &out_ptr[out_len];
@@ -108,19 +109,19 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
 
     for (u64 blocks = sub_unsafe_u64(count, rem) / 32; blocks > 0; blocks--) {
         __asm__ volatile(
-            "vmovdqu8 (%[input]), %%ymm1\n\t"
-            "vpsrlw $4, %%ymm1, %%ymm2\n\t"
-            "vmovdqa %%ymm2, %%ymm4\n\t"
-            "vpermt2b %%ymm1, %[idx_lo], %%ymm4\n\t"
-            "vpermt2b %%ymm1, %[idx_hi], %%ymm2\n\t"
-            "vpermb %[lut], %%ymm4, %%ymm4\n\t"
-            "vpermb %[lut], %%ymm2, %%ymm2\n\t"
-            "vmovdqu8 %%ymm4, (%[output])\n\t"
-            "vmovdqu8 %%ymm2, 32(%[output])\n\t"
+            "vmovdqu8 (%[input]), %%ymm31\n\t"
+            "vpsrlw $4, %%ymm31, %%ymm30\n\t"
+            "vmovdqa64 %%ymm30, %%ymm29\n\t"
+            "vpermt2b %%ymm31, %[idx_lo], %%ymm29\n\t"
+            "vpermt2b %%ymm31, %[idx_hi], %%ymm30\n\t"
+            "vpermb %[lut], %%ymm29, %%ymm29\n\t"
+            "vpermb %[lut], %%ymm30, %%ymm30\n\t"
+            "vmovdqu8 %%ymm29, (%[output])\n\t"
+            "vmovdqu8 %%ymm30, 32(%[output])\n\t"
             :
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [lut] "v"(lut),
               [idx_lo] "v"(idx_lo), [idx_hi] "v"(idx_hi)
-            : "ymm1", "ymm2", "ymm4", "memory");
+            : "ymm31", "ymm30", "ymm29", "memory");
 
         in_ptr = &in_ptr[32];
         out_ptr = &out_ptr[64];
@@ -225,8 +226,13 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     // Whatever does not fill a whole block, with masked accesses on both sides.
     u64 const rem = count % 64;
 
-    v512_u8 invalid;
-    __builtin_memset(&invalid, 0, sizeof(invalid));
+    // Raw sign bits and mapped-nibble sign bits are accumulated separately so
+    // each accumulator is updated once per block; two updates to one register
+    // would make its loop-carried dependency two ORs deep instead of one.
+    v512_u8 invalid0;
+    __builtin_memset(&invalid0, 0, sizeof(invalid0));
+    v512_u8 invalid1;
+    __builtin_memset(&invalid1, 0, sizeof(invalid1));
 
     if (rem > 0) {
         u64_c const load0 =
@@ -240,21 +246,21 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem / 2);
 
         __asm__ volatile(
-            "vmovdqu8 (%[input]), %%ymm1 %{%[load0]%}%{z%}\n\t"
-            "vmovdqu8 32(%[input]), %%ymm2 %{%[load1]%}%{z%}\n\t"
-            "vinserti64x4 $1, %%ymm2, %%zmm1, %%zmm1\n\t"
-            "vporq %%zmm1, %[invalid], %[invalid]\n\t"
-            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1 %{%[lanes]%}%{z%}\n\t"
-            "vporq %%zmm1, %[invalid], %[invalid]\n\t"
-            "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
-            "vpmovwb %%zmm1, %%ymm2\n\t"
-            "vmovdqu8 %%ymm2, (%[output]) %{%[store_mask]%}\n\t"
-            : [invalid] "+&v"(invalid)
+            "vmovdqu8 (%[input]), %%ymm31 %{%[load0]%}%{z%}\n\t"
+            "vmovdqu8 32(%[input]), %%ymm30 %{%[load1]%}%{z%}\n\t"
+            "vinserti64x4 $1, %%ymm30, %%zmm31, %%zmm31\n\t"
+            "vporq %%zmm31, %[invalid1], %[invalid1]\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm31 %{%[lanes]%}%{z%}\n\t"
+            "vporq %%zmm31, %[invalid0], %[invalid0]\n\t"
+            "vpmaddubsw %[pair_mul], %%zmm31, %%zmm31\n\t"
+            "vpmovwb %%zmm31, %%ymm30\n\t"
+            "vmovdqu8 %%ymm30, (%[output]) %{%[store_mask]%}\n\t"
+            : [invalid0] "+&v"(invalid0), [invalid1] "+&v"(invalid1)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [load0] "Yk"(load0),
               [load1] "Yk"(load1), [store_mask] "Yk"(store_mask),
               [lanes] "Yk"(lanes), [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
               [pair_mul] "v"(pair_mul)
-            : "zmm1", "ymm2", "memory");
+            : "zmm31", "ymm31", "zmm30", "ymm30", "memory");
 
         in_ptr = &in_ptr[rem];
         out_ptr = &out_ptr[rem / 2];
@@ -263,32 +269,33 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     // One 64-character block per iteration, decoded into 32 bytes.
     for (u64 blocks = sub_unsafe_u64(count, rem) / 64; blocks > 0; blocks--) {
         __asm__ volatile(
-            "vmovdqu (%[input]), %%ymm1\n\t"
-            "vinserti64x4 $1, 32(%[input]), %%zmm1, %%zmm1\n\t"
-            "vporq %%zmm1, %[invalid], %[invalid]\n\t"
-            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
-            "vporq %%zmm1, %[invalid], %[invalid]\n\t"
-            "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
-            "vpmovwb %%zmm1, %%ymm2\n\t"
-            "vmovdqu %%ymm2, (%[output])\n\t"
-            : [invalid] "+&v"(invalid)
+            "vmovdqu8 (%[input]), %%ymm31\n\t"
+            "vinserti64x4 $1, 32(%[input]), %%zmm31, %%zmm31\n\t"
+            "vporq %%zmm31, %[invalid1], %[invalid1]\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm31\n\t"
+            "vporq %%zmm31, %[invalid0], %[invalid0]\n\t"
+            "vpmaddubsw %[pair_mul], %%zmm31, %%zmm31\n\t"
+            "vpmovwb %%zmm31, %%ymm30\n\t"
+            "vmovdqu8 %%ymm30, (%[output])\n\t"
+            : [invalid0] "+&v"(invalid0), [invalid1] "+&v"(invalid1)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [tab_lo] "v"(tab_lo),
               [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
-            : "zmm1", "ymm2", "memory");
+            : "zmm31", "ymm31", "zmm30", "ymm30", "memory");
 
         in_ptr = &in_ptr[64];
         out_ptr = &out_ptr[32];
     }
 
-    // One horizontal step: any set sign bit anywhere in the accumulated vector
-    // means some byte was not a hex digit.
+    // One horizontal step: merge the raw sign bits into the mapped ones, then
+    // any set sign bit means some byte was not a hex digit.
     if (count > 0) {
         u64_c invalid_mask = 0;
-        __asm__ volatile("vpmovb2m %[invalid], %%k1\n\t"
-                         "kmovq %%k1, %[mask]"
-                         : [mask] "=r"(invalid_mask)
-                         : [invalid] "v"(invalid)
-                         : "k1");
+        __asm__ volatile("vporq %[invalid1], %[invalid0], %[invalid0]\n\t"
+                         "vpmovb2m %[invalid0], %%k7\n\t"
+                         "kmovq %%k7, %[mask]"
+                         : [invalid0] "+&v"(invalid0), [mask] "=r"(invalid_mask)
+                         : [invalid1] "v"(invalid1)
+                         : "k7");
 
         if (invalid_mask != 0) [[unlikely]] {
             Backtrace::collect(err_bt);
