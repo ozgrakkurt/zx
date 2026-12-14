@@ -75,6 +75,7 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
 
     u8 const *in_ptr = in;
     u8 *out_ptr = out;
+    u8 const *const in_end = &in[count];
 
     u64 const rem = count % 32;
     if (rem > 0) {
@@ -107,7 +108,7 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
         out_ptr = &out_ptr[out_len];
     }
 
-    for (u64 blocks = sub_unsafe_u64(count, rem) / 32; blocks > 0; blocks--) {
+    while (in_ptr < in_end) {
         __asm__ volatile(
             "vmovdqu8 (%[input]), %%ymm31\n\t"
             "vpsrlw $4, %%ymm31, %%ymm30\n\t"
@@ -136,9 +137,6 @@ enum class [[nodiscard]] DecodeStatus : u8_c {
     OutOfCapacity,
     IntegerOverflow,
     Overlapping,
-    OddLength,
-    // The input is not hexadecimal. The decoded prefix and the advanced offset
-    // are left in place: they describe how far the input was accepted.
     InvalidInput,
 };
 
@@ -157,7 +155,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     u64 const count = input.len();
     if ((count & 1) != 0) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return DecodeStatus::OddLength;
+        return DecodeStatus::InvalidInput;
     }
 
     u64 const initial_offset = *offset;
@@ -221,6 +219,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
 
     u8 const *in_ptr = in;
     u8 *out_ptr = out;
+    u8 const *const in_end = &in[count];
 
     // Whatever does not fill a whole block, with masked accesses on both sides.
     u64 const rem = count % 64;
@@ -262,7 +261,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     }
 
     // One 64-character block per iteration, decoded into 32 bytes.
-    for (u64 blocks = sub_unsafe_u64(count, rem) / 64; blocks > 0; blocks--) {
+    while (in_ptr < in_end) {
         __asm__ volatile(
             "vmovdqu8 (%[input]), %%ymm31\n\t"
             "vinserti64x4 $1, 32(%[input]), %%zmm31, %%zmm31\n\t"

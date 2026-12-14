@@ -302,11 +302,11 @@ void test_decode_invalid(Backtrace *err_bt) {
                        Slice<u8>::init_unsafe(bad_loop, sizeof(bad_loop)), out,
                        &offset));
 
-    // Odd length is reported separately and leaves the output untouched.
+    // Odd length is invalid input and leaves the output untouched.
     u8 const odd[] = {'0', '0', '0'};
     out.memset(POISON);
     offset = 0;
-    assert(hex::DecodeStatus::OddLength ==
+    assert(hex::DecodeStatus::InvalidInput ==
            hex::decode(err_bt, Slice<u8>::init_unsafe(odd, sizeof(odd)), out,
                        &offset));
     assert(offset == 0);
