@@ -57,15 +57,10 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
                          'b', 'c', 'd', 'e', 'f', '0', '1', '2', '3', '4', '5',
                          '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 
-    // vpermt2b reads two 32-byte tables and picks one byte per output lane;
-    // index bit 5 selects the table. Table 1 is the high-nibble digits, table 2
-    // the low-nibble digits, so a single instruction interleaves both halves of
-    // the output *and* places them in the order a 128-bit-lane-local unpack
-    // cannot produce. That matters because on this core every byte shuffle,
-    // permute and shift competes for one port that issues one 512-bit (or two
-    // 256-bit) operation per cycle; an unpack-based encoder needs two unpacks
-    // plus two lane-fix shuffles per 32 input bytes where these two permutes
-    // suffice.
+    // We split the input bytes into two vectors of nibbles and then we use the
+    // nibbles to index into the lookup table (LUT). Then these vectors used to
+    // index into those two byte vectors to put then in the right order so we
+    // can write it to the output.
     v256_u8 const idx_lo = {0,  32, 1,  33, 2,  34, 3,  35, 4,  36, 5,
                             37, 6,  38, 7,  39, 8,  40, 9,  41, 10, 42,
                             11, 43, 12, 44, 13, 45, 14, 46, 15, 47};
