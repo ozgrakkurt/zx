@@ -179,7 +179,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     u8 const *in = input.ptr();
     u8 *out = &output.ptr()[initial_offset];
 
-    // Remember we are mapping every byte of input to a nibble (4bits) on the
+    // Remember we are mapping every byte of input to a nibble (4 bits) on the
     // output. Imagine these two tables are next to each other in memory. We are
     // essentially indexing into that combined table using each input byte with
     // vpermi2b instruction.
@@ -187,13 +187,12 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     // What this gives us is a byte output per byte input but the output byte we
     // get will be only 4bits of meaningful value. We have 0x80 as a sentinel
     // value here since the characters that aren't valid hex digits will map to
-    // that. So we can OR all those output nibble vectors and check if any bits
-    // past position 4 are set to check if the input was invalid.
+    // that.
     //
-    // Since after the lookup we end up with nibles, we want to combine the
+    // Since after the lookup we end up with nibbles, we want to combine the
     // nibbles that are next to each other into bytes. We do this using the
     // vpmaddubsw (out[j] = (b[2j] << 4) | b[2j+1]) and vpmovwb (discard the
-    // lefover bytes). We need the (16, 1) table below with vpmaddubsw
+    // leftover bytes). We need the (16, 1) table below with vpmaddubsw
     // instruction so it implements << 4 (x16) and + 1.
     v512_u8 const tab_lo = {
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,

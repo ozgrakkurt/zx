@@ -32,8 +32,11 @@ struct AlignCase {
 };
 
 constexpr SizeCase SIZE_CASES[] = {
-    {1 * KIB, "1KiB"}, {8 * KIB, "8KiB"},   {64 * KIB, "64KiB"},
-    {1 * MIB, "1MiB"}, {16 * MIB, "16MiB"},
+    {1 * KIB, "1KiB"},         {1 * KIB + 1, "1KiB+1"},
+    {1 * KIB + 31, "1KiB+31"}, {8 * KIB, "8KiB"},
+    {8 * KIB + 1, "8KiB+1"},   {64 * KIB, "64KiB"},
+    {64 * KIB + 1, "64KiB+1"}, {1 * MIB, "1MiB"},
+    {1 * MIB + 1, "1MiB+1"},   {16 * MIB, "16MiB"},
 };
 
 constexpr u64 N_SIZE_CASES = sizeof(SIZE_CASES) / sizeof(SIZE_CASES[0]);
