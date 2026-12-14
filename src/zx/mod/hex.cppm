@@ -178,17 +178,18 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     u8 const *in = input.ptr();
     u8 *out = &output.ptr()[initial_offset];
 
-    // vpermi2b at 512 bits indexes with the low six bits of each byte and bit 6
-    // to select one of two 64-byte tables, so the pair covers the whole 7-bit
-    // ASCII range with one entry per byte: the bytes below 0x40 live in
-    // `tab_lo`, the ones above in `tab_hi`, and every entry that is not a hex
-    // digit holds 0x80. A nibble never exceeds 0x0f, so the sign bit of the
-    // mapped byte is the invalid marker; bytes >= 0x80 alias into the tables
-    // through their low seven bits, so their own sign bits are collected too.
+    // Remember we are mapping every byte of input to a nibble (4bits) on the output.
+    // Imagine these two tables are next to each other in memory. We are essentially indexing into that
+    // combined table using each input byte with vpermi2b instruction.
     //
-    // The block is 64 characters but both memory sides stay 32 bytes wide: the
-    // two halves are merged into the zmm with vinserti64x4, which keeps every
-    // access at the width where unaligned accesses stay cheap.
+    // What this gives us is a byte output per byte input but the output byte we get will be only 4bits of
+    // meaningful value. We have 0x80 as a sentinel value here since the characters that aren't valid hex digits
+    // will map to that. So we can OR all those output nibble vectors and check if any bits past position 4 are set to
+    // check if the input was invalid.
+    //
+    // Since after the lookup we end up with nibles, we want to combine the nibbles that are next to each other into bytes.
+    // To do this we will extract the high part of zmm register to another ymm, shift that ymm right by 4 and then OR the
+    // shifted ymm with the ymm part of the zmm register. This way we end up with the output we want.
     v512_u8 const tab_lo = {
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
@@ -205,33 +206,22 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
     };
-    // vpmaddubsw multiplies adjacent byte pairs into words: 16 * high + low
-    // puts one output byte in the low half of every word, and vpmovwb drops the
-    // high halves.
-    v512_u8 const pair_mul = {16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
-                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
-                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
-                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
-                              16, 1, 16, 1, 16, 1, 16, 1};
 
     u8 const *in_ptr = in;
     u8 *out_ptr = out;
 
     // Whatever does not fill a whole block, with masked accesses on both sides.
     u64 const rem = count % 64;
-    v512_u8 invalid = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+    v512_u8 invalid;
+    __builtin_memset(&invalid, 0, sizeof(invalid));
 
     if (rem > 0) {
         u64_c const load0 =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, min_u64(rem, 32));
         u64_c const load1 =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, saturating_sub_u64(rem, 32));
-        // Lanes past the end of the input are zero-filled, would map to the
-        // invalid marker, and are masked out of the collected sign bits here.
-        u64_c const lanes = load0 | (u64_c)(load1 << 32);
+
         u64_c const store_mask =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem / 2);
 
@@ -247,7 +237,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
             "vpmovwb %%zmm1, %%ymm2\n\t"
             "vmovdqu8 %%ymm2, (%[output]) %{%[store_mask]%}\n\t"
-            : [invalid] "+v"(invalid)
+            : [invalid] "+&v"(invalid)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [load0] "Yk"(load0),
               [load1] "Yk"(load1), [store_mask] "Yk"(store_mask),
               [lanes] "Yk"(lanes), [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
@@ -270,7 +260,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
             "vpmovwb %%zmm1, %%ymm2\n\t"
             "vmovdqu %%ymm2, (%[output])\n\t"
-            : [invalid] "+v"(invalid)
+            : [invalid] "+&v"(invalid)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [tab_lo] "v"(tab_lo),
               [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
             : "zmm1", "zmm3", "ymm2", "memory");
