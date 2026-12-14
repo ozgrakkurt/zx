@@ -3,6 +3,7 @@ import :def;
 import :assert;
 import :slice;
 import :arith;
+import :hex;
 
 export namespace zx {
 
@@ -102,27 +103,11 @@ struct Fmt {
         }
     }
 
-    inline void push_u64_hex(u64 val, bool *overflow) {
-        constexpr u64 MAX_NUM_DIGITS = 22;
-        u8 digits[MAX_NUM_DIGITS];
-
-        constexpr u8 TABLE[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
-                                  '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
-
-        u64 pos = MAX_NUM_DIGITS;
-        do {
-            pos = sub_unsafe_u64(pos, 1);
-            digits[pos] = TABLE[val % 16];
-            val /= 16;
-        } while (val > 0);
-
-        pos = sub_unsafe_u64(pos, 1);
-        digits[pos] = 'x';
-        pos = sub_unsafe_u64(pos, 1);
-        digits[pos] = '0';
-
-        u64 const len = sub_unsafe_u64(MAX_NUM_DIGITS, pos);
-        this->push_str(Slice<u8>::init_unsafe(&digits[pos], len), overflow);
+    inline void push_u64_hex(u64 val, bool *fail) {
+        hex::EncodeStatus const status =
+            hex::encode(nullptr, Slice<u8>::init_from_ptr_unsafe<u64>(&val),
+                        this->m_mem, &this->m_offset);
+        *fail |= (status != hex::EncodeStatus::Ok);
     }
 };
 

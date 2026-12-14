@@ -104,9 +104,7 @@ src/<entry>/
 | `zx:parse_int` | Decimal `u64`/`i64` parsing with a status enum. |
 | `zx:env` | Environment variable lookup in an `envp` array. |
 | `zx:rapidhash_v3` | rapidhash v3 (`hash(Slice<u8>, seed)`). |
-| `zx:murmur2_64` | Murmur2 64-bit hash of a single `u64` (`hash_u64_with_seed`, ported from Zig's `Murmur2_64.hashUint64WithSeed`). |
 | `zx:xoshiro256` | xoshiro256++ PRNG (`next`, `fill`). |
-| `zx:uuid_v4` | UUIDv4 generation and formatting. |
 | `zx:syscall` | Raw `syscall0`..`syscall6` inline asm. |
 | `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*`, and syscall-adjacent kernel constants (mmap, open, read/write, sigaction, statx, getdents64/dirent, io_uring, perf_event ioctl/read-format, ...). |
 | `zx:io` | Whole-buffer/file helpers over fds (`read_all`, `write_all`, `read_file`, `write_file`) and `print_lossy` for lossy STDERR messages. |

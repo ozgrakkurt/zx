@@ -2,7 +2,7 @@ import zx;
 
 using namespace zx;
 
-// Writes a unique "/tmp/<uuid>" NUL-terminated path into `buf`.
+// Writes a unique "/tmp/<32 hex digits>" NUL-terminated path into `buf`.
 static void make_tmp_path(u8 *buf, u64 buf_len, Backtrace *err_bt) {
     Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
 
@@ -18,9 +18,21 @@ static void make_tmp_path(u8 *buf, u64 buf_len, Backtrace *err_bt) {
         err_bt);
     assert(n_read == sizeof(seed));
     Xoshiro256 rand = Xoshiro256::init(seed);
-    u128 uuid = uuid_v4::generate(&rand);
 
-    uuid_v4::print(uuid, false, &fmt, &fmt_overflow);
+    u128 id = 0;
+    rand.fill(SliceMut<u8>::init_from_ptr_unsafe<u128>(&id));
+
+    u8 hex_buf[sizeof(u128) * 2];
+    u64 hex_len = 0;
+    assert_with_trace(
+        hex::EncodeStatus::Ok ==
+            hex::encode(err_bt, Slice<u8>::init_from_ptr_unsafe<u128>(&id),
+                        SliceMut<u8>::init_unsafe(hex_buf, sizeof(hex_buf)),
+                        &hex_len),
+        err_bt);
+    assert(hex_len == sizeof(hex_buf));
+
+    fmt.push_str(Slice<u8>::init_unsafe(hex_buf, hex_len), &fmt_overflow);
     fmt.push_char(0, &fmt_overflow);
 
     assert(!fmt_overflow);

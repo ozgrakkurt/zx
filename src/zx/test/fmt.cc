@@ -75,20 +75,23 @@ static void basic_test() {
                                     73));
 
         fmt.push_u64_hex(69, &overflow);
-        zx::assert(fmt.n_written() == 77);
-        zx::assert(0 == __builtin_memcmp(
-                            fmt.mem().ptr(),
-                            "-1212x1010109223372036854775807-"
-                            "922337203685477580800184467440737095516150x45",
-                            77));
+        zx::assert(fmt.n_written() == 89);
+        zx::assert(0 ==
+                   __builtin_memcmp(fmt.mem().ptr(),
+                                    "-1212x1010109223372036854775807-"
+                                    "92233720368547758080018446744073709551615"
+                                    "4500000000000000",
+                                    89));
 
         fmt.push_u64_hex(0, &overflow);
-        zx::assert(fmt.n_written() == 80);
-        zx::assert(0 == __builtin_memcmp(
-                            fmt.mem().ptr(),
-                            "-1212x1010109223372036854775807-"
-                            "922337203685477580800184467440737095516150x450x0",
-                            80));
+        zx::assert(fmt.n_written() == 105);
+        zx::assert(0 ==
+                   __builtin_memcmp(fmt.mem().ptr(),
+                                    "-1212x1010109223372036854775807-"
+                                    "92233720368547758080018446744073709551615"
+                                    "4500000000000000"
+                                    "0000000000000000",
+                                    105));
 
         fmt.reset();
     }
@@ -107,6 +110,10 @@ static void empty_test() {
 
     overflow = false;
     fmt.push_char('x', &overflow);
+    zx::assert(overflow);
+
+    overflow = false;
+    fmt.push_u64_hex(1, &overflow);
     zx::assert(overflow);
 }
 
