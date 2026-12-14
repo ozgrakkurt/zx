@@ -82,9 +82,9 @@ inline EncodeStatus encode(Backtrace *_Nullable err_bt, Slice<u8> input,
 
         u64 const out_len = mul_unsafe_u64(rem, 2);
 
-        u32_c const store0 = (u32_c)__builtin_ia32_bzhi_di(U64_MAX, out_len);
-        u32_c const store1 = (u32_c)__builtin_ia32_bzhi_di(
-            U64_MAX, saturating_sub_u64(out_len, 32));
+        u64_c const store_mask = __builtin_ia32_bzhi_di(U64_MAX, out_len);
+        u32_c const store0 = (u32_c)store_mask;
+        u32_c const store1 = (u32_c)(store_mask >> 32);
 
         __asm__ volatile(
             "vmovdqu8 (%[input]), %%ymm31 %{%[load_mask]%}%{z%}\n\t"
@@ -226,22 +226,18 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     // Whatever does not fill a whole block, with masked accesses on both sides.
     u64 const rem = count % 64;
 
-    // Raw sign bits and mapped-nibble sign bits are accumulated separately so
-    // each accumulator is updated once per block; two updates to one register
-    // would make its loop-carried dependency two ORs deep instead of one.
+    // Use two accumulators for validity check, using one and doing OR into it
+    // in the loop makes the loop run slightly slower.
     v512_u8 invalid0;
     __builtin_memset(&invalid0, 0, sizeof(invalid0));
     v512_u8 invalid1;
     __builtin_memset(&invalid1, 0, sizeof(invalid1));
 
     if (rem > 0) {
-        u64_c const load0 =
-            (u64_c)__builtin_ia32_bzhi_di(U64_MAX, min_u64(rem, 32));
-        u64_c const load1 =
-            (u64_c)__builtin_ia32_bzhi_di(U64_MAX, saturating_sub_u64(rem, 32));
-        // Lanes past the end of the input are zero-filled, map to the invalid
-        // marker, and are masked out of the accumulated nibble vectors here.
-        u64_c const lanes = load0 | (u64_c)(load1 << 32);
+        u64_c const load_mask = (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem);
+        u32_c const load0 = (u32_c)load_mask;
+        u32_c const load1 = (u32_c)(load_mask >> 32);
+
         u64_c const store_mask =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem / 2);
 
@@ -250,7 +246,7 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             "vmovdqu8 32(%[input]), %%ymm30 %{%[load1]%}%{z%}\n\t"
             "vinserti64x4 $1, %%ymm30, %%zmm31, %%zmm31\n\t"
             "vporq %%zmm31, %[invalid1], %[invalid1]\n\t"
-            "vpermi2b %[tab_hi], %[tab_lo], %%zmm31 %{%[lanes]%}%{z%}\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm31 %{%[load_mask]%}%{z%}\n\t"
             "vporq %%zmm31, %[invalid0], %[invalid0]\n\t"
             "vpmaddubsw %[pair_mul], %%zmm31, %%zmm31\n\t"
             "vpmovwb %%zmm31, %%ymm30\n\t"
@@ -258,8 +254,8 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             : [invalid0] "+&v"(invalid0), [invalid1] "+&v"(invalid1)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [load0] "Yk"(load0),
               [load1] "Yk"(load1), [store_mask] "Yk"(store_mask),
-              [lanes] "Yk"(lanes), [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
-              [pair_mul] "v"(pair_mul)
+              [load_mask] "Yk"(load_mask), [tab_lo] "v"(tab_lo),
+              [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
             : "zmm31", "ymm31", "zmm30", "ymm30", "memory");
 
         in_ptr = &in_ptr[rem];
