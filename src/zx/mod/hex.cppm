@@ -178,18 +178,21 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
     u8 const *in = input.ptr();
     u8 *out = &output.ptr()[initial_offset];
 
-    // Remember we are mapping every byte of input to a nibble (4bits) on the output.
-    // Imagine these two tables are next to each other in memory. We are essentially indexing into that
-    // combined table using each input byte with vpermi2b instruction.
+    // Remember we are mapping every byte of input to a nibble (4bits) on the
+    // output. Imagine these two tables are next to each other in memory. We are
+    // essentially indexing into that combined table using each input byte with
+    // vpermi2b instruction.
     //
-    // What this gives us is a byte output per byte input but the output byte we get will be only 4bits of
-    // meaningful value. We have 0x80 as a sentinel value here since the characters that aren't valid hex digits
-    // will map to that. So we can OR all those output nibble vectors and check if any bits past position 4 are set to
-    // check if the input was invalid.
+    // What this gives us is a byte output per byte input but the output byte we
+    // get will be only 4bits of meaningful value. We have 0x80 as a sentinel
+    // value here since the characters that aren't valid hex digits will map to
+    // that. So we can OR all those output nibble vectors and check if any bits
+    // past position 4 are set to check if the input was invalid.
     //
-    // Since after the lookup we end up with nibles, we want to combine the nibbles that are next to each other into bytes.
-    // To do this we will extract the high part of zmm register to another ymm, shift that ymm right by 4 and then OR the
-    // shifted ymm with the ymm part of the zmm register. This way we end up with the output we want.
+    // Since after the lookup we end up with nibles, we want to combine the
+    // nibbles that are next to each other into bytes. We do this using the 
+    // vpmaddubsw (out[j] = (b[2j] << 4) | b[2j+1]) and vpmovwb (discard the lefover bytes).
+    // We need the (16, 1) table below with vpmaddubsw instruction so it implements << 4 (x16) and + 1.
     v512_u8 const tab_lo = {
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
@@ -206,6 +209,35 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
         0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
     };
+    // vpmaddubsw multiplies adjacent byte pairs into words: 16 * high + low (high << 4 + low)
+    // puts one output byte in the low half of every word, and vpmovwb drops the
+    // high halves.
+    v512_u8 const pair_mul = {16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 1,
+                              16, 1, 16, 1, 16, 1, 16, 1};
+    // vpermi2b indexes with the low seven bits of each byte, so a byte >= 0x80
+    // would alias a hex digit through them (0xc1 would read 'A'). Folding such
+    // bytes to zero sends them to tab_lo's 0x80 sentinel instead.
+    v512_u8 const ascii_limit = {
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    };
+    // A mapped byte is a nibble or the 0x80 sentinel, so a set bit above the
+    // low nibble marks a byte that was not a hex digit.
+    v512_u8 const high_nibble = {
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+        0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0,
+    };
 
     u8 const *in_ptr = in;
     u8 *out_ptr = out;
@@ -221,7 +253,9 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, min_u64(rem, 32));
         u64_c const load1 =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, saturating_sub_u64(rem, 32));
-
+        // Lanes past the end of the input are zero-filled, map to the invalid
+        // marker, and are masked out of the accumulated nibble vectors here.
+        u64_c const lanes = load0 | (u64_c)(load1 << 32);
         u64_c const store_mask =
             (u64_c)__builtin_ia32_bzhi_di(U64_MAX, rem / 2);
 
@@ -229,20 +263,20 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
             "vmovdqu8 (%[input]), %%ymm1 %{%[load0]%}%{z%}\n\t"
             "vmovdqu8 32(%[input]), %%ymm2 %{%[load1]%}%{z%}\n\t"
             "vinserti64x4 $1, %%ymm2, %%zmm1, %%zmm1\n\t"
-            "vmovdqa64 %%zmm1, %%zmm3\n\t"
-            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
-            "vporq %%zmm3, %%zmm1, %%zmm3\n\t"
-            "vmovdqu8 %%zmm3, %%zmm3 %{%[lanes]%}%{z%}\n\t"
-            "vporq %%zmm3, %[invalid], %[invalid]\n\t"
+            "vpcmpub $1, %[ascii_limit], %%zmm1, %%k1\n\t"
+            "vmovdqu8 %%zmm1, %%zmm1 %{%%k1%}%{z%}\n\t"
+            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1 %{%[lanes]%}%{z%}\n\t"
+            "vporq %%zmm1, %[invalid], %[invalid]\n\t"
             "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
             "vpmovwb %%zmm1, %%ymm2\n\t"
             "vmovdqu8 %%ymm2, (%[output]) %{%[store_mask]%}\n\t"
             : [invalid] "+&v"(invalid)
             : [input] "r"(in_ptr), [output] "r"(out_ptr), [load0] "Yk"(load0),
               [load1] "Yk"(load1), [store_mask] "Yk"(store_mask),
-              [lanes] "Yk"(lanes), [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
+              [lanes] "Yk"(lanes), [ascii_limit] "v"(ascii_limit),
+              [tab_lo] "v"(tab_lo), [tab_hi] "v"(tab_hi),
               [pair_mul] "v"(pair_mul)
-            : "zmm1", "zmm3", "ymm2", "memory");
+            : "zmm1", "ymm2", "k1", "memory");
 
         in_ptr = &in_ptr[rem];
         out_ptr = &out_ptr[rem / 2];
@@ -250,34 +284,35 @@ inline DecodeStatus decode(Backtrace *_Nullable err_bt, Slice<u8> input,
 
     // One 64-character block per iteration, decoded into 32 bytes.
     for (u64 blocks = sub_unsafe_u64(count, rem) / 64; blocks > 0; blocks--) {
-        __asm__ volatile(
-            "vmovdqu (%[input]), %%ymm1\n\t"
-            "vinserti64x4 $1, 32(%[input]), %%zmm1, %%zmm1\n\t"
-            "vmovdqa64 %%zmm1, %%zmm3\n\t"
-            "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
-            "vporq %%zmm3, %%zmm1, %%zmm3\n\t"
-            "vporq %%zmm3, %[invalid], %[invalid]\n\t"
-            "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
-            "vpmovwb %%zmm1, %%ymm2\n\t"
-            "vmovdqu %%ymm2, (%[output])\n\t"
-            : [invalid] "+&v"(invalid)
-            : [input] "r"(in_ptr), [output] "r"(out_ptr), [tab_lo] "v"(tab_lo),
-              [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
-            : "zmm1", "zmm3", "ymm2", "memory");
+        __asm__ volatile("vmovdqu (%[input]), %%ymm1\n\t"
+                         "vinserti64x4 $1, 32(%[input]), %%zmm1, %%zmm1\n\t"
+                         "vpcmpub $1, %[ascii_limit], %%zmm1, %%k1\n\t"
+                         "vmovdqu8 %%zmm1, %%zmm1 %{%%k1%}%{z%}\n\t"
+                         "vpermi2b %[tab_hi], %[tab_lo], %%zmm1\n\t"
+                         "vporq %%zmm1, %[invalid], %[invalid]\n\t"
+                         "vpmaddubsw %[pair_mul], %%zmm1, %%zmm1\n\t"
+                         "vpmovwb %%zmm1, %%ymm2\n\t"
+                         "vmovdqu %%ymm2, (%[output])\n\t"
+                         : [invalid] "+&v"(invalid)
+                         : [input] "r"(in_ptr), [output] "r"(out_ptr),
+                           [ascii_limit] "v"(ascii_limit), [tab_lo] "v"(tab_lo),
+                           [tab_hi] "v"(tab_hi), [pair_mul] "v"(pair_mul)
+                         : "zmm1", "ymm2", "k1", "memory");
 
         in_ptr = &in_ptr[64];
         out_ptr = &out_ptr[32];
     }
 
-    // One horizontal step: any set sign bit anywhere in the accumulated vector
-    // means some byte was not a hex digit.
+    // One horizontal step: any set bit above the low nibble anywhere in the
+    // accumulated vector means some byte was not a hex digit.
     if (count > 0) {
         u64_c invalid_mask = 0;
-        __asm__ volatile("vpmovb2m %[invalid], %%k1\n\t"
-                         "kmovq %%k1, %[mask]"
-                         : [mask] "=r"(invalid_mask)
-                         : [invalid] "v"(invalid)
-                         : "k1");
+        __asm__ volatile(
+            "vptestmb %[invalid], %[high_nibble], %%k1\n\t"
+            "kmovq %%k1, %[mask]"
+            : [mask] "=r"(invalid_mask)
+            : [invalid] "v"(invalid), [high_nibble] "v"(high_nibble)
+            : "k1");
 
         if (invalid_mask != 0) [[unlikely]] {
             Backtrace::collect(err_bt);
