@@ -251,6 +251,8 @@ panic_handler(i32 const *_Nullable signum,
                         "This shouldn't happen.\n");
     }
 
+    fuzz::save_crashing_input_();
+
     i32 exit_code = 1;
     if (nullptr != signum) {
         i32 const sig = *signum;

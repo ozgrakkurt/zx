@@ -1,8 +1,11 @@
 export module zx:fuzz;
+import :io;
 import :def;
 import :slice;
 import :arith;
 import :assert;
+import :rapidhash_v3;
+import :fmt;
 
 export namespace zx {
 
@@ -116,11 +119,57 @@ constexpr u64 INPUT_SIZE_ = u64{1} << 12;
 // This being set to `nullptr` will make the panic_handler just not write a
 // crash input file.
 u8 const *_Nullable INPUT_;
+char const *_Nullable FUZZ_PATH_;
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
 inline void save_crashing_input_() {
-    // TODO:
+    if (INPUT_ == nullptr) {
+        return;
+    }
+
+    assert(FUZZ_PATH_ != nullptr);
+
+    Backtrace err_bt = Backtrace::init();
+
+    u8 fmt_buf[4096];
+    __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
+
+    Fmt path_builder =
+        Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
+
+    bool path_overflow = false;
+
+    Slice<u8> fuzz_path = Slice<u8>::init_unsafe((u8 const *)FUZZ_PATH_,
+                                                 __builtin_strlen(FUZZ_PATH_));
+
+    path_builder.push_str(fuzz_path, &path_overflow);
+
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
+    u8 const last = fuzz_path.read_last_unsafe();
+    if (last != '/') {
+        path_builder.push_char('/', &path_overflow);
+    }
+
+    path_builder.push_cstr_unsafe("crash/", &path_overflow);
+
+    Slice<u8> const fuzz_input = Slice<u8>::init_unsafe(INPUT_, INPUT_SIZE_);
+    u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
+    path_builder.push_u64_hex(hash, &path_overflow);
+
+    path_builder.push_char('\0', &path_overflow);
+
+    assert(!path_overflow);
+
+    CString const path =
+        CString::init_unsafe((char const *)path_builder.written().ptr());
+    assert(add_unsafe_u64(path.len(), 1) == path_builder.n_written());
+
+    assert_with_trace(io::WriteFileStatus::Ok ==
+                          io::write_file(&err_bt, path, fuzz_input),
+                      &err_bt);
 }
 
 // Used by the fuzz engine impl to load previous crashing inputs and re-run
