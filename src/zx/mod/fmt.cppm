@@ -42,6 +42,16 @@ struct Fmt {
         this->m_offset = 0;
     }
 
+    inline void rollback_unsafe(u64 offset) {
+#ifdef ZX_DEV
+        assert_dev(offset <= this->m_offset);
+        u64 const len = sub_unsafe_u64(this->m_offset, offset);
+        this->m_mem.slice_unsafe(offset, len).memset(0xaa);
+#endif
+
+        this->m_offset = offset;
+    }
+
     inline void push_str(Slice<u8> str, bool *fail) {
         SliceMut<u8> const mem = this->m_mem;
         u64 const offset = this->m_offset;

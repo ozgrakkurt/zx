@@ -260,7 +260,8 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                       &err_bt);
     limits.memset(0);
 
-    Slice<Slice<u8>> const crashing_inputs = fuzz::load_crashing_inputs_();
+    Slice<Slice<u8>> const crashing_inputs =
+        fuzz::load_crashing_inputs_(&alloc);
 
     // TODO: Re-load the previous state if exists. We should save/restore state
     // based on hash of self binary bytes.
