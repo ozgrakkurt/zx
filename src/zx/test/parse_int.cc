@@ -38,10 +38,14 @@ static void test_u64(Backtrace *err_bt) {
     test_u64_ok(err_bt, "0", 0);
     test_u64_ok(err_bt, "1", 1);
     test_u64_ok(err_bt, "42", 42);
-    test_u64_ok(err_bt, "000000000000000000000000000000000000000123", 123);
     test_u64_ok(err_bt, "18446744073709551615", U64_MAX);
 
     test_u64_err(err_bt, "", parse_int::Status::Empty);
+    test_u64_err(err_bt, "00", parse_int::Status::ZeroPrefix);
+    test_u64_err(err_bt, "01", parse_int::Status::ZeroPrefix);
+    test_u64_err(err_bt, "000000000000000000000000000000000000000123",
+                 parse_int::Status::ZeroPrefix);
+    test_u64_err(err_bt, "0a", parse_int::Status::ZeroPrefix);
     test_u64_err(err_bt, "a", parse_int::Status::InvalidDigit);
     test_u64_err(err_bt, "1a", parse_int::Status::InvalidDigit);
     test_u64_err(err_bt, " 1", parse_int::Status::InvalidDigit);
@@ -60,8 +64,6 @@ static void test_i64(Backtrace *err_bt) {
     test_i64_ok(err_bt, "+1", 1);
     test_i64_ok(err_bt, "-1", -1);
     test_i64_ok(err_bt, "-0", 0);
-    test_i64_ok(err_bt, "00042", 42);
-    test_i64_ok(err_bt, "-00042", -42);
     test_i64_ok(err_bt, "9223372036854775807", I64_MAX);
     test_i64_ok(err_bt, "-9223372036854775808", I64_MIN);
     test_i64_ok(err_bt, "+9223372036854775807", I64_MAX);
@@ -69,6 +71,11 @@ static void test_i64(Backtrace *err_bt) {
     test_i64_err(err_bt, "", parse_int::Status::Empty);
     test_i64_err(err_bt, "-", parse_int::Status::InvalidDigit);
     test_i64_err(err_bt, "+", parse_int::Status::InvalidDigit);
+    test_i64_err(err_bt, "00", parse_int::Status::ZeroPrefix);
+    test_i64_err(err_bt, "00042", parse_int::Status::ZeroPrefix);
+    test_i64_err(err_bt, "-00042", parse_int::Status::ZeroPrefix);
+    test_i64_err(err_bt, "-00", parse_int::Status::ZeroPrefix);
+    test_i64_err(err_bt, "+01", parse_int::Status::ZeroPrefix);
     test_i64_err(err_bt, "a", parse_int::Status::InvalidDigit);
     test_i64_err(err_bt, "-a", parse_int::Status::InvalidDigit);
     test_i64_err(err_bt, "1-", parse_int::Status::InvalidDigit);

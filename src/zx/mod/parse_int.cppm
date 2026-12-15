@@ -18,10 +18,11 @@ enum class [[nodiscard]] Status : u8_c {
     Empty,
     InvalidDigit,
     IntegerOverflow,
+    ZeroPrefix,
 };
 
 // Parses a non-empty sequence of ASCII decimal digits. No sign or whitespace is
-// accepted.
+// accepted. Zero prefix isn't allowed e.g. "0123" NOT allowed.
 inline Status parse_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
                         u64 *out) {
     if (out == nullptr) [[unlikely]] {
@@ -32,6 +33,11 @@ inline Status parse_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
     if (input.len() == 0) [[unlikely]] {
         Backtrace::collect(err_bt);
         return Status::Empty;
+    }
+
+    if (input.len() > 1 && input.read_unsafe(0) == DIGIT_ZERO) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return Status::ZeroPrefix;
     }
 
     u64 value = 0;
@@ -56,7 +62,7 @@ inline Status parse_u64(Backtrace *_Nullable err_bt, Slice<u8> input,
 }
 
 // Parses an optional '+' or '-' followed by a non-empty sequence of ASCII
-// decimal digits.
+// decimal digits. Zero prefix isn't allowed e.g. "0123"/"-0123" NOT allowed.
 inline Status parse_i64(Backtrace *_Nullable err_bt, Slice<u8> input,
                         i64 *out) {
     if (out == nullptr) [[unlikely]] {
