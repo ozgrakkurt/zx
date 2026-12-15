@@ -9,6 +9,7 @@ import :cursor;
 import :list;
 import :fmt;
 import :assert;
+import :checked_strlen;
 
 export namespace zx {
 
@@ -93,24 +94,6 @@ inline Status read_sleb128(Backtrace *_Nullable err_bt, Cursor *input,
     }
 
     return Status::Ok;
-}
-
-inline Status checked_strlen(Backtrace *_Nullable err_bt, u8 const *str,
-                             u64 max_len, u64 *len) {
-    if (str == nullptr || len == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return Status::Fail;
-    }
-
-    for (u64 i = 0; i < max_len; i++) {
-        if (str[i] == 0) {
-            *len = i;
-            return Status::Ok;
-        }
-    }
-
-    Backtrace::collect(err_bt);
-    return Status::Fail;
 }
 
 struct DebugLine {
@@ -234,7 +217,8 @@ struct DebugLine {
                     sub_unsafe_u64(debug_line_str.len(), offset);
 
                 u64 len = 0;
-                if (Status::Ok != checked_strlen(err_bt, start, len_left, &len))
+                if (CheckedStrlenStatus::Ok !=
+                    checked_strlen(err_bt, start, len_left, &len))
                     [[unlikely]] {
                     return Status::Fail;
                 }
@@ -477,7 +461,8 @@ struct DebugLine {
                     sub_unsafe_u64(debug_line_str.len(), offset);
 
                 u64 len = 0;
-                if (Status::Ok != checked_strlen(err_bt, start, len_left, &len))
+                if (CheckedStrlenStatus::Ok !=
+                    checked_strlen(err_bt, start, len_left, &len))
                     [[unlikely]] {
                     return Status::Fail;
                 }

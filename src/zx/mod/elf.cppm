@@ -4,6 +4,7 @@ import :def;
 import :arith;
 import :slice;
 import :alloc;
+import :checked_strlen;
 
 export namespace zx {
 
@@ -95,7 +96,12 @@ inline Status parse_section_name_table_(Backtrace *_Nullable err_bt,
         }
 
         u8 const *start = data.offset_unsafe(pos);
-        u64 const len = __builtin_strlen((char const *)start);
+        u64 len = 0;
+        if (CheckedStrlenStatus::Ok !=
+            checked_strlen(err_bt, start, sub_unsafe_u64(data.len(), pos),
+                           &len)) [[unlikely]] {
+            return Status::Fail;
+        }
 
         if (SliceStatus::Ok !=
             out.write(err_bt, i, Slice<u8>::init_unsafe(start, len)))

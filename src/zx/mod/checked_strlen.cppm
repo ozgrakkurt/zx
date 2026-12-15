@@ -69,6 +69,7 @@ inline CheckedStrlenStatus checked_strlen(Backtrace *_Nullable err_bt,
         }
     }
 
+    Backtrace::collect(err_bt);
     *len = U64_MAX;
     return CheckedStrlenStatus::NotFound;
 }
