@@ -1,21 +1,25 @@
-export module zx:strnlen;
+export module zx:checked_strlen;
 import :def;
 import :arith;
+import :assert;
 import :backtrace;
 
 export namespace zx {
 
-enum class [[nodiscard]] StrNLenStatus : u8_c {
+enum class [[nodiscard]] CheckedStrlenStatus : u8_c {
     Ok = 0,
     Nullptr,
     NotFound,
 };
 
-inline StrNLenStatus str_n_len(Backtrace *_Nullable err_bt, u8 const *str,
-                               u64 max_len, u64 *len) {
+// Assumes the str pointer is readable up-to max_len. Finds the position of the
+// first NULL (0) byte.
+inline CheckedStrlenStatus checked_strlen(Backtrace *_Nullable err_bt,
+                                          u8 const *str, u64 max_len,
+                                          u64 *len) {
     if (str == nullptr || len == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return StrNLenStatus::Nullptr;
+        return CheckedStrlenStatus::Nullptr;
     }
 
     u64 offset = max_len % 32;
@@ -38,17 +42,17 @@ inline StrNLenStatus str_n_len(Backtrace *_Nullable err_bt, u8 const *str,
             u8 const idx = (u8)__builtin_ctzg(zero_pos, 64);
             // idx can't be oob of the vector.
             assert_dev(idx < 32);
+            // idx can't be oob of the masked head.
+            assert_dev(idx < offset);
 
             *len = idx;
-            return StrNLenStatus::Ok;
+            return CheckedStrlenStatus::Ok;
         }
     }
 
     for (; offset < max_len; offset = add_unsafe_u64(offset, 32)) {
         u64_c zero_pos;
         __asm__ volatile("vmovdqu8 (%[input]), %%ymm31\n\t"
-                         // The masking of vptestnmb is implicitly {z} anyway so
-                         // we can't/won't specify it here.
                          "vptestnmb %%ymm31, %%ymm31, %[zero_pos]\n\t"
                          : [zero_pos] "=&Yk"(zero_pos)
                          : [input] "r"(&str[offset])
@@ -61,12 +65,12 @@ inline StrNLenStatus str_n_len(Backtrace *_Nullable err_bt, u8 const *str,
             assert_dev(idx < 32);
 
             *len = add_unsafe_u64(offset, idx);
-            return StrNLenStatus::Ok;
+            return CheckedStrlenStatus::Ok;
         }
     }
 
     *len = U64_MAX;
-    return StrNLenStatus::NotFound;
+    return CheckedStrlenStatus::NotFound;
 }
 
 } // namespace zx
