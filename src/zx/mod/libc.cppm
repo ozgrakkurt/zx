@@ -38,19 +38,14 @@ memcpy(void *__restrict dest, void const *__restrict src, u64_c count) {
         u32_c const mask0 = (u32_c)fullmask;
         u32_c const mask1 = (u32_c)(fullmask >> 32);
 
-        __asm__ volatile(
-            "vmovdqu8 (%[input]), %%ymm29 %{%[mask0]%}%{z%}\n\t"
-            "vmovdqu8 %%ymm29, (%[output]) %{%[mask0]%}\n\t"
-            :
-            : [input] "r"(input), [output] "r"(output), [mask0] "Yk"(mask0)
-            : "memory", "ymm29");
-
-        __asm__ volatile(
-            "vmovdqu8 32(%[input]), %%ymm28 %{%[mask1]%}%{z%}\n\t"
-            "vmovdqu8 %%ymm28, 32(%[output]) %{%[mask1]%}\n\t"
-            :
-            : [input] "r"(input), [output] "r"(output), [mask1] "Yk"(mask1)
-            : "memory", "ymm28");
+        __asm__ volatile("vmovdqu8 (%[input]), %%ymm29 %{%[mask0]%}%{z%}\n\t"
+                         "vmovdqu8 32(%[input]), %%ymm28 %{%[mask1]%}%{z%}\n\t"
+                         "vmovdqu8 %%ymm29, (%[output]) %{%[mask0]%}\n\t"
+                         "vmovdqu8 %%ymm28, 32(%[output]) %{%[mask1]%}\n\t"
+                         :
+                         : [input] "r"(input), [output] "r"(output),
+                           [mask0] "Yk"(mask0), [mask1] "Yk"(mask1)
+                         : "memory", "ymm29", "ymm28");
     }
 
     for (; offset < count; offset += 64__wbu) {

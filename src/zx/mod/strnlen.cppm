@@ -1,0 +1,72 @@
+export module zx:strnlen;
+import :def;
+import :arith;
+import :backtrace;
+
+export namespace zx {
+
+enum class [[nodiscard]] StrNLenStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+};
+
+inline StrNLenStatus str_n_len(Backtrace *_Nullable err_bt, u8 const *str,
+                               u64 max_len, u64 *len) {
+    if (str == nullptr || len == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StrNLenStatus::Nullptr;
+    }
+
+    u64 offset = max_len % 32;
+    if (offset > 0) {
+        u32_c const loadmask =
+            __builtin_ia32_bzhi_si(U32_MAX, u64_to_u32_unsafe(offset));
+
+        u64_c zero_pos;
+        __asm__ volatile(
+            "vmovdqu8 (%[input]), %%ymm31 %{%[loadmask]%}%{z%}\n\t"
+            // The masking of vptestnmb is implicitly {z} anyway so we
+            // can't/won't specify it here.
+            "vptestnmb %%ymm31, %%ymm31, %[zero_pos]%{%[loadmask]%}\n\t"
+            : [zero_pos] "=&Yk"(zero_pos)
+            : [input] "r"(str), [loadmask] "Yk"(loadmask)
+            : "ymm31", "memory");
+
+        if (zero_pos != 0) {
+            // find first zero position
+            u8 const idx = (u8)__builtin_ctzg(zero_pos, 64);
+            // idx can't be oob of the vector.
+            assert_dev(idx < 32);
+
+            *len = idx;
+            return StrNLenStatus::Ok;
+        }
+    }
+
+    for (; offset < max_len; offset = add_unsafe_u64(offset, 32)) {
+        u64_c zero_pos;
+        __asm__ volatile("vmovdqu8 (%[input]), %%ymm31\n\t"
+                         // The masking of vptestnmb is implicitly {z} anyway so
+                         // we can't/won't specify it here.
+                         "vptestnmb %%ymm31, %%ymm31, %[zero_pos]\n\t"
+                         : [zero_pos] "=&Yk"(zero_pos)
+                         : [input] "r"(&str[offset])
+                         : "ymm31", "memory");
+
+        if (zero_pos != 0) {
+            // find first zero position
+            u8 const idx = (u8)__builtin_ctzg(zero_pos, 64);
+            // idx can't be oob of the vector.
+            assert_dev(idx < 32);
+
+            *len = add_unsafe_u64(offset, idx);
+            return StrNLenStatus::Ok;
+        }
+    }
+
+    *len = U64_MAX;
+    return StrNLenStatus::NotFound;
+}
+
+} // namespace zx

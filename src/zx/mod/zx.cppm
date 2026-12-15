@@ -33,3 +33,4 @@ export import :list;
 export import :perf_record;
 export import :fuzz;
 export import :hex;
+export import :strnlen;
