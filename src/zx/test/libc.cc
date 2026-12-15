@@ -250,6 +250,13 @@ int main() {
         assert(len <= cap);
         u64 const tail = sub_unsafe_u64(cap, len);
 
+        // Differences at the masked head/vector loop boundary, just inside the
+        // first full vector block, and at the start of a later block.
+        u64 const head = len % 32;
+        u64 const extra_diffs[] = {head, add_unsafe_u64(head, 1),
+                                   add_unsafe_u64(head, 32)};
+        u64 const n_extra_diffs = sizeof(extra_diffs) / sizeof(extra_diffs[0]);
+
         for (u64 p = 0; p < n_pairs; p++) {
             u64 const dst_off = pairs[p][0];
             u64 const src_off = pairs[p][1];
@@ -265,6 +272,12 @@ int main() {
                 check_memcmp(dst, src, dst_off, src_off, len, 0);
                 check_memcmp(dst, src, dst_off, src_off, len,
                              sub_unsafe_u64(len, 1));
+            }
+            for (u64 d = 0; d < n_extra_diffs; d++) {
+                if (extra_diffs[d] < len) {
+                    check_memcmp(dst, src, dst_off, src_off, len,
+                                 extra_diffs[d]);
+                }
             }
         }
 
