@@ -2,13 +2,13 @@ import zx;
 
 using namespace zx;
 
-extern "C" zx::u8 const *_Nullable ZX_FUZZ_INPUT_{};
-extern "C" zx::u8 const *_Nullable ZX_FUZZ_PATH_{};
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_INPUT_ = nullptr;
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_PATH_ = nullptr;
 
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
 // Set to true only while the fuzz target is executing.
-extern "C" bool ZX_FUZZ_ENABLE_COVERAGE_;
+extern "C" bool ZX_FUZZ_ENABLE_COVERAGE_ = false;
 
 FN_ATTR static bool is_coverage_enabled() {
     return __atomic_load_n(&ZX_FUZZ_ENABLE_COVERAGE_, __ATOMIC_ACQUIRE);
@@ -148,7 +148,7 @@ FN_ATTR static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
 // to happen because we ideally want to do > 100k iterations per second. This
 // probably indicates something very wrong with the fuzz engine or the fuzz
 // target or something else. So we panic if we find that this is the case.
-extern "C" bool ZX_FUZZ_TIMEOUT_HEARTBEAT_;
+extern "C" bool ZX_FUZZ_TIMEOUT_HEARTBEAT_ = false;
 
 FN_ATTR static void heartbeat() {
     compiler_barrier();
