@@ -52,11 +52,11 @@ inline CheckedStrlenStatus checked_strlen(Backtrace *_Nullable err_bt,
 
     for (; offset < max_len; offset = add_unsafe_u64(offset, 32)) {
         u64_c zero_pos;
-        __asm__ volatile("vmovdqu8 (%[input]), %%ymm31\n\t"
-                         "vptestnmb %%ymm31, %%ymm31, %[zero_pos]\n\t"
+        __asm__ volatile("vmovdqu8 (%[input]), %%ymm30\n\t"
+                         "vptestnmb %%ymm30, %%ymm30, %[zero_pos]\n\t"
                          : [zero_pos] "=&Yk"(zero_pos)
                          : [input] "r"(&str[offset])
-                         : "ymm31", "memory");
+                         : "ymm30", "memory");
 
         if (zero_pos != 0) {
             // find first zero position

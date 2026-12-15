@@ -183,53 +183,53 @@ inline __attribute__((no_builtin)) u64_c strlen(char const *str) {
     //
     // We can use vectorization by exploiting this fact.
 
-    // align down if needed so we don't go over a page boundary (4096 > 64)
-    if (!__builtin_is_aligned(str, 64)) {
+    // align down if needed so we don't go over a page boundary (4096 > 32)
+    if (!__builtin_is_aligned(str, 32)) {
         u64 const addr = (u64)str;
-        u64 const down_addr = __builtin_align_down(addr, 64);
+        u64 const down_addr = __builtin_align_down(addr, 32);
         assert_dev(addr >= down_addr);
         u64 const diff64 = addr - down_addr;
-        assert_dev(diff64 < 64);
+        assert_dev(diff64 < 32);
         u8 const diff = (u8)diff64;
-        u64_c const loadmask = shl_unsafe_u64(U64_MAX, diff);
+        u32_c const loadmask = shl_unsafe_u32(U32_MAX, diff);
         char const *down = (char const *)down_addr;
         u64_c zero_pos;
         __asm__ volatile(
-            "vmovdqu8 (%[down]), %%zmm31 %{%[loadmask]%}\n\t"
+            "vmovdqu8 (%[down]), %%ymm31%{%[loadmask]%}%{z%}\n\t"
             // The masking of vptestnmb is implicitly {z} anyway so we
             // can't/won't specify it here.
-            "vptestnmb %%zmm31, %%zmm31, %[zero_pos]%{%[loadmask]%}\n\t"
+            "vptestnmb %%ymm31, %%ymm31, %[zero_pos]%{%[loadmask]%}\n\t"
             : [zero_pos] "=&Yk"(zero_pos)
             : [down] "r"(down), [loadmask] "Yk"(loadmask)
-            : "zmm31", "memory");
+            : "ymm31", "memory");
         if (zero_pos != 0) {
             // find first zero position
             u8 const idx = (u8)__builtin_ctzg(zero_pos, 64);
             // idx can't be oob of the vector.
-            assert_dev(idx < 64);
+            assert_dev(idx < 32);
             assert_dev(idx >= diff);
-            return idx - diff;
+            return sub_unsafe_u64(idx, diff);
         }
     }
 
-    // read 64 byte aligned chunks so we never go over a page boundary (4096 >
-    // 64)
-    u64 const up_addr = __builtin_align_up((u64)str, 64);
+    // read 32 byte aligned chunks so we never go over a page boundary (4096 >
+    // 32)
+    u64 const up_addr = __builtin_align_up((u64)str, 32);
     assert_dev(up_addr >= (u64)str);
     u64 offset = up_addr - (u64)str;
 
-    for (;; offset += 64__wbu) {
+    for (;; offset += 32__wbu) {
         u64_c zero_pos;
-        __asm__ volatile("vmovdqu8 (%[str]), %%zmm31\n\t"
-                         "vptestnmb %%zmm31, %%zmm31, %[zero_pos]\n\t"
+        __asm__ volatile("vmovdqu8 (%[str]), %%ymm30\n\t"
+                         "vptestnmb %%ymm30, %%ymm30, %[zero_pos]\n\t"
                          : [zero_pos] "=Yk"(zero_pos)
                          : [str] "r"(&str[offset])
-                         : "zmm31", "memory");
+                         : "ymm30", "memory");
         if (zero_pos != 0) {
             // find first zero position
             u8 const idx = (u8)__builtin_ctzg(zero_pos, 64);
             // idx can't be oob of the vector.
-            assert_dev(idx < 64);
+            assert_dev(idx < 32);
             return offset + idx;
         }
     }
