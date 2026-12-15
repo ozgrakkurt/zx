@@ -119,50 +119,51 @@ inline __attribute__((no_builtin)) i32_c memcmp(void const *lhs,
     u8 const *left = (u8 const *)lhs;
     u8 const *right = (u8 const *)rhs;
 
-    u64 offset = count % 64;
+    u64 offset = count % 32;
     if (offset > 0) {
-        u64_c const loadmask = __builtin_ia32_bzhi_di(U64_MAX, offset);
+        u32_c const loadmask =
+            __builtin_ia32_bzhi_si(U32_MAX, u64_to_u32_unsafe(offset));
         u64_c nonzero_mask;
         __asm__ volatile(
-            "vmovdqu8 (%[left]), %%zmm31 %{%[loadmask]%}%{z%}\n\t"
-            "vmovdqu8 (%[right]), %%zmm30 %{%[loadmask]%}%{z%}\n\t"
+            "vmovdqu8 (%[left]), %%ymm31 %{%[loadmask]%}%{z%}\n\t"
+            "vmovdqu8 (%[right]), %%ymm30 %{%[loadmask]%}%{z%}\n\t"
             // 4 means Not Equal OP
-            "vpcmpub $4, %%zmm30, %%zmm31, %[nonzero_mask]\n\t"
-            : [nonzero_mask] "=Yk"(nonzero_mask)
+            "vpcmpub $4, %%ymm30, %%ymm31, %[nonzero_mask]\n\t"
+            : [nonzero_mask] "=&Yk"(nonzero_mask)
             : [left] "r"(left), [right] "r"(right), [loadmask] "Yk"(loadmask)
-            : "memory", "zmm31", "zmm30");
+            : "memory", "ymm31", "ymm30");
         if (nonzero_mask != 0) {
             // find first diff
             u8 const idx = (u8)__builtin_ctzg(nonzero_mask, 64);
             // idx can't be oob of the vector.
-            assert_dev(idx < 64);
+            assert_dev(idx < 32);
             // idx can't be oob of unaligned part size.
             assert_dev(idx < offset);
             u64 const pos = idx;
-            i32 const ret = i32{left[pos]} - i32{right[pos]};
+            i32 const ret = wrapping_sub_i32(left[pos], right[pos]);
             // can't be equal
             assert_dev(ret != 0);
             return ret;
         }
     }
 
-    for (; offset < count; offset += 64__wbu) {
+    for (; offset < count; offset += 32__wbu) {
         u64_c nonzero_mask;
         __asm__ volatile(
-            "vmovdqu8 (%[left]), %%zmm29\n\t"
-            "vmovdqu8 (%[right]), %%zmm28\n\t"
+            "vmovdqu8 (%[left]), %%ymm29\n\t"
+            "vmovdqu8 (%[right]), %%ymm28\n\t"
             // 4 means Not Equal OP
-            "vpcmpub $4, %%zmm28, %%zmm29, %[nonzero_mask]\n\t"
-            : [nonzero_mask] "=Yk"(nonzero_mask)
+            "vpcmpub $4, %%ymm28, %%ymm29, %[nonzero_mask]\n\t"
+            : [nonzero_mask] "=&Yk"(nonzero_mask)
             : [left] "r"(&left[offset]), [right] "r"(&right[offset])
-            : "memory", "zmm29", "zmm28");
+            : "memory", "ymm29", "ymm28");
         if (nonzero_mask != 0) {
             // find first diff
             u8 const idx = (u8)__builtin_ctzg(nonzero_mask, 64);
             // idx can't be oob of the vector.
-            assert_dev(idx < 64);
+            assert_dev(idx < 32);
             u64 const pos = offset + idx;
-            i32 const ret = i32{left[pos]} - i32{right[pos]};
+            i32 const ret = wrapping_sub_i32(left[pos], right[pos]);
             // can't be equal
             assert_dev(ret != 0);
             return ret;
@@ -222,7 +223,7 @@ inline __attribute__((no_builtin)) u64_c strlen(char const *str) {
         u64_c zero_pos;
         __asm__ volatile("vmovdqu8 (%[str]), %%ymm30\n\t"
                          "vptestnmb %%ymm30, %%ymm30, %[zero_pos]\n\t"
-                         : [zero_pos] "=Yk"(zero_pos)
+                         : [zero_pos] "=&Yk"(zero_pos)
                          : [str] "r"(&str[offset])
                          : "ymm30", "memory");
         if (zero_pos != 0) {
