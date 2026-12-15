@@ -7,11 +7,6 @@ import :assert;
 import :rapidhash_v3;
 import :fmt;
 
-// This being set to `nullptr` will make the panic_handler just not write a
-// crash input file.
-extern "C" zx::u8 const *_Nullable ZX_FUZZ_INPUT_;
-extern "C" zx::u8 const *_Nullable ZX_FUZZ_PATH_;
-
 export namespace zx {
 
 namespace fuzz {
@@ -81,114 +76,31 @@ struct Input {
     }
 };
 
-// Expected to be defined by the specific fuzz target in
-// src/<entry>/fuzz/<fuzz_target_name>.cc
-//
-// Called once before fuzzing starts.
-//
-// The pointer it returns will be passed as `usr_ctx` to the `target`
-// function.
-//
-// Should always produce the same result.
-// Meaning it should be deterministic and idempotent.
-void *target_setup(Backtrace *_Nullable err_bt);
+typedef void *setup_fn();
+typedef void *make_input_fn(void *usr_ctx, Input *input);
+typedef void target_fn(void *usr_ctx, void *usr_input);
 
-// Expected to be defined by the specific fuzz target in
-// src/<entry>/fuzz/<fuzz_target_name>.cc
-//
-// Called before each call to `target` to construct a user-defined input based
-// on the given `Input`.
-//
-// The returned pointer will be passed as `usr_input` to the `target` function.
-//
-// The reason we want to have a seperate function for this is so we can avoid
-// coverage pollution cause by input
-//  construction operations.
-//
-// This function is expected to be idempotent and deterministic, meaning we
-// expect it to generate the same exact output given the same Input.
-void *target_make_input(Backtrace *_Nullable err_bt, void *usr_ctx,
-                        Input *input);
+struct Params {
+    // From main()
+    i32_c argc;
+    i8_c **argv;
+    i8_c **envp;
+    // Functions that implement the fuzz target:
+    //
+    // Called once at startup
+    setup_fn setup;
+    // Called on each iteration to construct the user defined input based on the
+    // fuzz::Input
+    make_input_fn make_input;
+    // Called on each iteration to run the code that is being tested. Code
+    // coverage is only collected while this function is running.
+    target_fn target;
+};
 
-// Expected to be defined by the specific fuzz target in
-// src/<entry>/fuzz/<fuzz_target_name>.cc
-//
-// Called repeatedly with different outputs to run the fuzz test.
-//
-// Should always produce the same result given the same input.
-// Meaning it should be deterministic and idempotent.
-void target(Backtrace *_Nullable err_bt, void *usr_ctx, void *usr_input);
+[[noreturn]] void entry(Params params);
 
-constexpr u64 INPUT_SIZE_ = u64{1} << 12;
-
-inline void compiler_barrier_() { __asm__ volatile("" ::: "memory"); }
-
-// Used by panic_handler to save a crashing input to disk so it can be retried
-// on next fuzz runs.
-inline void save_crashing_input_() {
-    // Gotta be paranoid about reading these because they are mutable global
-    // variables.
-    compiler_barrier_();
-    u8 const *fuzz_input_ptr =
-        __atomic_load_n(&ZX_FUZZ_INPUT_, __ATOMIC_ACQUIRE);
-    u8 const *fuzz_path_ptr = __atomic_load_n(&ZX_FUZZ_PATH_, __ATOMIC_ACQUIRE);
-    compiler_barrier_();
-
-    if (fuzz_input_ptr == nullptr) {
-        return;
-    }
-
-    assert(fuzz_path_ptr != nullptr);
-
-    Backtrace err_bt = Backtrace::init();
-
-    u8 fmt_buf[4096];
-    __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
-
-    Fmt path_builder =
-        Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
-
-    bool path_overflow = false;
-
-    Slice<u8> fuzz_path =
-        CString::init_unsafe((char const *)fuzz_path_ptr).as_slice();
-
-    path_builder.push_str(fuzz_path, &path_overflow);
-
-    assert(fuzz_path.len() > 0);
-    // Has to be an absolute path.
-    assert(fuzz_path.read_unsafe(0) == '/');
-    u8 const last = fuzz_path.read_last_unsafe();
-    if (last != '/') {
-        path_builder.push_char('/', &path_overflow);
-    }
-
-    path_builder.push_cstr_unsafe("crash/", &path_overflow);
-
-    Slice<u8> const fuzz_input =
-        Slice<u8>::init_unsafe(fuzz_input_ptr, INPUT_SIZE_);
-    u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
-    path_builder.push_u64_hex(hash, &path_overflow);
-
-    path_builder.push_char('\0', &path_overflow);
-
-    assert(!path_overflow);
-
-    CString const path =
-        CString::init_unsafe((char const *)path_builder.written().ptr());
-    assert(add_unsafe_u64(path.len(), 1) == path_builder.n_written());
-
-    assert_with_trace(io::WriteFileStatus::Ok ==
-                          io::write_file(&err_bt, path, fuzz_input),
-                      &err_bt);
-}
-
-// Used by the fuzz engine impl to load previous crashing inputs and re-run
-// them.
-inline Slice<Slice<u8>> load_crashing_inputs_() {
-    // TODO:
-    panic();
-}
+// Used by panic_handler to save the crashing fuzz input.
+void save_crashing_input_();
 
 } // namespace fuzz
 
