@@ -2,10 +2,17 @@ import zx;
 
 using namespace zx;
 
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_INPUT_{};
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_PATH_{};
+
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
 // Set to true only while the fuzz target is executing.
-static bool ENABLE_COVERAGE;
+extern "C" bool ZX_FUZZ_ENABLE_COVERAGE_;
+
+FN_ATTR static bool is_coverage_enabled() {
+    return __atomic_load_n(&ZX_FUZZ_ENABLE_COVERAGE_, __ATOMIC_ACQUIRE);
+}
 
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
@@ -16,7 +23,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
     (void)guard_variable;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -25,7 +32,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -34,7 +41,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -43,7 +50,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -52,7 +59,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -61,7 +68,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -71,7 +78,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -81,7 +88,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -91,7 +98,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
     (void)arg1;
     (void)arg2;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -100,7 +107,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
     (void)val;
     (void)cases;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -108,7 +115,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
     (void)val;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -116,7 +123,7 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
     (void)val;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
@@ -124,12 +131,14 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
     (void)callee;
 
-    if (!ENABLE_COVERAGE) {
+    if (!is_coverage_enabled()) {
         return;
     }
 }
 
 extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
+
+FN_ATTR static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
 
 // Set to true on every fuzz iteration. Set to false by the timeout_handler_
 // which is invoked by kernel every second.
@@ -139,13 +148,20 @@ extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
 // to happen because we ideally want to do > 100k iterations per second. This
 // probably indicates something very wrong with the fuzz engine or the fuzz
 // target or something else. So we panic if we find that this is the case.
-static bool TIMEOUT_HEARTBEAT;
+extern "C" bool ZX_FUZZ_TIMEOUT_HEARTBEAT_;
 
-FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
-                                     void *ucontext) {
+FN_ATTR static void heartbeat() {
+    compiler_barrier();
+    __atomic_store_n(&ZX_FUZZ_TIMEOUT_HEARTBEAT_, true, __ATOMIC_RELEASE);
+    compiler_barrier();
+}
+
+FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
+                                    void *ucontext) {
     (void)info;
 
-    if (!TIMEOUT_HEARTBEAT) {
+    if (!__atomic_exchange_n(&ZX_FUZZ_TIMEOUT_HEARTBEAT_, false,
+                             __ATOMIC_ACQ_REL)) {
         io::print_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
@@ -161,13 +177,11 @@ FN_ATTR static void timeout_handler_(i32_c signum, signal::SigInfo *info,
         i32 const signum_ = signum;
         panic_handler(&signum_, &panic_trace_params, nullptr);
     }
-
-    TIMEOUT_HEARTBEAT = false;
 }
 
 FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
     signal::SigAction act = signal::SigAction{
-        .sigaction = timeout_handler_,
+        .sigaction = timeout_handler,
         .flags = signal::SA_SIGINFO,
         .mask = signal::SigSet::init(),
     };
@@ -192,17 +206,14 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
         err_bt);
 }
 
-FN_ATTR static void barrier() { __asm__ volatile("" ::: "memory"); }
-
-FN_ATTR static int main_(i8_c const *const *envp) {
-    // Not necessary since we expect the globals to start 0 initialized but do
-    // it anyway.
-    ENABLE_COVERAGE = false;
-    fuzz::INPUT_ = nullptr;
-    barrier();
+FN_ATTR static int main_impl(i8_c const *const *envp) {
+    // These aren't really necessary since we expect the globals to be zero
+    // initialized, but do it anyway to make it clear.
+    __atomic_store_n(&ZX_FUZZ_INPUT_, nullptr, __ATOMIC_RELEASE);
+    __atomic_store_n(&ZX_FUZZ_ENABLE_COVERAGE_, false, __ATOMIC_RELEASE);
+    compiler_barrier();
 
     // Setup config and resources for the fuzz loop:
-
     Backtrace err_bt = Backtrace::init();
 
     constexpr u64 SECONDS_TO_NANOS = 1'000'000'000;
@@ -272,8 +283,8 @@ FN_ATTR static int main_(i8_c const *const *envp) {
                           TimeInfo::init(&err_bt, &time_info),
                       &err_bt);
 
-    TIMEOUT_HEARTBEAT = true;
-    barrier();
+    heartbeat();
+
     setup_timeout(&err_bt);
 
     // Iterate the previous crashing inputs and run them one-by-one.
@@ -282,8 +293,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
     // just do a basic run to check if running one of these crashes or hangs the
     // target again.
     for (u64 i = 0; i < crashing_inputs.len(); i++) {
-        TIMEOUT_HEARTBEAT = true;
-        barrier();
+        heartbeat();
 
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz::INPUT_SIZE_);
@@ -295,26 +305,28 @@ FN_ATTR static int main_(i8_c const *const *envp) {
 
     // Set this so the panic_handler can save crashing input
     assert(fuzz_input_bytes.len() == fuzz::INPUT_SIZE_);
-    fuzz::INPUT_ = fuzz_input_bytes.ptr();
-    barrier();
+
+    compiler_barrier();
+    __atomic_store_n(&ZX_FUZZ_INPUT_, fuzz_input_bytes.ptr(), __ATOMIC_RELEASE);
+    compiler_barrier();
 
     Timer timer = Timer::init(time_info);
     // Main loop
     while (timer.elapsed() < time_limit_nanos) {
-        TIMEOUT_HEARTBEAT = true;
-        barrier();
+        heartbeat();
 
         fuzz::Input input =
             fuzz::Input::init_(fuzz_input_bytes.as_const(), limits, false);
         void *const usr_input =
             fuzz::target_make_input(&err_bt, usr_ctx, &input);
-        barrier();
-        ENABLE_COVERAGE = true;
-        barrier();
+
+        compiler_barrier();
+        __atomic_store_n(&ZX_FUZZ_ENABLE_COVERAGE_, true, __ATOMIC_RELEASE);
+        compiler_barrier();
         fuzz::target(&err_bt, usr_ctx, usr_input);
-        barrier();
-        ENABLE_COVERAGE = false;
-        barrier();
+        compiler_barrier();
+        __atomic_store_n(&ZX_FUZZ_ENABLE_COVERAGE_, false, __ATOMIC_RELEASE);
+        compiler_barrier();
 
         // TODO: Read/Clear coverage and check how many knobs the fuzz target
         // used.
@@ -332,7 +344,7 @@ FN_ATTR static int main_(i8_c const *const *envp) {
 // its own `main`, which is only valid for fuzz targets. Verify the runtime
 // marker so a binary or test target that forgot its `main` fails loudly instead
 // of silently starting the fuzz loop.
-FN_ATTR static void check_fuzz_env_(i8_c const *const *envp) {
+FN_ATTR static void check_fuzz_env(i8_c const *const *envp) {
     CString fuzz_str;
     env::GetStatus const status = env::get_unsafe(
         nullptr, envp, CString::init_unsafe("ZX_FUZZ").as_slice(), &fuzz_str);
@@ -352,7 +364,7 @@ __attribute__((weak)) int main(i32_c argc, i8_c **argv, i8_c **envp) {
     (void)argc;
     (void)argv;
 
-    check_fuzz_env_(envp);
+    check_fuzz_env(envp);
 
-    return main_(envp);
+    return main_impl(envp);
 }

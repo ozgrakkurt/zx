@@ -7,6 +7,11 @@ import :assert;
 import :rapidhash_v3;
 import :fmt;
 
+// This being set to `nullptr` will make the panic_handler just not write a
+// crash input file.
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_INPUT_;
+extern "C" zx::u8 const *_Nullable ZX_FUZZ_PATH_;
+
 export namespace zx {
 
 namespace fuzz {
@@ -116,19 +121,24 @@ void target(Backtrace *_Nullable err_bt, void *usr_ctx, void *usr_input);
 
 constexpr u64 INPUT_SIZE_ = u64{1} << 12;
 
-// This being set to `nullptr` will make the panic_handler just not write a
-// crash input file.
-u8 const *_Nullable INPUT_;
-char const *_Nullable FUZZ_PATH_;
+inline void compiler_barrier_() { __asm__ volatile("" ::: "memory"); }
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
 inline void save_crashing_input_() {
-    if (INPUT_ == nullptr) {
+    // Gotta be paranoid about reading these because they are mutable global
+    // variables.
+    compiler_barrier_();
+    u8 const *fuzz_input_ptr =
+        __atomic_load_n(&ZX_FUZZ_INPUT_, __ATOMIC_ACQUIRE);
+    u8 const *fuzz_path_ptr = __atomic_load_n(&ZX_FUZZ_PATH_, __ATOMIC_ACQUIRE);
+    compiler_barrier_();
+
+    if (fuzz_input_ptr == nullptr) {
         return;
     }
 
-    assert(FUZZ_PATH_ != nullptr);
+    assert(fuzz_path_ptr != nullptr);
 
     Backtrace err_bt = Backtrace::init();
 
@@ -140,8 +150,8 @@ inline void save_crashing_input_() {
 
     bool path_overflow = false;
 
-    Slice<u8> fuzz_path = Slice<u8>::init_unsafe((u8 const *)FUZZ_PATH_,
-                                                 __builtin_strlen(FUZZ_PATH_));
+    Slice<u8> fuzz_path =
+        CString::init_unsafe((char const *)fuzz_path_ptr).as_slice();
 
     path_builder.push_str(fuzz_path, &path_overflow);
 
@@ -155,7 +165,8 @@ inline void save_crashing_input_() {
 
     path_builder.push_cstr_unsafe("crash/", &path_overflow);
 
-    Slice<u8> const fuzz_input = Slice<u8>::init_unsafe(INPUT_, INPUT_SIZE_);
+    Slice<u8> const fuzz_input =
+        Slice<u8>::init_unsafe(fuzz_input_ptr, INPUT_SIZE_);
     u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
     path_builder.push_u64_hex(hash, &path_overflow);
 
