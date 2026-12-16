@@ -76,7 +76,6 @@ struct Input {
     }
 };
 
-typedef void *setup_fn();
 typedef void *make_input_fn(void *usr_ctx, Input *input);
 typedef void target_fn(void *usr_ctx, void *usr_input);
 
@@ -85,10 +84,9 @@ struct Params {
     i32_c argc;
     i8_c **argv;
     i8_c **envp;
-    // Functions that implement the fuzz target:
-    //
-    // Called once at startup
-    setup_fn setup;
+    // User provided context, passed to user callbacks.
+    void *usr_ctx;
+    // Callbacks that implement the fuzz target:
     // Called on each iteration to construct the user defined input based on the
     // fuzz::Input
     make_input_fn make_input;
