@@ -391,7 +391,7 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
     }
 }
 
-FN_ATTR static void entry(fuzz::Params params) {
+FN_ATTR static void entry_impl(fuzz::Params params) {
     Backtrace err_bt = Backtrace::init();
 
     Env const env = load_env(&err_bt, params.envp);
@@ -437,6 +437,6 @@ FN_ATTR static void entry(fuzz::Params params) {
 }
 
 [[noreturn]] void fuzz::entry(fuzz::Params params) {
-    entry(params);
+    entry_impl(params);
     sys::exit_group(0);
 }
