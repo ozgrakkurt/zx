@@ -396,11 +396,41 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         params.target(params.usr_ctx, usr_input);
         __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
 
-        // TODO: Read/Clear coverage and check how many knobs the fuzz target
-        // used.
-        // TODO: update input
+        assert(input.n_read_() > 0);
+
+        u64 mut_index = sub_unsafe_u64(input.n_read_(), 1);
+
+        // TODO: Read/Clear coverage and do power scheduling.
+
+        // Check if current mut_index value reached the limit and go back to the
+        // previous knob if it did.
+        while (true) {
+            u8 const val = state.fuzz_input.read_unsafe(mut_index);
+            u8 const limit = state.fuzz_input_limits.read_unsafe(mut_index);
+
+            assert(limit > 0);
+            assert(val < limit);
+
+            u8 const new_val = mod_unsafe_u8(add_unsafe_u8(val, 1), limit);
+            state.fuzz_input.write_unsafe(mut_index, new_val);
+
+            if (new_val != 0) {
+                break;
+            }
+
+            if (mut_index == 0) {
+                // This means we exhausted all knobs.
+                // TODO: Do w/e we are doing ON EXIT.
+                return;
+            }
+
+            // Move to the the previous knob.
+            state.fuzz_input_limits.write_unsafe(mut_index, 0);
+            mut_index--;
+        }
     }
 
+    // ON EXIT:
     // TODO: write metrics. iterations/sec. perf_record. max knob depth. num pc
     // edges covered.
     // TODO: Save state and exit.
