@@ -2,10 +2,6 @@ import zx;
 
 using namespace zx;
 
-// x86_64 syscall numbers, not wrapped in zx:sys yet.
-constexpr u64 NR_MKDIR = 83;
-constexpr u64 NR_RMDIR = 84;
-
 static CString make_path(u8 *buf, u64 buf_len, Slice<u8> base,
                          char const *suffix) {
     Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
@@ -35,21 +31,27 @@ static CString make_crash_file_path(u8 *buf, u64 buf_len,
 
 static void unlink_if_exists(Backtrace *err_bt, CString path) {
     sys::UnlinkAtStatus const status =
-        sys::unlink_at(err_bt, sys::AT_FDCWD, path.ptr(), 0);
+        sys::unlinkat(err_bt, sys::AT_FDCWD, path.ptr(), 0);
     assert(status == sys::UnlinkAtStatus::Ok ||
            status == sys::UnlinkAtStatus::ENoEnt);
 }
 
 static void rmdir_if_exists(CString path) {
-    (void)syscall1(NR_RMDIR, (u64)path.ptr());
+    sys::UnlinkAtStatus const status =
+        sys::unlinkat(nullptr, sys::AT_FDCWD, path.ptr(), sys::AT_REMOVEDIR);
+    assert(status == sys::UnlinkAtStatus::Ok ||
+           status == sys::UnlinkAtStatus::ENoEnt);
 }
 
 static void mkdir_or_panic(CString path) {
-    assert(syscall2(NR_MKDIR, (u64)path.ptr(), (u64)sys::S_IRWXU) == 0);
+    assert(sys::MkdirAtStatus::Ok ==
+           sys::mkdir_at(nullptr, sys::AT_FDCWD, path.ptr(), sys::S_IRWXU));
 }
 
 static void rmdir_or_panic(CString path) {
-    assert(syscall1(NR_RMDIR, (u64)path.ptr()) == 0);
+    assert(sys::UnlinkAtStatus::Ok == sys::unlinkat(nullptr, sys::AT_FDCWD,
+                                                    path.ptr(),
+                                                    sys::AT_REMOVEDIR));
 }
 
 int main() {
@@ -154,8 +156,7 @@ int main() {
     assert(loaded.len() == 0);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
-    mkdir_or_panic(crash_dir);
-
+    // Saving creates the missing crash directory.
     fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, input);
     // Saving the same input twice overwrites the same file.
     fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, input);

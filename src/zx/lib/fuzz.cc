@@ -213,13 +213,11 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
 
     // This is a decent limit, we want to ideally be doing > 100k iterations a
     // second so an iteration taking more than a second is unacceptable.
-    i64 const one_second = 1'000'000;
-
     // ITIMER_VIRTUAL counts user CPU time, so the limit is on how much work the
     // fuzz target does rather than how long it waits.
     sys::ITimerVal const timeout = {
-        .it_interval = {.tv_sec = 0, .tv_usec = one_second},
-        .it_value = {.tv_sec = 0, .tv_usec = one_second},
+        .it_interval = {.tv_sec = 1, .tv_usec = 0},
+        .it_value = {.tv_sec = 1, .tv_usec = 0},
     };
 
     __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
@@ -355,8 +353,8 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz_::FUZZ_INPUT_SIZE);
         fuzz::Input input = fuzz::Input::init_(input_bytes, dummy_limits, true);
-        void *const usr_input = params.make_input(params.usr_ctx, &input);
-        params.target(params.usr_ctx, usr_input);
+        params.make_input(params.usr_ctx, &input);
+        params.target(params.usr_ctx);
     }
 }
 
@@ -390,10 +388,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const(),
                                                state.fuzz_input_limits, false);
-        void *const usr_input = params.make_input(params.usr_ctx, &input);
+        params.make_input(params.usr_ctx, &input);
 
         __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
-        params.target(params.usr_ctx, usr_input);
+        params.target(params.usr_ctx);
         __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
 
         assert(input.n_read_() > 0);
@@ -431,8 +429,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     }
 
     // ON EXIT:
-    // TODO: write metrics. iterations/sec. perf_record. max knob depth. num pc
-    // edges covered.
+    // TODO: write metrics. iterations/sec. timings of make_input/target funcs.
+    // perf_record. max knob depth. num pc edges covered.
     // TODO: Save state and exit.
 }
 

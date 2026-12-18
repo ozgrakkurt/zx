@@ -83,9 +83,6 @@ struct Input {
     }
 };
 
-using make_input_fn = void *(void *usr_ctx, Input *input);
-using target_fn = void(void *usr_ctx, void *usr_input);
-
 struct Params {
     // From main()
     i32_c argc;
@@ -96,10 +93,10 @@ struct Params {
     // Callbacks that implement the fuzz target:
     // Called on each iteration to construct the user defined input based on the
     // fuzz::Input
-    make_input_fn make_input;
+    void (*make_input)(void *usr_ctx, Input *input);
     // Called on each iteration to run the code that is being tested. Code
     // coverage is only collected while this function is running.
-    target_fn target;
+    void (*target)(void *usr_ctx);
 };
 
 [[noreturn]] void entry(Params params);
@@ -136,7 +133,22 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
         path_builder.push_char('/', &path_overflow);
     }
 
-    path_builder.push_cstr_unsafe("crash/", &path_overflow);
+    path_builder.push_cstr_unsafe("crash", &path_overflow);
+    path_builder.push_char('\0', &path_overflow);
+    assert(!path_overflow);
+
+    CString const crash_dir =
+        CString::init_unsafe((char const *)path_builder.written().ptr());
+    sys::MkdirAtStatus const mkdir_status =
+        sys::mkdir_at(err_bt, sys::AT_FDCWD, crash_dir.ptr(), sys::S_IRWXU);
+    assert_with_trace(mkdir_status == sys::MkdirAtStatus::Ok ||
+                          mkdir_status == sys::MkdirAtStatus::EExist,
+                      err_bt);
+
+    u64 const crash_dir_len = sub_unsafe_u64(path_builder.n_written(), 1);
+    path_builder.resize(crash_dir_len, &path_overflow);
+    assert(!path_overflow);
+    path_builder.push_char('/', &path_overflow);
 
     u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
     path_builder.push_u64_hex(hash, &path_overflow);

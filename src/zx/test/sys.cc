@@ -55,7 +55,7 @@ static i32 open_temporary_file(Backtrace *err_bt) {
     assert(fd != -1);
 
     assert_with_trace(sys::UnlinkAtStatus::Ok ==
-                          sys::unlink_at(err_bt, sys::AT_FDCWD, path, 0),
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, path, 0),
                       err_bt);
 
     return fd;
@@ -398,6 +398,110 @@ static void test_ioctl(Backtrace *err_bt) {
                       err_bt);
 }
 
+static void test_mkdir_at(Backtrace *err_bt) {
+    u8 dir_buf[64];
+    make_tmp_path(dir_buf, sizeof(dir_buf), err_bt);
+    u8 const *dir = dir_buf;
+
+    u8 child_buf[128];
+    Fmt child_fmt =
+        Fmt::init(SliceMut<u8>::init_unsafe(child_buf, sizeof(child_buf)));
+    bool overflow = false;
+    child_fmt.push_cstr_unsafe((char const *)dir, &overflow);
+    child_fmt.push_cstr_unsafe("/child", &overflow);
+    child_fmt.push_char('\0', &overflow);
+    assert(!overflow);
+    u8 const *child = child_fmt.written().ptr();
+
+    assert_with_trace(
+        sys::MkdirAtStatus::ENoEnt ==
+            sys::mkdir_at(err_bt, sys::AT_FDCWD, child, sys::S_IRWXU),
+        err_bt);
+    assert_with_trace(
+        sys::MkdirAtStatus::Nullptr ==
+            sys::mkdir_at(err_bt, sys::AT_FDCWD, nullptr, sys::S_IRWXU),
+        err_bt);
+    assert_with_trace(sys::MkdirAtStatus::EBadF ==
+                          sys::mkdir_at(err_bt, -1,
+                                        (u8 const *)"relative_child",
+                                        sys::S_IRWXU),
+                      err_bt);
+    assert_with_trace(
+        sys::MkdirAtStatus::Ok ==
+            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
+        err_bt);
+    assert_with_trace(
+        sys::MkdirAtStatus::EExist ==
+            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
+        err_bt);
+    assert_with_trace(
+        sys::UnlinkAtStatus::Ok ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
+        err_bt);
+}
+
+static void test_unlinkat_dir(Backtrace *err_bt) {
+    u8 dir_buf[64];
+    make_tmp_path(dir_buf, sizeof(dir_buf), err_bt);
+    u8 const *dir = dir_buf;
+
+    u8 child_buf[128];
+    Fmt child_fmt =
+        Fmt::init(SliceMut<u8>::init_unsafe(child_buf, sizeof(child_buf)));
+    bool overflow = false;
+    child_fmt.push_cstr_unsafe((char const *)dir, &overflow);
+    child_fmt.push_cstr_unsafe("/child", &overflow);
+    child_fmt.push_char('\0', &overflow);
+    assert(!overflow);
+    u8 const *child = child_fmt.written().ptr();
+
+    assert_with_trace(
+        sys::UnlinkAtStatus::Nullptr ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, nullptr, sys::AT_REMOVEDIR),
+        err_bt);
+    assert_with_trace(sys::UnlinkAtStatus::EInval ==
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, (u8 const *)".",
+                                        sys::AT_REMOVEDIR),
+                      err_bt);
+    assert_with_trace(
+        sys::UnlinkAtStatus::ENoEnt ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
+        err_bt);
+
+    assert_with_trace(
+        sys::MkdirAtStatus::Ok ==
+            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
+        err_bt);
+
+    i32 fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, child, sys::O_WRONLY | sys::O_CREAT,
+                                    sys::S_IRWXU, &fd),
+                      err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    assert_with_trace(
+        sys::UnlinkAtStatus::ENotEmpty ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
+        err_bt);
+    assert_with_trace(
+        sys::UnlinkAtStatus::ENotDir ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, child, sys::AT_REMOVEDIR),
+        err_bt);
+
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, child, 0),
+                      err_bt);
+    assert_with_trace(
+        sys::UnlinkAtStatus::Ok ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
+        err_bt);
+    assert_with_trace(
+        sys::UnlinkAtStatus::ENoEnt ==
+            sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
+        err_bt);
+}
+
 static void test_link_at(Backtrace *err_bt) {
     u8 src_buf[64];
     make_tmp_path(src_buf, sizeof(src_buf), err_bt);
@@ -513,10 +617,10 @@ static void test_link_at(Backtrace *err_bt) {
         err_bt);
 
     assert_with_trace(sys::UnlinkAtStatus::Ok ==
-                          sys::unlink_at(err_bt, sys::AT_FDCWD, src, 0),
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, src, 0),
                       err_bt);
     assert_with_trace(sys::UnlinkAtStatus::Ok ==
-                          sys::unlink_at(err_bt, sys::AT_FDCWD, link, 0),
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, link, 0),
                       err_bt);
 }
 
@@ -528,5 +632,7 @@ int main() {
     test_getdents64(&err_bt);
     test_getrusage(&err_bt);
     test_ioctl(&err_bt);
+    test_mkdir_at(&err_bt);
+    test_unlinkat_dir(&err_bt);
     test_link_at(&err_bt);
 }

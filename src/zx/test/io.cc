@@ -87,7 +87,7 @@ int main() {
     CString const path =
         CString::init_unsafe((char const *)path_fmt.written().ptr());
 
-    (void)sys::unlink_at(nullptr, sys::AT_FDCWD, path.ptr(), 0);
+    (void)sys::unlinkat(nullptr, sys::AT_FDCWD, path.ptr(), 0);
 
     assert(io::WriteFileStatus::Ok == io::write_file(&err, path, data_slice));
 
@@ -104,7 +104,7 @@ int main() {
     assert(bytes_equal(read_back.as_const(), shorter_slice));
 
     assert(sys::UnlinkAtStatus::Ok ==
-           sys::unlink_at(&err, sys::AT_FDCWD, path.ptr(), 0));
+           sys::unlinkat(&err, sys::AT_FDCWD, path.ptr(), 0));
 
     assert_with_trace(sys::MMapStatus::Ok == sys::munmap(&err, mem, MEM_CAP),
                       &err);

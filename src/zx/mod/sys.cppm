@@ -270,6 +270,7 @@ constexpr u64 NR_MADVISE = 28;
 constexpr u64 NR_SETITIMER = 38;
 constexpr u64 NR_EXIT_GROUP = 231;
 constexpr u64 NR_EXIT = 60;
+constexpr u64 NR_MKDIRAT = 258;
 constexpr u64 NR_UNLINKAT = 263;
 constexpr u64 NR_LINKAT = 265;
 constexpr u64 NR_PREAD64 = 17;
@@ -1294,8 +1295,8 @@ enum class [[nodiscard]] UnlinkAtStatus : u8_c {
     ENotEmpty,
 };
 
-inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
-                                u8 const *pathname, i32 flags) {
+inline UnlinkAtStatus unlinkat(Backtrace *_Nullable err_bt, i32 dirfd,
+                               u8 const *pathname, i32 flags) {
     if (pathname == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return UnlinkAtStatus::Nullptr;
@@ -1374,6 +1375,113 @@ inline UnlinkAtStatus unlink_at(Backtrace *_Nullable err_bt, i32 dirfd,
     }
 
     return UnlinkAtStatus::Ok;
+}
+
+enum class [[nodiscard]] MkdirAtStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EAcces,
+    EBadF,
+    EDQuot,
+    EExist,
+    EFault,
+    EInval,
+    ELoop,
+    EMLink,
+    ENameTooLong,
+    ENoEnt,
+    ENoMem,
+    ENoSpc,
+    ENotDir,
+    EPerm,
+    ERoFs,
+    EOverflow,
+};
+
+inline MkdirAtStatus mkdir_at(Backtrace *_Nullable err_bt, i32 dirfd,
+                              u8 const *pathname, u32 mode) {
+    if (pathname == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return MkdirAtStatus::Nullptr;
+    }
+
+    u64 const res = syscall3(NR_MKDIRAT, (u64)dirfd, (u64)pathname, (u64)mode);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EACCES: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EAcces;
+        }
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EBadF;
+        }
+        case EDQUOT: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EDQuot;
+        }
+        case EEXIST: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EExist;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EInval;
+        }
+        case ELOOP: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ELoop;
+        }
+        case EMLINK: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EMLink;
+        }
+        case ENAMETOOLONG: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ENameTooLong;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ENoEnt;
+        }
+        case ENOMEM: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ENoMem;
+        }
+        case ENOSPC: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ENoSpc;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ENotDir;
+        }
+        case EPERM: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EPerm;
+        }
+        case EROFS: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::ERoFs;
+        }
+        case EOVERFLOW: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::EOverflow;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return MkdirAtStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    return MkdirAtStatus::Ok;
 }
 
 enum class [[nodiscard]] LinkAtStatus : u8_c {
