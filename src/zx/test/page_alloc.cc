@@ -2,7 +2,7 @@ import zx;
 
 using namespace zx;
 
-typedef page_alloc::AllocStatus allocfn(Backtrace *err_bt, u64 size, u8 **out);
+using allocfn = page_alloc::AllocStatus(Backtrace *err_bt, u64 size, u8 **out);
 
 static void do_test(allocfn alloc, u64 size) {
     Backtrace err_bt = Backtrace::init();

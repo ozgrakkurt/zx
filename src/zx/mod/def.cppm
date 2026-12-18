@@ -34,18 +34,18 @@ using i64_c = long;
 static_assert(sizeof(i64_c) == 8);
 static_assert(alignof(i64_c) == 8);
 
-typedef unsigned _BitInt(8) u8;
-typedef unsigned _BitInt(16) u16;
-typedef unsigned _BitInt(32) u32;
-typedef unsigned _BitInt(64) u64;
-typedef unsigned _BitInt(128) u128;
-typedef unsigned _BitInt(256) u256;
-typedef _BitInt(8) i8;
-typedef _BitInt(16) i16;
-typedef _BitInt(32) i32;
-typedef _BitInt(64) i64;
-typedef _BitInt(128) i128;
-typedef _BitInt(256) i256;
+using u8 = unsigned _BitInt(8);
+using u16 = unsigned _BitInt(16);
+using u32 = unsigned _BitInt(32);
+using u64 = unsigned _BitInt(64);
+using u128 = unsigned _BitInt(128);
+using u256 = unsigned _BitInt(256);
+using i8 = _BitInt(8);
+using i16 = _BitInt(16);
+using i32 = _BitInt(32);
+using i64 = _BitInt(64);
+using i128 = _BitInt(128);
+using i256 = _BitInt(256);
 
 constexpr u8 U8_MAX = ~(u8){0};
 constexpr u16 U16_MAX = ~(u16){0};
@@ -67,15 +67,15 @@ constexpr i64 I64_MIN = ~I64_MAX;
 constexpr i128 I128_MIN = ~I128_MAX;
 constexpr i256 I256_MIN = ~I256_MAX;
 
-typedef _Float16 f16;
+using f16 = _Float16;
 static_assert(sizeof(f16) == 2);
 static_assert(alignof(f16) == 2);
 
-typedef float f32;
+using f32 = float;
 static_assert(sizeof(f32) == 4);
 static_assert(alignof(f32) == 4);
 
-typedef double f64;
+using f64 = double;
 static_assert(sizeof(f64) == 8);
 static_assert(alignof(f64) == 8);
 

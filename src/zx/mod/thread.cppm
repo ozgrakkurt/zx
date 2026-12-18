@@ -117,7 +117,7 @@ enum class [[nodiscard]] SpawnStatus : u8_c {
 
 // This is marked noreturn since we expect spawned threads to always run until
 // the program ends.
-typedef void (*thread_fn)(void *usr_ctx) __attribute__((noreturn));
+using thread_fn = void __attribute__((noreturn)) (*)(void *usr_ctx);
 
 // This is implemented in lib/thread.cc
 extern "C" u64 zx_spawn_thread_(u64 flags, u64 stack_ptr, u64 usr_fn,

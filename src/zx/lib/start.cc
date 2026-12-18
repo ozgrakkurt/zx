@@ -2,7 +2,7 @@ import zx;
 
 using namespace zx;
 
-typedef void (*init_fn_t)(void);
+using init_fn_t = void (*)(void);
 
 extern init_fn_t __init_array_start[] __attribute__((weak));
 extern init_fn_t __init_array_end[] __attribute__((weak));

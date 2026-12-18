@@ -131,7 +131,7 @@ extern "C" struct SigInfo {
 static_assert(sizeof(SigInfo) == 128);
 
 // echo "#include <signal.h>" | gcc -xc - -E | grep -i "sa_sigaction"
-typedef void (*SigHandler)(i32_c sig, SigInfo *info, void *ucontext);
+using SigHandler = void (*)(i32_c sig, SigInfo *info, void *ucontext);
 
 // echo "#include <signal.h>" | gcc -xc - -E | grep -B 5 -i "__sigset_t"
 // This is essentially a bitmap and the SIG.. constants are indices into the

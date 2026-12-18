@@ -76,8 +76,8 @@ struct Input {
     }
 };
 
-typedef void *make_input_fn(void *usr_ctx, Input *input);
-typedef void target_fn(void *usr_ctx, void *usr_input);
+using make_input_fn = void *(void *usr_ctx, Input *input);
+using target_fn = void(void *usr_ctx, void *usr_input);
 
 struct Params {
     // From main()
