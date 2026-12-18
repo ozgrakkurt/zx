@@ -140,7 +140,7 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
     CString const crash_dir =
         CString::init_unsafe((char const *)path_builder.written().ptr());
     sys::MkdirAtStatus const mkdir_status =
-        sys::mkdir_at(err_bt, sys::AT_FDCWD, crash_dir.ptr(), sys::S_IRWXU);
+        sys::mkdirat(err_bt, sys::AT_FDCWD, crash_dir.ptr(), sys::S_IRWXU);
     assert_with_trace(mkdir_status == sys::MkdirAtStatus::Ok ||
                           mkdir_status == sys::MkdirAtStatus::EExist,
                       err_bt);

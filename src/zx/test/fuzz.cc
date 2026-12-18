@@ -45,7 +45,7 @@ static void rmdir_if_exists(CString path) {
 
 static void mkdir_or_panic(CString path) {
     assert(sys::MkdirAtStatus::Ok ==
-           sys::mkdir_at(nullptr, sys::AT_FDCWD, path.ptr(), sys::S_IRWXU));
+           sys::mkdirat(nullptr, sys::AT_FDCWD, path.ptr(), sys::S_IRWXU));
 }
 
 static void rmdir_or_panic(CString path) {

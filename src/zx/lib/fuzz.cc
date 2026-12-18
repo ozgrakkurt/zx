@@ -382,6 +382,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     __atomic_store_n(&FUZZ_INPUT, state.fuzz_input.as_const().ptr(),
                      __ATOMIC_RELEASE);
 
+    // Reset the timer since the budget only applies to new fuzz runs.
+    state.timer.lap();
     // Main loop
     while (state.timer.elapsed() < env.time_limit_nanos) {
         __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);

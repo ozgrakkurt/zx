@@ -398,7 +398,7 @@ static void test_ioctl(Backtrace *err_bt) {
                       err_bt);
 }
 
-static void test_mkdir_at(Backtrace *err_bt) {
+static void test_mkdirat(Backtrace *err_bt) {
     u8 dir_buf[64];
     make_tmp_path(dir_buf, sizeof(dir_buf), err_bt);
     u8 const *dir = dir_buf;
@@ -415,24 +415,23 @@ static void test_mkdir_at(Backtrace *err_bt) {
 
     assert_with_trace(
         sys::MkdirAtStatus::ENoEnt ==
-            sys::mkdir_at(err_bt, sys::AT_FDCWD, child, sys::S_IRWXU),
+            sys::mkdirat(err_bt, sys::AT_FDCWD, child, sys::S_IRWXU),
         err_bt);
     assert_with_trace(
         sys::MkdirAtStatus::Nullptr ==
-            sys::mkdir_at(err_bt, sys::AT_FDCWD, nullptr, sys::S_IRWXU),
+            sys::mkdirat(err_bt, sys::AT_FDCWD, nullptr, sys::S_IRWXU),
         err_bt);
     assert_with_trace(sys::MkdirAtStatus::EBadF ==
-                          sys::mkdir_at(err_bt, -1,
-                                        (u8 const *)"relative_child",
-                                        sys::S_IRWXU),
+                          sys::mkdirat(err_bt, -1, (u8 const *)"relative_child",
+                                       sys::S_IRWXU),
+                      err_bt);
+    assert_with_trace(sys::MkdirAtStatus::Ok == sys::mkdirat(err_bt,
+                                                             sys::AT_FDCWD, dir,
+                                                             sys::S_IRWXU),
                       err_bt);
     assert_with_trace(
-        sys::MkdirAtStatus::Ok ==
-            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
-        err_bt);
-    assert_with_trace(
         sys::MkdirAtStatus::EExist ==
-            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
+            sys::mkdirat(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
         err_bt);
     assert_with_trace(
         sys::UnlinkAtStatus::Ok ==
@@ -468,10 +467,10 @@ static void test_unlinkat_dir(Backtrace *err_bt) {
             sys::unlinkat(err_bt, sys::AT_FDCWD, dir, sys::AT_REMOVEDIR),
         err_bt);
 
-    assert_with_trace(
-        sys::MkdirAtStatus::Ok ==
-            sys::mkdir_at(err_bt, sys::AT_FDCWD, dir, sys::S_IRWXU),
-        err_bt);
+    assert_with_trace(sys::MkdirAtStatus::Ok == sys::mkdirat(err_bt,
+                                                             sys::AT_FDCWD, dir,
+                                                             sys::S_IRWXU),
+                      err_bt);
 
     i32 fd = -1;
     assert_with_trace(sys::OpenStatus::Ok ==
@@ -502,7 +501,7 @@ static void test_unlinkat_dir(Backtrace *err_bt) {
         err_bt);
 }
 
-static void test_link_at(Backtrace *err_bt) {
+static void test_linkat(Backtrace *err_bt) {
     u8 src_buf[64];
     make_tmp_path(src_buf, sizeof(src_buf), err_bt);
     u8 const *src = src_buf;
@@ -530,9 +529,9 @@ static void test_link_at(Backtrace *err_bt) {
     assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
 
     // A hard link makes both names refer to the same inode.
-    assert_with_trace(sys::LinkAtStatus::Ok == sys::link_at(err_bt, src,
-                                                            sys::AT_FDCWD, link,
-                                                            sys::AT_FDCWD, 0),
+    assert_with_trace(sys::LinkAtStatus::Ok == sys::linkat(err_bt, src,
+                                                           sys::AT_FDCWD, link,
+                                                           sys::AT_FDCWD, 0),
                       err_bt);
 
     i32 link_fd = -1;
@@ -575,17 +574,17 @@ static void test_link_at(Backtrace *err_bt) {
     // The new name already exists.
     assert_with_trace(
         sys::LinkAtStatus::EExist ==
-            sys::link_at(err_bt, src, sys::AT_FDCWD, link, sys::AT_FDCWD, 0),
+            sys::linkat(err_bt, src, sys::AT_FDCWD, link, sys::AT_FDCWD, 0),
         err_bt);
 
     // The source does not exist.
     u8 missing_buf[64];
     make_tmp_path(missing_buf, sizeof(missing_buf), err_bt);
     u8 const *missing = missing_buf;
-    assert_with_trace(sys::LinkAtStatus::ENoEnt ==
-                          sys::link_at(err_bt, missing, sys::AT_FDCWD, link,
-                                       sys::AT_FDCWD, 0),
-                      err_bt);
+    assert_with_trace(
+        sys::LinkAtStatus::ENoEnt ==
+            sys::linkat(err_bt, missing, sys::AT_FDCWD, link, sys::AT_FDCWD, 0),
+        err_bt);
 
     // A directory cannot be linked. Linking /tmp (a directory) to a fresh
     // name under /tmp keeps both on the same device, so the kernel rejects it
@@ -594,26 +593,25 @@ static void test_link_at(Backtrace *err_bt) {
     make_tmp_path(dir_link_buf, sizeof(dir_link_buf), err_bt);
     u8 const *dir_link = dir_link_buf;
     assert_with_trace(sys::LinkAtStatus::EPerm ==
-                          sys::link_at(err_bt, (u8 const *)"/tmp",
-                                       sys::AT_FDCWD, dir_link, sys::AT_FDCWD,
-                                       0),
+                          sys::linkat(err_bt, (u8 const *)"/tmp", sys::AT_FDCWD,
+                                      dir_link, sys::AT_FDCWD, 0),
                       err_bt);
 
     // An unknown flag is rejected; no AT_ flag defines bit 30.
     constexpr i32 UNKNOWN_FLAG = 0x40000000;
     assert_with_trace(sys::LinkAtStatus::EInval ==
-                          sys::link_at(err_bt, src, sys::AT_FDCWD, dir_link,
-                                       sys::AT_FDCWD, UNKNOWN_FLAG),
+                          sys::linkat(err_bt, src, sys::AT_FDCWD, dir_link,
+                                      sys::AT_FDCWD, UNKNOWN_FLAG),
                       err_bt);
 
     // Null arguments are rejected before reaching the kernel.
-    assert_with_trace(sys::LinkAtStatus::Nullptr ==
-                          sys::link_at(err_bt, nullptr, sys::AT_FDCWD, link,
-                                       sys::AT_FDCWD, 0),
-                      err_bt);
     assert_with_trace(
         sys::LinkAtStatus::Nullptr ==
-            sys::link_at(err_bt, src, sys::AT_FDCWD, nullptr, sys::AT_FDCWD, 0),
+            sys::linkat(err_bt, nullptr, sys::AT_FDCWD, link, sys::AT_FDCWD, 0),
+        err_bt);
+    assert_with_trace(
+        sys::LinkAtStatus::Nullptr ==
+            sys::linkat(err_bt, src, sys::AT_FDCWD, nullptr, sys::AT_FDCWD, 0),
         err_bt);
 
     assert_with_trace(sys::UnlinkAtStatus::Ok ==
@@ -632,7 +630,7 @@ int main() {
     test_getdents64(&err_bt);
     test_getrusage(&err_bt);
     test_ioctl(&err_bt);
-    test_mkdir_at(&err_bt);
+    test_mkdirat(&err_bt);
     test_unlinkat_dir(&err_bt);
-    test_link_at(&err_bt);
+    test_linkat(&err_bt);
 }

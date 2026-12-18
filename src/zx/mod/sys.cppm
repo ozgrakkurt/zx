@@ -1399,8 +1399,8 @@ enum class [[nodiscard]] MkdirAtStatus : u8_c {
     EOverflow,
 };
 
-inline MkdirAtStatus mkdir_at(Backtrace *_Nullable err_bt, i32 dirfd,
-                              u8 const *pathname, u32 mode) {
+inline MkdirAtStatus mkdirat(Backtrace *_Nullable err_bt, i32 dirfd,
+                             u8 const *pathname, u32 mode) {
     if (pathname == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return MkdirAtStatus::Nullptr;
@@ -1511,9 +1511,9 @@ enum class [[nodiscard]] LinkAtStatus : u8_c {
 // interpreted relative to `olddirfd` and `newpath` relative to `newdirfd`
 // (both may be AT_FDCWD). `flags` may be 0, AT_EMPTY_PATH or
 // AT_SYMLINK_FOLLOW.
-inline LinkAtStatus link_at(Backtrace *_Nullable err_bt, u8 const *oldpath,
-                            i32 olddirfd, u8 const *newpath, i32 newdirfd,
-                            i32 flags) {
+inline LinkAtStatus linkat(Backtrace *_Nullable err_bt, u8 const *oldpath,
+                           i32 olddirfd, u8 const *newpath, i32 newdirfd,
+                           i32 flags) {
     if (oldpath == nullptr || newpath == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return LinkAtStatus::Nullptr;
