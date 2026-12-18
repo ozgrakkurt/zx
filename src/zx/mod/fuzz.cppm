@@ -6,6 +6,13 @@ import :arith;
 import :assert;
 import :rapidhash_v3;
 import :fmt;
+import :backtrace;
+import :sys;
+import :alloc;
+import :list;
+import :checked_strlen;
+import :hex;
+import :panic;
 
 export namespace zx {
 
@@ -101,5 +108,230 @@ struct Params {
 void save_crashing_input_();
 
 } // namespace fuzz
+
+namespace fuzz_ {
+
+constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
+
+inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
+                                     Slice<u8> fuzz_path,
+                                     Slice<u8> fuzz_input) {
+    assert(fuzz_input.len() == FUZZ_INPUT_SIZE);
+
+    u8 fmt_buf[4096];
+    __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
+
+    Fmt path_builder =
+        Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
+
+    bool path_overflow = false;
+
+    path_builder.push_str(fuzz_path, &path_overflow);
+
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
+    u8 const last = fuzz_path.read_last_unsafe();
+    if (last != '/') {
+        path_builder.push_char('/', &path_overflow);
+    }
+
+    path_builder.push_cstr_unsafe("crash/", &path_overflow);
+
+    u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
+    path_builder.push_u64_hex(hash, &path_overflow);
+
+    path_builder.push_char('\0', &path_overflow);
+
+    assert(!path_overflow);
+
+    CString const path =
+        CString::init_unsafe((char const *)path_builder.written().ptr());
+    assert(add_unsafe_u64(path.len(), 1) == path_builder.n_written());
+
+    assert_with_trace(io::WriteFileStatus::Ok ==
+                          io::write_file(err_bt, path, fuzz_input),
+                      err_bt);
+}
+
+inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
+                                             Alloc *alloc, Alloc *tmp_alloc,
+                                             Slice<u8> fuzz_path) {
+    assert(alloc != nullptr);
+    assert(tmp_alloc != nullptr);
+    assert(alloc != tmp_alloc);
+
+    u8 fmt_buf[4096];
+    __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
+
+    Fmt path_builder =
+        Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
+
+    bool path_overflow = false;
+
+    path_builder.push_str(fuzz_path, &path_overflow);
+
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
+    u8 const last = fuzz_path.read_last_unsafe();
+    if (last != '/') {
+        path_builder.push_char('/', &path_overflow);
+    }
+
+    path_builder.push_cstr_unsafe("crash/", &path_overflow);
+    assert(!path_overflow);
+
+    Slice<u8> const crash_dir_path = path_builder.written();
+
+    path_builder.push_char('\0', &path_overflow);
+    assert(!path_overflow);
+
+    i32 dir_fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, crash_dir_path.ptr(),
+                  sys::O_RDONLY | sys::O_DIRECTORY, 0, &dir_fd);
+    if (sys::OpenStatus::ENoEnt == open_status) {
+        // Nothing has crashed yet.
+        return Slice<Slice<u8>>::init_dangling();
+    }
+    assert_with_trace(sys::OpenStatus::Ok == open_status, err_bt);
+
+    constexpr u64 MAX_CRASHING_INPUTS = 1024;
+
+    u64 const tmp_alloc_initial_offset = tmp_alloc->offset();
+
+    SliceMut<Slice<u8>> list_mem;
+    assert_with_trace(
+        AllocStatus::Ok ==
+            tmp_alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem),
+        err_bt);
+    List<Slice<u8>> crashing_inputs = List<Slice<u8>>::init(list_mem);
+
+    constexpr u64 DIR_BUF_LEN = 4096;
+    alignas(alignof(sys::LinuxDirent64Header)) u8 dir_buf[DIR_BUF_LEN];
+
+    while (true) {
+        u64 n_read = 0;
+        assert_with_trace(
+            sys::GetDents64Status::Ok ==
+                sys::getdents64(err_bt, dir_fd, dir_buf, DIR_BUF_LEN, &n_read),
+            err_bt);
+        if (n_read == 0) {
+            break;
+        }
+
+        assert(n_read <= DIR_BUF_LEN);
+
+        u64 off = 0;
+        while (off < n_read) {
+            if (crashing_inputs.n_written() == MAX_CRASHING_INPUTS)
+                [[unlikely]] {
+                io::print_lossy("The persistent fuzz directory has too many "
+                                "files. Run `zxbs clean`.\n");
+                panic();
+            }
+
+            assert(off < DIR_BUF_LEN);
+            sys::LinuxDirent64Header const *header =
+                (sys::LinuxDirent64Header const *)(dir_buf + off);
+
+            u64 const reclen = header->d_reclen;
+            assert(reclen >= sys::LINUX_DIRENT64_HEADER_SIZE);
+            assert(reclen <= sub_unsafe_u64(n_read, off));
+
+            u64 name_offset =
+                add_unsafe_u64(off, sys::LINUX_DIRENT64_HEADER_SIZE);
+
+            assert(name_offset < DIR_BUF_LEN);
+            u8 const *name = &dir_buf[name_offset];
+
+            u64 const name_max =
+                sub_unsafe_u64(reclen, sys::LINUX_DIRENT64_HEADER_SIZE);
+            u64 name_len = 0;
+            assert_with_trace(
+                CheckedStrlenStatus::Ok ==
+                    checked_strlen(err_bt, name, name_max, &name_len),
+                err_bt);
+
+            off = add_unsafe_u64(off, reclen);
+
+            if (header->d_type != sys::DT_REG) {
+                continue;
+            }
+
+            u64 const crash_path_len =
+                sub_unsafe_u64(path_builder.n_written(), 1);
+            path_builder.resize(crash_path_len, &path_overflow);
+            assert(!path_overflow);
+            u64 const path_offset = path_builder.n_written();
+
+            path_builder.push_str(Slice<u8>::init_unsafe(name, name_len),
+                                  &path_overflow);
+            path_builder.push_char('\0', &path_overflow);
+            assert(!path_overflow);
+
+            CString const file_path = CString::init_unsafe(
+                (char const *)path_builder.written().ptr());
+
+            SliceMut<u8> file_contents;
+            assert_with_trace(
+                io::ReadFileStatus::Ok ==
+                    io::read_file(err_bt, file_path, 1, alloc, &file_contents),
+                err_bt);
+
+            path_builder.resize(path_offset, &path_overflow);
+            assert(!path_overflow);
+            path_builder.push_char('\0', &path_overflow);
+            assert(!path_overflow);
+
+            if (file_contents.len() != FUZZ_INPUT_SIZE) {
+                continue;
+            }
+
+            // The saved filename is the lowercase hex encoding of the hash.
+            if (name_len != 16) {
+                continue;
+            }
+
+            u64 decoded_hash = 0;
+            u64 hash_decode_offset = 0;
+            if (hex::DecodeStatus::Ok !=
+                hex::decode(nullptr, Slice<u8>::init_unsafe(name, name_len),
+                            SliceMut<u8>::init_from_ptr_unsafe(&decoded_hash),
+                            &hash_decode_offset)) {
+                continue;
+            }
+            assert(hash_decode_offset == 8);
+
+            u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
+            if (hash != decoded_hash) {
+                continue;
+            }
+
+            assert_with_trace(
+                ListPushStatus::Ok ==
+                    crashing_inputs.push(err_bt, file_contents.as_const()),
+                err_bt);
+        }
+    }
+
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
+                      err_bt);
+
+    SliceMut<Slice<u8>> crashing_inputs_out;
+    assert_with_trace(AllocStatus::Ok == alloc->copy_from<Slice<u8>>(
+                                             err_bt, crashing_inputs.written(),
+                                             &crashing_inputs_out),
+                      err_bt);
+
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc->resize(err_bt, tmp_alloc_initial_offset),
+                      err_bt);
+
+    return crashing_inputs_out.as_const();
+}
+
+} // namespace fuzz_
 
 } // namespace zx
