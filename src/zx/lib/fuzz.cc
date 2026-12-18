@@ -505,6 +505,8 @@ struct State {
     SliceMut<u8> fuzz_input;
     SliceMut<u8> fuzz_input_limits;
     Timer timer;
+    Alloc alloc;
+    Alloc tmp_alloc;
 };
 
 FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
@@ -512,14 +514,20 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
     // TODO: Re-load the previous state if exists. We should save/restore state
     // based on hash of self binary bytes.
 
-    constexpr u64 MEMORY_BUDGET = u64{1} << 20;
+    constexpr u64 MEMORY_BUDGET = u64{32} << 20;
+    constexpr u64 TMP_MEMORY_BUDGET = u64{2} << 20;
+    constexpr u64 ALLOC_MEMORY_BUDGET = MEMORY_BUDGET - TMP_MEMORY_BUDGET;
+
     u8 *mem = nullptr;
     assert_with_trace(page_alloc::AllocStatus::Ok ==
                           page_alloc::alloc_4kb(err_bt, MEMORY_BUDGET, &mem),
                       err_bt);
     assert(mem != nullptr);
 
-    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, MEMORY_BUDGET));
+    Alloc alloc =
+        Alloc::init(SliceMut<u8>::init_unsafe(mem, ALLOC_MEMORY_BUDGET));
+    Alloc tmp_alloc = Alloc::init(SliceMut<u8>::init_unsafe(
+        &mem[ALLOC_MEMORY_BUDGET], TMP_MEMORY_BUDGET));
 
     SliceMut<u8> fuzz_input;
     assert_with_trace(AllocStatus::Ok ==
@@ -542,6 +550,8 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
         .fuzz_input = fuzz_input,
         .fuzz_input_limits = limits,
         .timer = timer,
+        .alloc = alloc,
+        .tmp_alloc = tmp_alloc,
     };
 }
 
@@ -573,7 +583,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     State state = load_state(&err_bt, env);
 
-    Slice<Slice<u8>> const crashing_inputs = load_crashing_inputs();
+    Slice<Slice<u8>> const crashing_inputs = load_crashing_inputs(
+        &err_bt, &state.alloc, &state.tmp_alloc, env.fuzz_path.as_slice());
 
     setup_timeout(&err_bt);
 
