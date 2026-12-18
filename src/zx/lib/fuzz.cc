@@ -367,12 +367,17 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     State state = load_state(&err_bt, env);
 
+    u64 const tmp_alloc_initial_offset = state.tmp_alloc.offset();
     Slice<Slice<u8>> const crashing_inputs = fuzz_::load_crashing_inputs(
-        &err_bt, &state.alloc, &state.tmp_alloc, env.fuzz_path.as_slice());
+        &err_bt, &state.tmp_alloc, env.fuzz_path.as_slice());
 
     setup_timeout(&err_bt);
 
     re_run_crashing_inputs(params, state.fuzz_input_limits, crashing_inputs);
+    assert_with_trace(
+        AllocResizeStatus::Ok ==
+            state.tmp_alloc.resize(&err_bt, tmp_alloc_initial_offset),
+        &err_bt);
     state.fuzz_input_limits.memset(0);
 
     // Set this so the panic_handler can save crashing input past this point.

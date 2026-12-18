@@ -152,7 +152,7 @@ int main() {
 
     // Missing crash directory means no crashing inputs.
     Slice<Slice<u8>> loaded =
-        fuzz_::load_crashing_inputs(&err_bt, &alloc, &tmp_alloc, fuzz_path);
+        fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
     assert(loaded.len() == 0);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
@@ -169,12 +169,14 @@ int main() {
     assert(saved_contents.len() == INPUT_SIZE);
     assert(saved_contents.as_const().memcmp_unsafe(input) == 0);
 
-    loaded =
-        fuzz_::load_crashing_inputs(&err_bt, &alloc, &tmp_alloc, fuzz_path);
+    loaded = fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
     assert(loaded.len() == 1);
     assert(loaded.read_unsafe(0).len() == INPUT_SIZE);
     assert(loaded.read_unsafe(0).memcmp_unsafe(input) == 0);
-    assert(tmp_alloc.offset() == tmp_initial_offset);
+    assert(tmp_alloc.offset() > tmp_initial_offset);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
 
     // Files with wrong length, mismatched hash, invalid hex name or wrong name
     // length are skipped.
@@ -191,12 +193,14 @@ int main() {
                           io::write_file(&err_bt, short_name_path, input),
                       &err_bt);
 
-    loaded =
-        fuzz_::load_crashing_inputs(&err_bt, &alloc, &tmp_alloc, fuzz_path);
+    loaded = fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
     assert(loaded.len() == 1);
     assert(loaded.read_unsafe(0).len() == INPUT_SIZE);
     assert(loaded.read_unsafe(0).memcmp_unsafe(input) == 0);
-    assert(tmp_alloc.offset() == tmp_initial_offset);
+    assert(tmp_alloc.offset() > tmp_initial_offset);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
 
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);

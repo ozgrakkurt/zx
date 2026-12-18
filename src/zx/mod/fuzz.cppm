@@ -167,11 +167,9 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
 }
 
 inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
-                                             Alloc *alloc, Alloc *tmp_alloc,
+                                             Alloc *alloc,
                                              Slice<u8> fuzz_path) {
     assert(alloc != nullptr);
-    assert(tmp_alloc != nullptr);
-    assert(alloc != tmp_alloc);
 
     u8 fmt_buf[4096];
     __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
@@ -211,12 +209,10 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
 
     constexpr u64 MAX_CRASHING_INPUTS = 1024;
 
-    u64 const tmp_alloc_initial_offset = tmp_alloc->offset();
-
     SliceMut<Slice<u8>> list_mem;
     assert_with_trace(
         AllocStatus::Ok ==
-            tmp_alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem),
+            alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem),
         err_bt);
     List<Slice<u8>> crashing_inputs = List<Slice<u8>>::init(list_mem);
 
@@ -331,17 +327,7 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
     assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
                       err_bt);
 
-    SliceMut<Slice<u8>> crashing_inputs_out;
-    assert_with_trace(AllocStatus::Ok == alloc->copy_from<Slice<u8>>(
-                                             err_bt, crashing_inputs.written(),
-                                             &crashing_inputs_out),
-                      err_bt);
-
-    assert_with_trace(AllocResizeStatus::Ok ==
-                          tmp_alloc->resize(err_bt, tmp_alloc_initial_offset),
-                      err_bt);
-
-    return crashing_inputs_out.as_const();
+    return crashing_inputs.written();
 }
 
 } // namespace fuzz_
