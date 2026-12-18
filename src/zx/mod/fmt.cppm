@@ -42,6 +42,25 @@ struct Fmt {
         this->m_offset = 0;
     }
 
+    inline void resize(u64 offset, bool *fail) {
+        if (offset > this->m_mem.len()) [[unlikely]] {
+            *fail = true;
+            return;
+        }
+
+#ifdef ZX_DEV
+        if (offset > this->m_offset) {
+            u64 const diff = sub_unsafe_u64(offset, this->m_offset);
+            this->m_mem.slice_unsafe(this->m_offset, diff).memset(0xaa);
+        } else if (offset < this->m_offset) {
+            u64 const diff = sub_unsafe_u64(this->m_offset, offset);
+            this->m_mem.slice_unsafe(this->m_offset, diff).memset(0xaa);
+        }
+#endif
+
+        this->m_offset = offset;
+    }
+
     inline void push_str(Slice<u8> str, bool *fail) {
         SliceMut<u8> const mem = this->m_mem;
         u64 const offset = this->m_offset;
