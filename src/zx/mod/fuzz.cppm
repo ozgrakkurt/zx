@@ -243,23 +243,52 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, CString path,
     return StoreStateStatus::Ok;
 }
 
-inline u64 hash_file(Backtrace *_Nullable err_bt, Alloc *alloc, CString path) {
-    assert(alloc != nullptr);
+enum class [[nodiscard]] HashFileStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+    ReadFail,
+    UnexpectedErr,
+};
+
+inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
+                                CString path, u64 *out) {
+    if (out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return HashFileStatus::Nullptr;
+    }
+
+    // Set it to garbage here in case we error out before finishing the
+    // function.
+    *out = U64_MAX;
+
+    if (alloc == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return HashFileStatus::Nullptr;
+    }
 
     u64 const initial_offset = alloc->offset();
 
     SliceMut<u8> file_contents;
-    assert_with_trace(io::ReadFileStatus::Ok == io::read_file(err_bt, path, 16,
-                                                              alloc,
-                                                              &file_contents),
-                      err_bt);
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, path, 16, alloc, &file_contents);
+    if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
+        if (read_status == io::ReadFileStatus::NotFound) {
+            return HashFileStatus::NotFound;
+        }
+        return HashFileStatus::ReadFail;
+    }
 
     u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
 
-    assert_with_trace(
-        AllocResizeStatus::Ok == alloc->resize(err_bt, initial_offset), err_bt);
+    AllocResizeStatus const resize_status =
+        alloc->resize(err_bt, initial_offset);
+    if (resize_status != AllocResizeStatus::Ok) [[unlikely]] {
+        return HashFileStatus::UnexpectedErr;
+    }
 
-    return hash;
+    *out = hash;
+    return HashFileStatus::Ok;
 }
 
 struct Stats {

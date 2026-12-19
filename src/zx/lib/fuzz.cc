@@ -347,8 +347,13 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     Alloc tmp_alloc = Alloc::init(SliceMut<u8>::init_unsafe(
         &mem[ALLOC_MEMORY_BUDGET], TMP_MEMORY_BUDGET));
 
-    u64 const self_exe_hash = fuzz_::hash_file(
-        err_bt, &alloc, CString::init_unsafe("/proc/self/exe"));
+    u64 self_exe_hash = 0;
+    assert_with_trace(
+        fuzz_::HashFileStatus::Ok ==
+            fuzz_::hash_file(err_bt, &alloc,
+                             CString::init_unsafe("/proc/self/exe"),
+                             &self_exe_hash),
+        err_bt);
 
     SliceMut<u8> fuzz_input;
     assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,

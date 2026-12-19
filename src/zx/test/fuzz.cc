@@ -271,10 +271,18 @@ int main() {
                       &err_bt);
 
     // hash_file hashes arbitrary paths and restores the allocator offset.
+    u64 file_hash = 0;
+    assert(fuzz_::HashFileStatus::NotFound ==
+           fuzz_::hash_file(&err_bt, &tmp_alloc, state_path, &file_hash));
+    assert(file_hash == U64_MAX);
+    assert(tmp_alloc.offset() == tmp_initial_offset);
+
     assert_with_trace(io::WriteFileStatus::Ok ==
                           io::write_file(&err_bt, hash_path, short_input),
                       &err_bt);
-    assert(fuzz_::hash_file(&err_bt, &tmp_alloc, hash_path) == short_hash);
+    assert(fuzz_::HashFileStatus::Ok ==
+           fuzz_::hash_file(&err_bt, &tmp_alloc, hash_path, &file_hash));
+    assert(file_hash == short_hash);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     u8 serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
