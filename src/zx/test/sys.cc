@@ -497,6 +497,185 @@ static void test_unlinkat_dir(Backtrace *err_bt) {
         err_bt);
 }
 
+static void test_openat2(Backtrace *err_bt) {
+    u8 file_buf[64];
+    make_tmp_path(file_buf, sizeof(file_buf), err_bt);
+    u8 const *file = file_buf;
+
+    sys::OpenHow create_how = {
+        .flags = (u64)sys::O_RDWR | (u64)sys::O_CREAT | (u64)sys::O_EXCL,
+        .mode = (u64)(sys::S_IWUSR | sys::S_IRUSR),
+        .resolve = 0,
+    };
+
+    i32 fd = -1;
+    assert_with_trace(sys::OpenAt2Status::Nullptr ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, nullptr,
+                                       &create_how, sizeof(create_how), &fd),
+                      err_bt);
+    assert_with_trace(sys::OpenAt2Status::Nullptr ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file, nullptr,
+                                       sizeof(create_how), &fd),
+                      err_bt);
+    assert_with_trace(sys::OpenAt2Status::Nullptr ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file, &create_how,
+                                       sizeof(create_how), nullptr),
+                      err_bt);
+
+    assert_with_trace(sys::OpenAt2Status::Ok ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file, &create_how,
+                                       sizeof(create_how), &fd),
+                      err_bt);
+    assert(fd != -1);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    sys::OpenHow read_how = {
+        .flags = (u64)sys::O_RDONLY,
+        .mode = 0,
+        .resolve = 0,
+    };
+
+    // A size smaller than any known open_how version is rejected.
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::EInval ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file, &read_how,
+                                       sizeof(read_how) - 1, &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // Unknown flags are rejected instead of being ignored like in open(2).
+    sys::OpenHow unknown_flag_how = {
+        .flags = u64{1} << 62,
+        .mode = 0,
+        .resolve = 0,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::EInval ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file,
+                                       &unknown_flag_how,
+                                       sizeof(unknown_flag_how), &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // A nonzero mode requires O_CREAT or O_TMPFILE.
+    sys::OpenHow bad_mode_how = {
+        .flags = (u64)sys::O_RDONLY,
+        .mode = (u64)sys::S_IRUSR,
+        .resolve = 0,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::EInval ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file,
+                                       &bad_mode_how, sizeof(bad_mode_how),
+                                       &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // A nonzero extension beyond the known open_how version yields E2BIG.
+    struct OpenHowWithExtension {
+        sys::OpenHow how;
+        u64 extension;
+    };
+    OpenHowWithExtension extended = {
+        .how = {.flags = (u64)sys::O_RDONLY, .mode = 0, .resolve = 0},
+        .extension = 1,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::E2Big ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file,
+                                       &extended.how, sizeof(extended), &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // Missing paths still report ENOENT.
+    u8 missing_buf[64];
+    make_tmp_path(missing_buf, sizeof(missing_buf), err_bt);
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::ENoEnt ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, missing_buf,
+                                       &read_how, sizeof(read_how), &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // RESOLVE_NO_MAGICLINKS rejects proc magic links.
+    sys::OpenHow no_magic_how = {
+        .flags = (u64)sys::O_RDONLY,
+        .mode = 0,
+        .resolve = sys::RESOLVE_NO_MAGICLINKS,
+    };
+    fd = -1;
+    assert_with_trace(
+        sys::OpenAt2Status::ELoop ==
+            sys::openat2(err_bt, sys::AT_FDCWD, (u8 const *)"/proc/self/exe",
+                         &no_magic_how, sizeof(no_magic_how), &fd),
+        err_bt);
+    assert(fd == -1);
+
+    // RESOLVE_BENEATH rejects an absolute path.
+    sys::OpenHow beneath_how = {
+        .flags = (u64)sys::O_RDONLY,
+        .mode = 0,
+        .resolve = sys::RESOLVE_BENEATH,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::EXDev ==
+                          sys::openat2(err_bt, sys::AT_FDCWD, file,
+                                       &beneath_how, sizeof(beneath_how), &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // OPENAT2_REGULAR rejects a directory.
+    sys::OpenHow regular_how = {
+        .flags = (u64)sys::O_RDONLY | sys::OPENAT2_REGULAR,
+        .mode = 0,
+        .resolve = 0,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::EFType ==
+                          sys::openat2(err_bt, sys::AT_FDCWD,
+                                       (u8 const *)"/tmp", &regular_how,
+                                       sizeof(regular_how), &fd),
+                      err_bt);
+    assert(fd == -1);
+
+    // A relative path is resolved against dirfd.
+    i32 dir_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, (u8 const *)"/tmp",
+                                    sys::O_RDONLY | sys::O_DIRECTORY, 0,
+                                    &dir_fd),
+                      err_bt);
+    u8 const *file_name = file + 5;
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::Ok ==
+                          sys::openat2(err_bt, dir_fd, file_name, &beneath_how,
+                                       sizeof(beneath_how), &fd),
+                      err_bt);
+    assert(fd != -1);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
+                      err_bt);
+
+    // O_TMPFILE works through openat2.
+    sys::OpenHow tmpfile_how = {
+        .flags = (u64)sys::O_TMPFILE | (u64)sys::O_RDWR,
+        .mode = (u64)(sys::S_IWUSR | sys::S_IRUSR),
+        .resolve = 0,
+    };
+    fd = -1;
+    assert_with_trace(sys::OpenAt2Status::Ok ==
+                          sys::openat2(err_bt, sys::AT_FDCWD,
+                                       (u8 const *)"/tmp", &tmpfile_how,
+                                       sizeof(tmpfile_how), &fd),
+                      err_bt);
+    assert(fd != -1);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, file, 0),
+                      err_bt);
+}
+
 static void test_linkat(Backtrace *err_bt) {
     u8 src_buf[64];
     make_tmp_path(src_buf, sizeof(src_buf), err_bt);
@@ -722,6 +901,7 @@ int main() {
     test_ioctl(&err_bt);
     test_mkdirat(&err_bt);
     test_unlinkat_dir(&err_bt);
+    test_openat2(&err_bt);
     test_linkat(&err_bt);
     test_renameat2(&err_bt);
 }

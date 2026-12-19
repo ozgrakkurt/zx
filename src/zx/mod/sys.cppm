@@ -56,6 +56,28 @@ constexpr i32 O_NOFOLLOW = 0400000;
 constexpr i32 O_PATH = 010000000;
 constexpr i32 O_TMPFILE = (020000000 | O_DIRECTORY);
 
+// grep -n -A18 'struct open_how' /usr/include/linux/openat2.h
+extern "C" struct OpenHow {
+    u64 flags;
+    u64 mode;
+    u64 resolve;
+};
+static_assert(sizeof(OpenHow) == 24);
+static_assert(alignof(OpenHow) == 8);
+static_assert(__builtin_offsetof(OpenHow, flags) == 0);
+static_assert(__builtin_offsetof(OpenHow, mode) == 8);
+static_assert(__builtin_offsetof(OpenHow, resolve) == 16);
+
+// grep -n -E 'OPENAT2_REGULAR|RESOLVE_' /usr/include/linux/openat2.h
+// OPENAT2_REGULAR is in the upper 32 bits so open(2)/openat(2) cannot spell it.
+constexpr u64 OPENAT2_REGULAR = u64{1} << 32;
+constexpr u64 RESOLVE_NO_XDEV = 0x01;
+constexpr u64 RESOLVE_NO_MAGICLINKS = 0x02;
+constexpr u64 RESOLVE_NO_SYMLINKS = 0x04;
+constexpr u64 RESOLVE_BENEATH = 0x08;
+constexpr u64 RESOLVE_IN_ROOT = 0x10;
+constexpr u64 RESOLVE_CACHED = 0x20;
+
 // echo '#include <sys/fcntl.h>' | gcc -E -dM -xc - | grep -i "S_"
 constexpr u32 S_IFBLK = 0060000;
 constexpr u32 S_IFIFO = 0010000;
@@ -213,6 +235,7 @@ constexpr u64 EKEYEXPIRED = 127;
 constexpr u64 EROFS = 30;
 constexpr u64 ELIBACC = 79;
 constexpr u64 EHWPOISON = 133;
+constexpr u64 EFTYPE = 134;
 constexpr u64 E2BIG = 7;
 constexpr u64 ECONNRESET = 104;
 constexpr u64 ENXIO = 6;
@@ -298,6 +321,7 @@ constexpr u64 NR_PERF_EVENT_OPEN = 298;
 constexpr u64 NR_IO_URING_SETUP = 425;
 constexpr u64 NR_IO_URING_ENTER = 426;
 constexpr u64 NR_IO_URING_REGISTER = 427;
+constexpr u64 NR_OPENAT2 = 437;
 constexpr u64 NR_GETDENTS64 = 217;
 
 // echo '#include <sys/random.h>' | gcc -E -dM -xc - | grep -E "GRND"
@@ -631,6 +655,184 @@ inline OpenStatus open(Backtrace *_Nullable err_bt, u8 const *path, i32 flags,
 
     *fd = (i32)res;
     return OpenStatus::Ok;
+}
+
+enum class [[nodiscard]] OpenAt2Status : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EAcces,
+    EBadF,
+    EBusy,
+    EDQuot,
+    EExist,
+    EFault,
+    EFBig,
+    EIntr,
+    EInval,
+    EIsDir,
+    ELoop,
+    EMFile,
+    ENameTooLong,
+    ENFile,
+    ENoDev,
+    ENoEnt,
+    ENoMem,
+    ENoSpc,
+    ENotDir,
+    ENXIo,
+    EOpNotSupp,
+    EOverflow,
+    EPerm,
+    ERoFs,
+    ETxtBsy,
+    EWouldBlock,
+    E2Big,
+    EXDev,
+    EFType,
+};
+
+inline OpenAt2Status openat2(Backtrace *_Nullable err_bt, i32 dirfd,
+                             u8 const *path, OpenHow const *how, u64 size,
+                             i32 *fd) {
+    if (path == nullptr || how == nullptr || fd == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return OpenAt2Status::Nullptr;
+    }
+
+    u64 const res = syscall4(NR_OPENAT2, (u64)dirfd, (u64)path, (u64)how, size);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        *fd = -1;
+
+        static_assert(EAGAIN == EWOULDBLOCK);
+
+        switch (errno) {
+        case EACCES: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EAcces;
+        }
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EBadF;
+        }
+        case EBUSY: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EBusy;
+        }
+        case EDQUOT: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EDQuot;
+        }
+        case EEXIST: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EExist;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EFault;
+        }
+        case EFBIG: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EFBig;
+        }
+        case EINTR: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EIntr;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EInval;
+        }
+        case EISDIR: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EIsDir;
+        }
+        case ELOOP: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ELoop;
+        }
+        case EMFILE: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EMFile;
+        }
+        case ENAMETOOLONG: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENameTooLong;
+        }
+        case ENFILE: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENFile;
+        }
+        case ENODEV: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENoDev;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENoEnt;
+        }
+        case ENOMEM: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENoMem;
+        }
+        case ENOSPC: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENoSpc;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENotDir;
+        }
+        case ENXIO: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ENXIo;
+        }
+        case EOPNOTSUPP: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EOpNotSupp;
+        }
+        case EOVERFLOW: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EOverflow;
+        }
+        case EPERM: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EPerm;
+        }
+        case EROFS: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ERoFs;
+        }
+        case ETXTBSY: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::ETxtBsy;
+        }
+        case EAGAIN: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EWouldBlock;
+        }
+        case E2BIG: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::E2Big;
+        }
+        case EXDEV: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EXDev;
+        }
+        case EFTYPE: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::EFType;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return OpenAt2Status::UnexpectedErr;
+        }
+        }
+    }
+
+    *fd = (i32)res;
+    return OpenAt2Status::Ok;
 }
 
 enum class [[nodiscard]] CloseStatus : u8_c {
