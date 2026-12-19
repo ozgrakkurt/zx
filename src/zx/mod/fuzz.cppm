@@ -202,7 +202,7 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
     io::ReadFileStatus const read_status =
         io::read_file(err_bt, path, 16, alloc, &file_contents);
     if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
-        if (read_status == io::ReadFileStatus::OpenFail) {
+        if (read_status == io::ReadFileStatus::NotFound) {
             return LoadStateStatus::NotFound;
         }
         return LoadStateStatus::ReadFail;

@@ -235,6 +235,7 @@ inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
 enum class [[nodiscard]] ReadFileStatus : u8_c {
     Ok = 0,
     Nullptr,
+    NotFound,
     UnexpectedErr,
     OpenFail,
     StatXFail,
@@ -255,6 +256,9 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     sys::OpenStatus const open_status =
         sys::open(err_bt, path.ptr(), sys::O_RDONLY, 0, &fd);
     if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        if (open_status == sys::OpenStatus::ENoEnt) {
+            return ReadFileStatus::NotFound;
+        }
         return ReadFileStatus::OpenFail;
     }
     if (fd == -1) [[unlikely]] {

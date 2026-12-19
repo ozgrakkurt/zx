@@ -42,7 +42,7 @@ int main() {
            io::read_file(nullptr, self_exe_path, 16, &alloc, nullptr));
 
     SliceMut<u8> missing;
-    assert(io::ReadFileStatus::OpenFail ==
+    assert(io::ReadFileStatus::NotFound ==
            io::read_file(&err, CString::init_unsafe("/tmp/zx_io_no_such_file"),
                          16, &alloc, &missing));
 
