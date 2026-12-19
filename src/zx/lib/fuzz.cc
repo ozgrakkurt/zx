@@ -442,6 +442,12 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 
 FN_ATTR static void on_exit(Env const env, State const *state,
                             fuzz_::Stats const *stats) {
+    // Don't save crashing input past this point since a crash after this point
+    // is not related to the fuzz target.
+    //
+    // Setting this to nullptr signals the panic_handler to not save the input.
+    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+
     Backtrace err_bt = Backtrace::init();
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
                        state->timer.elapsed());
