@@ -107,7 +107,7 @@ src/<entry>/
 | `zx:xoshiro256` | xoshiro256++ PRNG (`next`, `fill`). |
 | `zx:syscall` | Raw `syscall0`..`syscall6` inline asm. |
 | `zx:sys` | Linux syscall wrappers with one `*Status` enum each, `errno_`, `NR_*`, and syscall-adjacent kernel constants (mmap, open, read/write, sigaction, statx, getdents64/dirent, io_uring, perf_event ioctl/read-format, ...). |
-| `zx:io` | Whole-buffer/file helpers over fds (`read_all`, `write_all`, `read_file`, `write_file`), exclusive file locking (`lock_file`), and `print_lossy` for lossy STDERR messages. |
+| `zx:io` | Whole-buffer/file helpers over fds (`read_all`, `write_all`, `read_file`, `write_file`), exclusive file locking (`lock_file`), and `eprint_lossy` for lossy STDERR messages. |
 | `zx:io_uring` | `io_uring` ABI structs, opcodes and flags only; callers build rings directly. |
 | `zx:statx` | `statx(2)` structs and flags. |
 | `zx:signal` | Signal numbers, `SigSet`, `SigAction`, `SigInfo`, alternate-stack `Stack`, `signum_to_name`. |

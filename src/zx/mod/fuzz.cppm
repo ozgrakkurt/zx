@@ -551,8 +551,8 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
         while (off < n_read) {
             if (crashing_inputs.n_written() == MAX_CRASHING_INPUTS)
                 [[unlikely]] {
-                io::print_lossy("The persistent fuzz directory has too many "
-                                "files. Run `zxbs clean`.\n");
+                io::eprint_lossy("The persistent fuzz directory has too many "
+                                 "files. Run `zxbs clean`.\n");
                 panic();
             }
 

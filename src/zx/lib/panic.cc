@@ -8,7 +8,7 @@ static void print_fmt_lossy_(Fmt const *fmt, bool overflow) {
     }
 
     if (overflow) {
-        io::print_lossy(
+        io::eprint_lossy(
             "Warning: This output was truncated because the formatter "
             "overflowed.\n");
     }
@@ -186,11 +186,11 @@ static Status print_stack_traces_(Backtrace *err_bt,
     }
 
     if (err_trace != nullptr) {
-        io::print_lossy("Trace for error:\n");
+        io::eprint_lossy("Trace for error:\n");
         print_trace_with_line_info_(err_trace, &dbg);
     }
 
-    io::print_lossy("Trace for panic:\n");
+    io::eprint_lossy("Trace for panic:\n");
     print_trace_with_line_info_(panic_trace, &dbg);
 
     return Status::Ok;
@@ -204,11 +204,11 @@ static void guard_() {
     i32_c const tid = sys::gettid();
 
     if (tid <= 0) {
-        io::print_lossy("Error: gettid returned an unexpected value in "
-                        "panic_handler, this "
-                        "should never "
-                        "happen. Exiting "
-                        "program.\n");
+        io::eprint_lossy("Error: gettid returned an unexpected value in "
+                         "panic_handler, this "
+                         "should never "
+                         "happen. Exiting "
+                         "program.\n");
         sys::exit_group(1);
     }
 
@@ -216,11 +216,11 @@ static void guard_() {
     if (!__atomic_compare_exchange_n(&global_owner_tid_, &owner_tid, tid, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         if (owner_tid == tid) {
-            io::print_lossy("Error: Same thread tried to re-enter the "
-                            "panic_handler. Exiting process.\n");
+            io::eprint_lossy("Error: Same thread tried to re-enter the "
+                             "panic_handler. Exiting process.\n");
             sys::exit_group(1);
         } else {
-            io::print_lossy(
+            io::eprint_lossy(
                 "Warning: another thread already acquired panic_handler guard. "
                 "This thread will just exit.\n");
             sys::exit(1);
@@ -247,8 +247,8 @@ panic_handler(i32 const *_Nullable signum,
     };
     if (sys::SetITimerStatus::Ok !=
         sys::setitimer(nullptr, sys::ITIMER_VIRTUAL, &zero_timer, nullptr)) {
-        io::print_lossy("Warning: Failed to clear the timer in panic_handler. "
-                        "This shouldn't happen.\n");
+        io::eprint_lossy("Warning: Failed to clear the timer in panic_handler. "
+                         "This shouldn't happen.\n");
     }
 
     fuzz::save_crashing_input_();
@@ -259,7 +259,7 @@ panic_handler(i32 const *_Nullable signum,
         exit_code = signum_to_exit_code_(sig);
         print_signum_message_(sig);
     } else {
-        io::print_lossy("Panicking.\n");
+        io::eprint_lossy("Panicking.\n");
     }
 
     Backtrace panic_trace = Backtrace::init();
@@ -274,20 +274,20 @@ panic_handler(i32 const *_Nullable signum,
     Backtrace trace = Backtrace::init();
     if (Status::Ok != print_stack_traces_(&trace, err_trace, &panic_trace))
         [[unlikely]] {
-        io::print_lossy(
+        io::eprint_lossy(
             "Failed to print proper stack traces. Will print raw "
             "traces instead. These addresses in these traces can be "
             "resolved using llvm-symbolizer.\n");
 
-        io::print_lossy("Trace for printing failure:\n");
+        io::eprint_lossy("Trace for printing failure:\n");
         print_raw_trace_(&trace);
 
         if (err_trace != nullptr) {
-            io::print_lossy("Trace for error:\n");
+            io::eprint_lossy("Trace for error:\n");
             print_raw_trace_(err_trace);
         }
 
-        io::print_lossy("Trace for panic:\n");
+        io::eprint_lossy("Trace for panic:\n");
         print_raw_trace_(&panic_trace);
     }
 
@@ -296,7 +296,7 @@ panic_handler(i32 const *_Nullable signum,
     (void)err_trace;
     (void)panic_trace;
 
-    io::print_lossy(
+    io::eprint_lossy(
         "ZX_DEBUG_INFO is disabled, can't print any stack traces. Exiting.\n");
 
 #endif // ifdef ZX_DEBUG_INFO

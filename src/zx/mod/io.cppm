@@ -12,7 +12,7 @@ export namespace zx {
 
 namespace io {
 
-inline void print_lossy(char const *message) {
+inline void eprint_lossy(char const *message) {
     if (message == nullptr) {
         return;
     }

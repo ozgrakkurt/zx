@@ -183,7 +183,7 @@ FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
     (void)info;
 
     if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
-        io::print_lossy(
+        io::eprint_lossy(
             "Fuzz iteration is expected to take less than 1 second, this "
             "one took more. "
             "This might indicate infinite looping. "

@@ -134,10 +134,10 @@ static void test_timeout_handler_(i32_c signum, signal::SigInfo *info,
                                   void *ucontext) {
     (void)info;
 
-    io::print_lossy("Tests are expected to take less than half a second, this "
-                    "test took more. "
-                    "This might indicate infinite looping. "
-                    "Exiting with failure.\n");
+    io::eprint_lossy("Tests are expected to take less than half a second, this "
+                     "test took more. "
+                     "This might indicate infinite looping. "
+                     "Exiting with failure.\n");
 
     ucontext::UContext const *uctx = (ucontext::UContext const *)ucontext;
     Backtrace::CollectFrom const panic_trace_params = Backtrace::CollectFrom{
@@ -161,7 +161,7 @@ static void setup_test_timeout_(i8_c **envp) {
     assert(status == env::GetStatus::Ok);
 
     if (value.len() != 1 || value.as_slice().read_unsafe(0) != (u8)'1') {
-        io::print_lossy(
+        io::eprint_lossy(
             "ZX_TEST env variable was set to something other than `1`\n");
         panic();
     }
