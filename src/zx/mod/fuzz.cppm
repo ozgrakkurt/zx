@@ -21,66 +21,26 @@ namespace fuzz {
 
 struct Input {
     Slice<u8> m_knobs;
-    SliceMut<u8> m_limits;
     u64 m_offset;
-    bool is_crash_input;
 
     // Should only be used by the fuzz engine
-    static inline Input init_(Slice<u8> knobs, SliceMut<u8> limits,
-                              bool is_crash_input) {
-        assert(knobs.len() == limits.len());
-
+    static inline Input init_(Slice<u8> knobs) {
         return Input{
             .m_knobs = knobs,
-            .m_limits = limits,
             .m_offset = 0,
-            .is_crash_input = is_crash_input,
         };
     }
-
-    // Should only be used by the fuzz engine
-    inline Slice<u8> limits_() const { return this->m_limits.as_const(); }
 
     // Should only be used by the fuzz engine
     inline u64 n_read_() const { return this->m_offset; }
 
     // Used by the fuzz target to get its input.
-    inline u8 next(u8 limit) {
-        // Limit is exclusive so passing limit=0 is invalid.
-        assert(limit > 0);
-
+    inline u8 next() {
+        u64 const offset = this->m_offset;
         // Fuzz target read too much input, it should be re-designed so it
         // doesn't read so much.
-        u64 const offset = this->m_offset;
         assert(offset < this->m_knobs.len());
-        u8 const out = this->m_knobs.read_unsafe(offset);
-        this->m_limits.write_unsafe(offset, limit);
-
-        this->m_offset = add_unsafe_u64(offset, 1);
-
-        if (out >= limit) {
-            if (this->is_crash_input) {
-                // We do this to not crash when re-running previously
-                // crashing inputs.
-                //
-                // Specifically, we want to handle a case where we have some
-                // value >= limit here because the code for the fuzz target
-                // changed which cause the limit to be lower than what it was
-                // before when this saved crash input happened.
-                //
-                // This will just run the fuzz target and exit because the
-                // target is expected to always accept 0 knob values. If the
-                // target crashes anyway, then we coincidentally found a bug in
-                // the fuzz target.
-                return 0;
-            } else {
-                // This should never happen. It indicates a bug in the fuzz
-                // engine.
-                panic();
-            }
-        }
-
-        return out;
+        return this->m_knobs.read_unsafe(offset);
     }
 };
 

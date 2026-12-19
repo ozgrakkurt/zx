@@ -327,7 +327,6 @@ FN_ATTR static Env load_env(Backtrace *_Nullable err_bt,
 
 struct State {
     SliceMut<u8> fuzz_input;
-    SliceMut<u8> fuzz_input_limits;
     Timer timer;
     Alloc alloc;
     Alloc tmp_alloc;
@@ -405,13 +404,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
                       err_bt);
     fuzz_input.memset(0);
 
-    SliceMut<u8> limits;
-    assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,
-                                                         fuzz_::FUZZ_INPUT_SIZE,
-                                                         &limits),
-                      err_bt);
-    limits.memset(0);
-
     TimeInfo time_info;
     assert_with_trace(
         TimeInfo::InitStatus::Ok == TimeInfo::init(err_bt, &time_info), err_bt);
@@ -449,7 +441,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 
     return State{
         .fuzz_input = fuzz_input,
-        .fuzz_input_limits = limits,
         .timer = timer,
         .alloc = alloc,
         .tmp_alloc = tmp_alloc,
@@ -458,7 +449,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 }
 
 FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
-                                           SliceMut<u8> dummy_limits,
                                            Slice<Slice<u8>> crashing_inputs) {
     // Iterate the previous crashing inputs and run them one-by-one.
     //
@@ -470,7 +460,7 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz_::FUZZ_INPUT_SIZE);
-        fuzz::Input input = fuzz::Input::init_(input_bytes, dummy_limits, true);
+        fuzz::Input input = fuzz::Input::init_(input_bytes);
         params.make_input(params.usr_ctx, &input);
         params.target(params.usr_ctx);
     }
@@ -517,12 +507,11 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     init_heartbeat_timeout(&err_bt);
 
-    re_run_crashing_inputs(params, state.fuzz_input_limits, crashing_inputs);
+    re_run_crashing_inputs(params, crashing_inputs);
     assert_with_trace(
         AllocResizeStatus::Ok ==
             state.tmp_alloc.resize(&err_bt, tmp_alloc_initial_offset),
         &err_bt);
-    state.fuzz_input_limits.memset(0);
 
     // Set this so the panic_handler can save crashing input past this point.
     // We don't set it before since any potential crashing isn't related to this
@@ -542,8 +531,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     while (state.timer.elapsed() < env.time_limit_nanos) {
         __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 
-        fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const(),
-                                               state.fuzz_input_limits, false);
+        fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const());
         lap_timer.lap();
         params.make_input(params.usr_ctx, &input);
         stats.make_input_ms = saturating_add_u64(stats.make_input_ms,
@@ -560,36 +548,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         stats.max_knob_depth = max_u64(stats.max_knob_depth, input.n_read_());
 
-        u64 mut_index = sub_unsafe_u64(input.n_read_(), 1);
+        u64 const mut_idx = rand_mulshift_mod_u64(rand.next(), input.n_read_());
+        u8 const mut_val = (u8)rand.next();
 
-        // TODO: Read/Clear coverage and do power scheduling.
-
-        while (true) {
-            // Check if current mut_index value reached the limit and go back to
-            // the previous knob if it did.
-
-            u8 const val = state.fuzz_input.read_unsafe(mut_index);
-            u8 const limit = state.fuzz_input_limits.read_unsafe(mut_index);
-
-            assert(limit > 0);
-            assert(val < limit);
-
-            u8 const new_val = mod_unsafe_u8(add_unsafe_u8(val, 1), limit);
-            state.fuzz_input.write_unsafe(mut_index, new_val);
-
-            if (new_val != 0) {
-                break;
-            }
-
-            if (mut_index == 0) {
-                on_exit(env, &state, &stats, &rand);
-                return;
-            }
-
-            // Move to the the previous knob.
-            state.fuzz_input_limits.write_unsafe(mut_index, 0);
-            mut_index--;
-        }
+        state.fuzz_input.write_unsafe(mut_idx, mut_val);
 
         stats.num_iters = saturating_add_u64(stats.num_iters, 1);
     }
