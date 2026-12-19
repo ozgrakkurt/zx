@@ -395,10 +395,7 @@ int main() {
     assert(
         fuzz_::LoadStateStatus::Corrupt ==
         fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
-    assert(tmp_alloc.offset() > tmp_initial_offset);
-    assert_with_trace(AllocResizeStatus::Ok ==
-                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
-                      &err_bt);
+    assert(tmp_alloc.offset() == tmp_initial_offset);
 
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);

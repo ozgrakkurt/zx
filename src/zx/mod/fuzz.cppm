@@ -197,6 +197,8 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
         return LoadStateStatus::Nullptr;
     }
 
+    u64 const initial_offset = alloc->offset();
+
     SliceMut<u8> file_contents;
     io::ReadFileStatus const read_status =
         io::read_file(err_bt, path, 16, alloc, &file_contents);
@@ -210,6 +212,8 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
     DeserializeStateStatus const deserialize_status =
         deserialize_state(err_bt, file_contents.as_const(), out);
     if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         return LoadStateStatus::Corrupt;
     }
 
