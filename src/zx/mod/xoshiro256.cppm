@@ -55,12 +55,11 @@ struct Xoshiro256 {
             u64 const remaining = sub_unsafe_u64(SEED_SIZE, offset);
             u64 n_read = 0;
             sys::GetRandomStatus const status = sys::getrandom(
-                nullptr, (u8 *)&seed + offset, remaining, 0, &n_read);
+                err_bt, (u8 *)&seed + offset, remaining, 0, &n_read);
             if (status == sys::GetRandomStatus::EIntr) [[unlikely]] {
                 continue;
             }
             if (status != sys::GetRandomStatus::Ok) [[unlikely]] {
-                Backtrace::collect(err_bt);
                 return InitFromSysStatus::GetRandomErr;
             }
             if (n_read == 0 || n_read > remaining) [[unlikely]] {
