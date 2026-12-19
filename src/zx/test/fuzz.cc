@@ -319,10 +319,16 @@ int main() {
     assert(deserialized_input.memcmp_unsafe(input) == 0);
 
     u8 small_buf[16];
-    assert(fuzz_::SerializeStateStatus::BufferTooSmall ==
+    assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
            fuzz_::serialize_state(
                &err_bt, input,
                SliceMut<u8>::init_unsafe(small_buf, sizeof(small_buf))));
+
+    u8 large_buf[fuzz_::STATE_SERIALIZED_SIZE + 1];
+    assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
+           fuzz_::serialize_state(
+               &err_bt, input,
+               SliceMut<u8>::init_unsafe(large_buf, sizeof(large_buf))));
 
     assert(fuzz_::SerializeStateStatus::InvalidInputSize ==
            fuzz_::serialize_state(&err_bt, short_input,

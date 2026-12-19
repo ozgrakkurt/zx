@@ -115,7 +115,7 @@ constexpr u64 STATE_SERIALIZED_SIZE = FUZZ_INPUT_SIZE + sizeof(u64);
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
     InvalidInputSize,
-    BufferTooSmall,
+    InvalidOutputSize,
 };
 
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
@@ -126,16 +126,15 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return SerializeStateStatus::InvalidInputSize;
     }
 
-    if (out.len() < STATE_SERIALIZED_SIZE) [[unlikely]] {
+    if (out.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return SerializeStateStatus::BufferTooSmall;
+        return SerializeStateStatus::InvalidOutputSize;
     }
 
-    SliceMut<u8> const out_exact = out.slice_unsafe(0, STATE_SERIALIZED_SIZE);
-    out_exact.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
 
     u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
-    out_exact.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
+    out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
         .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
 
     return SerializeStateStatus::Ok;
