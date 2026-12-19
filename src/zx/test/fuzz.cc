@@ -277,6 +277,13 @@ int main() {
     assert(file_hash == U64_MAX);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
+    // Reading a directory allocates before the read fails; the allocator must
+    // still be restored on error.
+    assert(fuzz_::HashFileStatus::ReadFail ==
+           fuzz_::hash_file(&err_bt, &tmp_alloc, base_dir, &file_hash));
+    assert(file_hash == U64_MAX);
+    assert(tmp_alloc.offset() == tmp_initial_offset);
+
     assert_with_trace(io::WriteFileStatus::Ok ==
                           io::write_file(&err_bt, hash_path, short_input),
                       &err_bt);

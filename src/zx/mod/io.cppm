@@ -283,6 +283,7 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     }
 
     u64 const file_size = statx.stx_size;
+    u64 const initial_offset = alloc->offset();
 
     SliceMut<u8> buf;
     AllocStatus const alloc_status =
@@ -302,6 +303,8 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
 
     if (file_size != buf.len()) [[unlikely]] {
         cleanup_file_(fd);
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
@@ -309,11 +312,15 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     ReadAllStatus const read_all_status = read_all(err_bt, fd, buf);
     if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
         cleanup_file_(fd);
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         return ReadFileStatus::ReadFail;
     }
 
     sys::CloseStatus const close_status = sys::close(err_bt, fd);
     if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         return ReadFileStatus::CloseFail;
     }
 
