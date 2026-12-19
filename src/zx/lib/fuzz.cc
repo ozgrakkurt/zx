@@ -200,7 +200,7 @@ FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
     }
 }
 
-FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
+FN_ATTR static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
     signal::SigAction act = signal::SigAction{
         .sigaction = timeout_handler,
         .flags = signal::SA_SIGINFO,
@@ -225,6 +225,17 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
     assert_with_trace(
         sys::SetITimerStatus::Ok ==
             sys::setitimer(err_bt, sys::ITIMER_VIRTUAL, &timeout, nullptr),
+        err_bt);
+}
+
+FN_ATTR static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
+    sys::ITimerVal const zero_timer = {
+        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_value = {.tv_sec = 0, .tv_usec = 0},
+    };
+    assert_with_trace(
+        sys::SetITimerStatus::Ok ==
+            sys::setitimer(err_bt, sys::ITIMER_VIRTUAL, &zero_timer, nullptr),
         err_bt);
 }
 
@@ -439,9 +450,10 @@ FN_ATTR static void on_exit(Env const env, State const *state,
     // is not related to the fuzz target.
     //
     // Setting this to nullptr signals the panic_handler to not save the input.
-    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
-
     Backtrace err_bt = Backtrace::init();
+    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+    deinit_heartbeat_timeout(&err_bt);
+
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
                        state->timer.elapsed());
 
@@ -468,7 +480,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     Slice<Slice<u8>> const crashing_inputs = fuzz_::load_crashing_inputs(
         &err_bt, &state.tmp_alloc, env.fuzz_path.as_slice());
 
-    setup_timeout(&err_bt);
+    init_heartbeat_timeout(&err_bt);
 
     re_run_crashing_inputs(params, state.fuzz_input_limits, crashing_inputs);
     assert_with_trace(
