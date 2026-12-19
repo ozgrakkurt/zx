@@ -1633,10 +1633,6 @@ enum class [[nodiscard]] RenameAt2Status : u8_c {
     EBadF,
 };
 
-// renameat2(2): rename `oldpath` to `newpath`. `oldpath` is interpreted
-// relative to `olddirfd` and `newpath` relative to `newdirfd` (both may be
-// AT_FDCWD). `flags` may be 0, RENAME_NOREPLACE, RENAME_EXCHANGE or
-// RENAME_WHITEOUT.
 inline RenameAt2Status renameat2(Backtrace *_Nullable err_bt, i32 olddirfd,
                                  u8 const *oldpath, i32 newdirfd,
                                  u8 const *newpath, u32 flags) {
