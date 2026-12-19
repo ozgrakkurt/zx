@@ -44,6 +44,21 @@ static CString join_path(u8 *buf, u64 buf_len, Slice<u8> dir, Slice<u8> name) {
     return CString::init_unsafe((char const *)fmt.written().ptr());
 }
 
+static CString make_engine_dir(Backtrace *err_bt, u8 *buf, u64 buf_len) {
+    Xoshiro256 rand;
+    assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
+                          Xoshiro256::init_from_sys(err_bt, &rand),
+                      err_bt);
+
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
+    bool overflow = false;
+    fmt.push_cstr_unsafe("/tmp/zx_fuzz_state_engine_test_", &overflow);
+    fmt.push_u64_hex(rand.next(), &overflow);
+    fmt.push_char('\0', &overflow);
+    assert(!overflow);
+    return CString::init_unsafe((char const *)fmt.written().ptr());
+}
+
 static void unlink_if_exists(Backtrace *err_bt, CString path) {
     sys::UnlinkAtStatus const status =
         sys::unlinkat(err_bt, sys::AT_FDCWD, path.ptr(), 0);
@@ -191,7 +206,8 @@ static void remove_dir_and_files_if_exists(CString dir_path) {
 
             off = add_unsafe_u64(off, reclen);
 
-            if (header->d_type != sys::DT_REG) {
+            if ((name_len == 1 && name[0] == '.') ||
+                (name_len == 2 && name[0] == '.' && name[1] == '.')) {
                 continue;
             }
 
@@ -199,8 +215,17 @@ static void remove_dir_and_files_if_exists(CString dir_path) {
             CString const file_path =
                 join_path(path_buf, sizeof(path_buf), dir_path.as_slice(),
                           Slice<u8>::init_unsafe(name, name_len));
+            if (header->d_type == sys::DT_DIR) {
+                remove_dir_and_files_if_exists(file_path);
+                continue;
+            }
+
             sys::UnlinkAtStatus const unlink_status =
                 sys::unlinkat(nullptr, sys::AT_FDCWD, file_path.ptr(), 0);
+            if (unlink_status == sys::UnlinkAtStatus::EIsDir) {
+                remove_dir_and_files_if_exists(file_path);
+                continue;
+            }
             assert(unlink_status == sys::UnlinkAtStatus::Ok ||
                    unlink_status == sys::UnlinkAtStatus::ENoEnt);
         }
@@ -665,8 +690,9 @@ int main() {
     // Exercise the engine state path computation and persistence across two
     // process invocations. ZX_FUZZ_SECS=0 makes each child exit before running
     // any target iteration while still loading and saving state.
+    u8 engine_dir_buf[128];
     CString const engine_dir =
-        CString::init_unsafe("/tmp/zx_fuzz_state_engine_test");
+        make_engine_dir(&err_bt, engine_dir_buf, sizeof(engine_dir_buf));
     remove_dir_and_files_if_exists(engine_dir);
     mkdir_or_panic(engine_dir);
 

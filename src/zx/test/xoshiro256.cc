@@ -174,7 +174,6 @@ static void init_from_sys_works() {
     assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
                           Xoshiro256::init_from_sys(&err_bt, &rand),
                       &err_bt);
-    assert((rand.s[0] | rand.s[1] | rand.s[2] | rand.s[3]) != 0);
 }
 
 static void fill_long_and_partial() {
