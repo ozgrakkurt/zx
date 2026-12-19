@@ -16,7 +16,7 @@ struct DummyCtx {
 static void make_dummy_input(void *usr_ctx, fuzz::Input *input) {
     DummyCtx *ctx = (DummyCtx *)usr_ctx;
     for (u64 i = 0; i < INPUT_LEN; i++) {
-        u64 const ch_idx = rand_mulshift_mod_u64(input->next(), N_CHARS);
+        u8 const ch_idx = mod_unsafe_u8(input->next(), N_CHARS);
         ctx->m_bytes[i] = (u8)CHARS[ch_idx];
     }
     ctx->m_input = Slice<u8>::init_unsafe(ctx->m_bytes, INPUT_LEN);

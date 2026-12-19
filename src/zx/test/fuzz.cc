@@ -304,6 +304,17 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
 int main() {
     Backtrace err_bt = Backtrace::init();
 
+    // Input::next returns successive raw knob bytes and tracks how many were
+    // read.
+    u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)255};
+    fuzz::Input knob_input =
+        fuzz::Input::init_(Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)));
+    for (u64 i = 0; i < 4; i++) {
+        assert(knob_input.n_read_() == i);
+        assert(knob_input.next() == knob_buf[i]);
+        assert(knob_input.n_read_() == i + 1);
+    }
+
     constexpr u64 INPUT_SIZE = fuzz_::FUZZ_INPUT_SIZE;
 
     CString const fuzz_path_cstr =
