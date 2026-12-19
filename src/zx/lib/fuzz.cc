@@ -292,9 +292,9 @@ struct State {
     CString state_path;
 };
 
-FN_ATTR static CString make_state_path_(Backtrace *_Nullable err_bt,
-                                        Alloc *alloc, Slice<u8> fuzz_path,
-                                        u64 self_exe_hash) {
+FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
+                                       Alloc *alloc, Slice<u8> fuzz_path,
+                                       u64 self_exe_hash) {
     assert(fuzz_path.len() > 0);
     // Has to be an absolute path.
     assert(fuzz_path.read_unsafe(0) == '/');
@@ -376,7 +376,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 
     // Try to load previous state.
     //
-    CString const state_path = make_state_path_(
+    CString const state_path = make_state_path(
         err_bt, &alloc, env.fuzz_path.as_slice(), self_exe_hash);
 
     u64 const tmp_alloc_offset = tmp_alloc.offset();
