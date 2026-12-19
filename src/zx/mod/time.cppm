@@ -128,6 +128,8 @@ struct Timer {
         };
     }
 
+    inline TimeInfo info() const { return this->m_info; }
+
     // Returns the number of nanoseconds elapsed since last lap.
     // and resets the lap timer.
     inline u64 lap() {

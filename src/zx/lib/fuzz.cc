@@ -358,6 +358,24 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
     }
 }
 
+struct Stats {
+    u64 num_iters;
+    u64 max_knob_depth;
+    u64 make_input_ms;
+    u64 target_ms;
+};
+
+FN_ATTR static void write_stats(Env const env, Stats const *stats) {
+    (void)env;
+    (void)stats;
+}
+
+FN_ATTR static void on_exit(Env const env, State const *state,
+                            Stats const *stats) {
+    (void)state;
+    write_stats(env, stats);
+}
+
 FN_ATTR static void entry_impl(fuzz::Params params) {
     Backtrace err_bt = Backtrace::init();
 
@@ -387,6 +405,11 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     __atomic_store_n(&FUZZ_INPUT, state.fuzz_input.as_const().ptr(),
                      __ATOMIC_RELEASE);
 
+    Stats stats;
+    __builtin_memset(&stats, 0, sizeof(stats));
+
+    Timer lap_timer = Timer::init(state.timer.info());
+
     // Reset the timer since the budget only applies to new fuzz runs.
     state.timer.lap();
     // Main loop
@@ -395,21 +418,30 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const(),
                                                state.fuzz_input_limits, false);
+        lap_timer.lap();
         params.make_input(params.usr_ctx, &input);
+        stats.make_input_ms = saturating_add_u64(stats.make_input_ms,
+                                                 lap_timer.lap() / 1'000'000);
 
         __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
         params.target(params.usr_ctx);
         __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
 
+        stats.target_ms =
+            saturating_add_u64(stats.target_ms, lap_timer.lap() / 1'000'000);
+
         assert(input.n_read_() > 0);
+
+        stats.max_knob_depth = max_u64(stats.max_knob_depth, input.n_read_());
 
         u64 mut_index = sub_unsafe_u64(input.n_read_(), 1);
 
         // TODO: Read/Clear coverage and do power scheduling.
 
-        // Check if current mut_index value reached the limit and go back to the
-        // previous knob if it did.
         while (true) {
+            // Check if current mut_index value reached the limit and go back to
+            // the previous knob if it did.
+
             u8 const val = state.fuzz_input.read_unsafe(mut_index);
             u8 const limit = state.fuzz_input_limits.read_unsafe(mut_index);
 
@@ -424,8 +456,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             }
 
             if (mut_index == 0) {
-                // This means we exhausted all knobs.
-                // TODO: Do w/e we are doing ON EXIT.
+                on_exit(env, &state, &stats);
                 return;
             }
 
@@ -433,12 +464,11 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             state.fuzz_input_limits.write_unsafe(mut_index, 0);
             mut_index--;
         }
+
+        stats.num_iters = saturating_add_u64(stats.num_iters, 1);
     }
 
-    // ON EXIT:
-    // TODO: write metrics. iterations/sec. timings of make_input/target funcs.
-    // perf_record. max knob depth. num pc edges covered.
-    // TODO: Save state and exit.
+    on_exit(env, &state, &stats);
 }
 
 [[noreturn]] void fuzz::entry(fuzz::Params params) {
