@@ -122,11 +122,28 @@ struct Fmt {
         }
     }
 
-    inline void push_u64_hex(u64 val, bool *fail) {
+    inline void push_hex_bytes(Slice<u8> bytes, bool *fail) {
         hex::EncodeStatus const status =
-            hex::encode(nullptr, Slice<u8>::init_from_ptr_unsafe<u64>(&val),
-                        this->m_mem, &this->m_offset);
+            hex::encode(nullptr, bytes, this->m_mem, &this->m_offset);
         *fail |= (status != hex::EncodeStatus::Ok);
+    }
+
+    inline void push_u64_hex(u64 val, bool *fail) {
+        constexpr u64 MAX_NUM_DIGITS = 16;
+        constexpr u8 DIGITS[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
+                                   '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+        u8 digits[MAX_NUM_DIGITS];
+
+        u64 pos = MAX_NUM_DIGITS;
+        do {
+            pos = sub_unsafe_u64(pos, 1);
+            digits[pos] = DIGITS[val & u64{0xf}];
+            val >>= 4;
+        } while (val > 0);
+
+        this->push_cstr_unsafe("0x", fail);
+        u64 const len = sub_unsafe_u64(MAX_NUM_DIGITS, pos);
+        this->push_str(Slice<u8>::init_unsafe(&digits[pos], len), fail);
     }
 };
 

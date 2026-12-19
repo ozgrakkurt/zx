@@ -75,23 +75,23 @@ static void basic_test() {
                                     73));
 
         fmt.push_u64_hex(69, &overflow);
-        zx::assert(fmt.n_written() == 89);
+        zx::assert(fmt.n_written() == 77);
         zx::assert(0 ==
                    __builtin_memcmp(fmt.mem().ptr(),
                                     "-1212x1010109223372036854775807-"
                                     "92233720368547758080018446744073709551615"
-                                    "4500000000000000",
-                                    89));
+                                    "0x45",
+                                    77));
 
         fmt.push_u64_hex(0, &overflow);
-        zx::assert(fmt.n_written() == 105);
+        zx::assert(fmt.n_written() == 80);
         zx::assert(0 ==
                    __builtin_memcmp(fmt.mem().ptr(),
                                     "-1212x1010109223372036854775807-"
                                     "92233720368547758080018446744073709551615"
-                                    "4500000000000000"
-                                    "0000000000000000",
-                                    105));
+                                    "0x45"
+                                    "0x0",
+                                    80));
 
         fmt.reset();
     }

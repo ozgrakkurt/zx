@@ -362,7 +362,8 @@ FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
     if (needs_slash) {
         fmt.push_char('/', &fmt_overflow);
     }
-    fmt.push_u64_hex(self_exe_hash, &fmt_overflow);
+    fmt.push_hex_bytes(Slice<u8>::init_from_ptr_unsafe<u64>(&self_exe_hash),
+                       &fmt_overflow);
     fmt.push_char('\0', &fmt_overflow);
     assert(!fmt_overflow);
     assert(fmt.n_written() == len);

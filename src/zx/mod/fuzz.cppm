@@ -263,7 +263,9 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
     bool path_overflow = false;
     temp_path_fmt.push_str(path.as_slice(), &path_overflow);
     temp_path_fmt.push_char('.', &path_overflow);
-    temp_path_fmt.push_u64_hex(rand->next(), &path_overflow);
+    u64 const rand_val = rand->next();
+    temp_path_fmt.push_hex_bytes(
+        Slice<u8>::init_from_ptr_unsafe<u64>(&rand_val), &path_overflow);
     temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
     temp_path_fmt.push_char('\0', &path_overflow);
     if (path_overflow) [[unlikely]] {
@@ -467,7 +469,8 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
     path_builder.push_char('/', &path_overflow);
 
     u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
-    path_builder.push_u64_hex(hash, &path_overflow);
+    path_builder.push_hex_bytes(Slice<u8>::init_from_ptr_unsafe<u64>(&hash),
+                                &path_overflow);
 
     path_builder.push_char('\0', &path_overflow);
 

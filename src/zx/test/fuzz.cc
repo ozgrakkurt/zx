@@ -22,7 +22,8 @@ static CString make_crash_file_path(u8 *buf, u64 buf_len,
     bool overflow = false;
 
     fmt.push_str(crash_dir_with_slash, &overflow);
-    fmt.push_u64_hex(name_val, &overflow);
+    fmt.push_hex_bytes(Slice<u8>::init_from_ptr_unsafe<u64>(&name_val),
+                       &overflow);
     fmt.push_char('\0', &overflow);
 
     assert(!overflow);
@@ -53,7 +54,9 @@ static CString make_engine_dir(Backtrace *err_bt, u8 *buf, u64 buf_len) {
     Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
     bool overflow = false;
     fmt.push_cstr_unsafe("/tmp/zx_fuzz_state_engine_test_", &overflow);
-    fmt.push_u64_hex(rand.next(), &overflow);
+    u64 const rand_val = rand.next();
+    fmt.push_hex_bytes(Slice<u8>::init_from_ptr_unsafe<u64>(&rand_val),
+                       &overflow);
     fmt.push_char('\0', &overflow);
     assert(!overflow);
     return CString::init_unsafe((char const *)fmt.written().ptr());
