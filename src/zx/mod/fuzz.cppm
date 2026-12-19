@@ -116,6 +116,7 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
     InvalidInputSize,
     InvalidOutputSize,
+    InputOutputOverlap,
 };
 
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
@@ -131,7 +132,10 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return SerializeStateStatus::InvalidOutputSize;
     }
 
-    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+    if (out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from(err_bt, fuzz_input) !=
+        SliceMemcpyStatus::Ok) [[unlikely]] {
+        return SerializeStateStatus::InputOutputOverlap;
+    }
 
     u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
     out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
@@ -145,6 +149,7 @@ enum class [[nodiscard]] DeserializeStateStatus : u8_c {
     Nullptr,
     InvalidSize,
     BadChecksum,
+    UnexpectedErr,
 };
 
 inline DeserializeStateStatus
@@ -169,7 +174,7 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> data, Slice<u8> *out) {
     if (SliceMut<u8>::init_from_ptr_unsafe(&checksum).memcpy_from(
             err_bt, data.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))) !=
         SliceMemcpyStatus::Ok) [[unlikely]] {
-        return DeserializeStateStatus::InvalidSize;
+        return DeserializeStateStatus::UnexpectedErr;
     }
 
     u64 const actual_checksum = rapidhash_v3::hash(fuzz_input, 0);

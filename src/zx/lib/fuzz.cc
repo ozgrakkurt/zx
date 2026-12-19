@@ -391,10 +391,17 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     case fuzz_::LoadStateStatus::NotFound:
         [[fallthrough]];
     case fuzz_::LoadStateStatus::Corrupt: {
+        // We allow corruption errors since they might happen because of an
+        // interrupted write which is common since the build system will abort
+        // because of another test aborting. The build system abort will cause
+        // our process to also abort
+        //  which will cause an interrupted write.
         fuzz_input.memset(0);
         break;
     }
     default: {
+        // We don't tolerate other errors like permission/OOM etc. since we
+        // don't expect that to ever happen.
         panic_with_trace(err_bt);
     }
     }
