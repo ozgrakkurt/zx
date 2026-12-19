@@ -135,8 +135,8 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
     out_exact.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
 
     u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
-    __builtin_memcpy(out_exact.offset_mut_unsafe(FUZZ_INPUT_SIZE), &checksum,
-                     sizeof(checksum));
+    out_exact.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
+        .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
 
     return SerializeStateStatus::Ok;
 }
@@ -167,8 +167,11 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> data, Slice<u8> *out) {
     }
 
     u64 checksum = 0;
-    __builtin_memcpy(&checksum, data.offset_unsafe(FUZZ_INPUT_SIZE),
-                     sizeof(checksum));
+    if (SliceMut<u8>::init_from_ptr_unsafe(&checksum).memcpy_from(
+            err_bt, data.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))) !=
+        SliceMemcpyStatus::Ok) [[unlikely]] {
+        return DeserializeStateStatus::InvalidSize;
+    }
 
     u64 const actual_checksum = rapidhash_v3::hash(fuzz_input, 0);
     if (actual_checksum != checksum) [[unlikely]] {
