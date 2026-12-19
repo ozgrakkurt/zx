@@ -117,6 +117,7 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     InvalidInputSize,
     InvalidOutputSize,
     InputOutputOverlap,
+    UnexpectedErr,
 };
 
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
@@ -132,12 +133,16 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return SerializeStateStatus::InvalidOutputSize;
     }
 
-    if (out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from(err_bt, fuzz_input) !=
-        SliceMemcpyStatus::Ok) [[unlikely]] {
+    if (out.as_const().is_overlapping(fuzz_input)) [[unlikely]] {
+        Backtrace::collect(err_bt);
         return SerializeStateStatus::InputOutputOverlap;
     }
 
+    // Safe to do the memcpy since we know there is no overlap
+    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+
     u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
+    // Safe to do the memcpy since we know there is no overlap
     out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
         .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
 
