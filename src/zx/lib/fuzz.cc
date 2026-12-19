@@ -289,29 +289,44 @@ struct State {
     Timer timer;
     Alloc alloc;
     Alloc tmp_alloc;
-    u64 self_exe_hash;
+    CString state_path;
 };
 
-FN_ATTR static CString
-make_state_path_(u8 *buf, u64 buf_len, Slice<u8> fuzz_path, u64 self_exe_hash) {
-    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
-    bool overflow = false;
-
-    fmt.push_str(fuzz_path, &overflow);
-
+FN_ATTR static CString make_state_path_(Backtrace *_Nullable err_bt,
+                                        Alloc *alloc, Slice<u8> fuzz_path,
+                                        u64 self_exe_hash) {
     assert(fuzz_path.len() > 0);
     // Has to be an absolute path.
     assert(fuzz_path.read_unsafe(0) == '/');
-    if (fuzz_path.read_last_unsafe() != '/') {
-        fmt.push_char('/', &overflow);
-    }
 
-    fmt.push_u64_hex(self_exe_hash, &overflow);
-    fmt.push_char('\0', &overflow);
+    bool const needs_slash = fuzz_path.read_last_unsafe() != '/';
+    constexpr u64 HASH_HEX_LEN = 16;
+
+    bool overflow = false;
+    u64 len =
+        add_u64(fuzz_path.len(), needs_slash ? u64{1} : u64{0}, &overflow);
+    len = add_u64(len, HASH_HEX_LEN, &overflow);
+    // Null terminator.
+    len = add_u64(len, u64{1}, &overflow);
     assert(!overflow);
 
+    SliceMut<u8> path_mem;
+    assert_with_trace(
+        AllocStatus::Ok == alloc->alloc<u8>(err_bt, len, &path_mem), err_bt);
+
+    Fmt fmt = Fmt::init(path_mem);
+    bool fmt_overflow = false;
+    fmt.push_str(fuzz_path, &fmt_overflow);
+    if (needs_slash) {
+        fmt.push_char('/', &fmt_overflow);
+    }
+    fmt.push_u64_hex(self_exe_hash, &fmt_overflow);
+    fmt.push_char('\0', &fmt_overflow);
+    assert(!fmt_overflow);
+    assert(fmt.n_written() == len);
+
     CString const out = CString::init_unsafe((char const *)fmt.written().ptr());
-    assert(out.len() == sub_unsafe_u64(fmt.n_written(), 1));
+    assert(out.len() == sub_unsafe_u64(len, 1));
 
     return out;
 }
@@ -355,11 +370,9 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     Timer timer = Timer::init(time_info);
 
     // Try to load previous state.
-    // 
-    u8 state_path_buf[4096];
-    CString const state_path =
-        make_state_path_(state_path_buf, sizeof(state_path_buf),
-                         env.fuzz_path.as_slice(), self_exe_hash);
+    //
+    CString const state_path = make_state_path_(
+        err_bt, &alloc, env.fuzz_path.as_slice(), self_exe_hash);
 
     u64 const tmp_alloc_offset = tmp_alloc.offset();
     Slice<u8> persisted_fuzz_input = Slice<u8>::init_dangling();
@@ -392,7 +405,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
         .timer = timer,
         .alloc = alloc,
         .tmp_alloc = tmp_alloc,
-        .self_exe_hash = self_exe_hash,
+        .state_path = state_path,
     };
 }
 
@@ -421,12 +434,8 @@ FN_ATTR static void on_exit(Env const env, State const *state,
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
                        state->timer.elapsed());
 
-    u8 state_path_buf[4096];
-    CString const state_path =
-        make_state_path_(state_path_buf, sizeof(state_path_buf),
-                         env.fuzz_path.as_slice(), state->self_exe_hash);
     assert_with_trace(fuzz_::StoreStateStatus::Ok ==
-                          fuzz_::store_state(&err_bt, state_path,
+                          fuzz_::store_state(&err_bt, state->state_path,
                                              state->fuzz_input.as_const()),
                       &err_bt);
 }
