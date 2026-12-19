@@ -41,10 +41,20 @@ int main() {
     assert(io::ReadFileStatus::Nullptr ==
            io::read_file(nullptr, self_exe_path, 16, &alloc, nullptr));
 
+    u64 const alloc_offset_before_missing = alloc.offset();
     SliceMut<u8> missing;
-    assert(io::ReadFileStatus::OpenFail ==
+    assert(io::ReadFileStatus::NotFound ==
            io::read_file(&err, CString::init_unsafe("/tmp/zx_io_no_such_file"),
                          16, &alloc, &missing));
+    assert(alloc.offset() == alloc_offset_before_missing);
+
+    // Reading a directory allocates its buffer before the read fails. The
+    // allocation must be released on error.
+    u64 const alloc_offset_before_dir_read = alloc.offset();
+    assert(io::ReadFileStatus::ReadFail ==
+           io::read_file(&err, CString::init_unsafe("/tmp"), 16, &alloc,
+                         &missing));
+    assert(alloc.offset() == alloc_offset_before_dir_read);
 
     u8 const data[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xaa, 0xbb, 0xcc, 0xdd};
     Slice<u8> const data_slice = Slice<u8>::init_unsafe(data, sizeof(data));

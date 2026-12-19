@@ -235,6 +235,7 @@ inline WriteFileStatus write_file(Backtrace *_Nullable err_bt, CString path,
 enum class [[nodiscard]] ReadFileStatus : u8_c {
     Ok = 0,
     Nullptr,
+    NotFound,
     UnexpectedErr,
     OpenFail,
     StatXFail,
@@ -255,6 +256,9 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     sys::OpenStatus const open_status =
         sys::open(err_bt, path.ptr(), sys::O_RDONLY, 0, &fd);
     if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        if (open_status == sys::OpenStatus::ENoEnt) {
+            return ReadFileStatus::NotFound;
+        }
         return ReadFileStatus::OpenFail;
     }
     if (fd == -1) [[unlikely]] {
@@ -279,6 +283,7 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     }
 
     u64 const file_size = statx.stx_size;
+    u64 const initial_offset = alloc->offset();
 
     SliceMut<u8> buf;
     AllocStatus const alloc_status =
@@ -298,6 +303,8 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
 
     if (file_size != buf.len()) [[unlikely]] {
         cleanup_file_(fd);
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         Backtrace::collect(err_bt);
         return ReadFileStatus::UnexpectedErr;
     }
@@ -305,11 +312,15 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
     ReadAllStatus const read_all_status = read_all(err_bt, fd, buf);
     if (ReadAllStatus::Ok != read_all_status) [[unlikely]] {
         cleanup_file_(fd);
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         return ReadFileStatus::ReadFail;
     }
 
     sys::CloseStatus const close_status = sys::close(err_bt, fd);
     if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
         return ReadFileStatus::CloseFail;
     }
 

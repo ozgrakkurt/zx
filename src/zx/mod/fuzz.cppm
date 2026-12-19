@@ -13,6 +13,7 @@ import :list;
 import :checked_strlen;
 import :hex;
 import :panic;
+import :xoshiro256;
 
 export namespace zx {
 
@@ -109,6 +110,241 @@ void save_crashing_input_();
 namespace fuzz_ {
 
 constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
+
+constexpr u64 STATE_SERIALIZED_SIZE = FUZZ_INPUT_SIZE + sizeof(u64);
+
+enum class [[nodiscard]] SerializeStateStatus : u8_c {
+    Ok = 0,
+    InvalidInputSize,
+    InvalidOutputSize,
+    InputOutputOverlap,
+    UnexpectedErr,
+};
+
+inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
+                                            Slice<u8> fuzz_input,
+                                            SliceMut<u8> out) {
+    if (fuzz_input.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InvalidInputSize;
+    }
+
+    if (out.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InvalidOutputSize;
+    }
+
+    if (out.as_const().is_overlapping(fuzz_input)) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InputOutputOverlap;
+    }
+
+    // Safe to do the memcpy since we know there is no overlap
+    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+
+    u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
+    // Safe to do the memcpy since we know there is no overlap
+    out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
+        .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
+
+    return SerializeStateStatus::Ok;
+}
+
+enum class [[nodiscard]] DeserializeStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidSize,
+    BadChecksum,
+    UnexpectedErr,
+};
+
+inline DeserializeStateStatus
+deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> data, Slice<u8> *out) {
+    if (out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::Nullptr;
+    }
+
+    if (data.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidSize;
+    }
+
+    Slice<u8> fuzz_input;
+    if (data.slice(err_bt, 0, FUZZ_INPUT_SIZE, &fuzz_input) != SliceStatus::Ok)
+        [[unlikely]] {
+        return DeserializeStateStatus::InvalidSize;
+    }
+
+    u64 checksum = 0;
+    if (SliceMut<u8>::init_from_ptr_unsafe(&checksum).memcpy_from(
+            err_bt, data.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))) !=
+        SliceMemcpyStatus::Ok) [[unlikely]] {
+        return DeserializeStateStatus::UnexpectedErr;
+    }
+
+    u64 const actual_checksum = rapidhash_v3::hash(fuzz_input, 0);
+    if (actual_checksum != checksum) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::BadChecksum;
+    }
+
+    *out = fuzz_input;
+    return DeserializeStateStatus::Ok;
+}
+
+enum class [[nodiscard]] LoadStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+    ReadFail,
+    Corrupt,
+};
+
+inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
+                                  CString path, Slice<u8> *out) {
+    if (alloc == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadStateStatus::Nullptr;
+    }
+
+    u64 const initial_offset = alloc->offset();
+
+    SliceMut<u8> file_contents;
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, path, 16, alloc, &file_contents);
+    if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
+        if (read_status == io::ReadFileStatus::NotFound) {
+            return LoadStateStatus::NotFound;
+        }
+        return LoadStateStatus::ReadFail;
+    }
+
+    DeserializeStateStatus const deserialize_status =
+        deserialize_state(err_bt, file_contents.as_const(), out);
+    if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(err_bt, initial_offset));
+        return LoadStateStatus::Corrupt;
+    }
+
+    return LoadStateStatus::Ok;
+}
+
+enum class [[nodiscard]] StoreStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    PathTooLong,
+    SerializeFail,
+    WriteFail,
+};
+
+inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
+                                    Xoshiro256 *rand, CString path,
+                                    Slice<u8> fuzz_input) {
+    if (rand == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::Nullptr;
+    }
+
+    u8 buf[STATE_SERIALIZED_SIZE];
+    __builtin_memset(buf, 0, sizeof(buf));
+
+    SerializeStateStatus const serialize_status = serialize_state(
+        err_bt, fuzz_input, SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
+    if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
+        return StoreStateStatus::SerializeFail;
+    }
+
+    u8 temp_path_buf[4096];
+    __builtin_memset(temp_path_buf, 0, sizeof(temp_path_buf));
+    Fmt temp_path_fmt = Fmt::init(
+        SliceMut<u8>::init_unsafe(temp_path_buf, sizeof(temp_path_buf)));
+    bool path_overflow = false;
+    temp_path_fmt.push_str(path.as_slice(), &path_overflow);
+    temp_path_fmt.push_char('.', &path_overflow);
+    temp_path_fmt.push_u64_hex(rand->next(), &path_overflow);
+    temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
+    temp_path_fmt.push_char('\0', &path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::PathTooLong;
+    }
+
+    CString const temp_path =
+        CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
+    assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
+
+    io::WriteFileStatus const write_status = io::write_file(
+        err_bt, temp_path, Slice<u8>::init_unsafe(buf, sizeof(buf)));
+    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
+        return StoreStateStatus::WriteFail;
+    }
+
+    sys::RenameAt2Status const rename_status = sys::renameat2(
+        err_bt, sys::AT_FDCWD, temp_path.ptr(), sys::AT_FDCWD, path.ptr(), 0);
+    if (rename_status != sys::RenameAt2Status::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
+        return StoreStateStatus::WriteFail;
+    }
+
+    return StoreStateStatus::Ok;
+}
+
+enum class [[nodiscard]] HashFileStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+    ReadFail,
+    UnexpectedErr,
+};
+
+inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
+                                CString path, u64 *out) {
+    if (out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return HashFileStatus::Nullptr;
+    }
+
+    // Set it to garbage here in case we error out before finishing the
+    // function.
+    *out = U64_MAX;
+
+    if (alloc == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return HashFileStatus::Nullptr;
+    }
+
+    u64 const initial_offset = alloc->offset();
+
+    SliceMut<u8> file_contents;
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, path, 16, alloc, &file_contents);
+    if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
+        if (read_status == io::ReadFileStatus::NotFound) {
+            return HashFileStatus::NotFound;
+        }
+        return HashFileStatus::ReadFail;
+    }
+
+    u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
+
+    AllocResizeStatus const resize_status =
+        alloc->resize(err_bt, initial_offset);
+    if (resize_status != AllocResizeStatus::Ok) [[unlikely]] {
+        return HashFileStatus::UnexpectedErr;
+    }
+
+    *out = hash;
+    return HashFileStatus::Ok;
+}
 
 struct Stats {
     u64 num_iters;

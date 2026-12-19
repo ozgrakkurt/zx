@@ -164,6 +164,18 @@ static void fill_partial() {
     }
 }
 
+static void init_from_sys_works() {
+    Backtrace err_bt = Backtrace::init();
+
+    assert(Xoshiro256::InitFromSysStatus::Nullptr ==
+           Xoshiro256::init_from_sys(&err_bt, nullptr));
+
+    Xoshiro256 rand;
+    assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
+                          Xoshiro256::init_from_sys(&err_bt, &rand),
+                      &err_bt);
+}
+
 static void fill_long_and_partial() {
     constexpr u64 n_bytes = 69;
     u8 bytes[n_bytes];
@@ -189,6 +201,7 @@ int main(void) {
     fill_aligned();
     fill_partial();
     fill_long_and_partial();
+    init_from_sys_works();
 
     return 0;
 }

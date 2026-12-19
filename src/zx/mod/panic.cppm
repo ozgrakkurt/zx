@@ -19,4 +19,10 @@ panic_handler(i32 const *_Nullable signum,
     panic_handler(nullptr, nullptr, nullptr);
 }
 
+[[noreturn]] inline void panic_with_trace(Backtrace const *_Nullable err_bt) {
+    // IMPORTANT: make sure code before this call can't panic or raise a signal
+    // because it might cause infinite looping.
+    panic_handler(nullptr, nullptr, err_bt);
+}
+
 } // namespace zx

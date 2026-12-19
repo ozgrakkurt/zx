@@ -200,7 +200,7 @@ FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
     }
 }
 
-FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
+FN_ATTR static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
     signal::SigAction act = signal::SigAction{
         .sigaction = timeout_handler,
         .flags = signal::SA_SIGINFO,
@@ -225,6 +225,17 @@ FN_ATTR static void setup_timeout(Backtrace *_Nullable err_bt) {
     assert_with_trace(
         sys::SetITimerStatus::Ok ==
             sys::setitimer(err_bt, sys::ITIMER_VIRTUAL, &timeout, nullptr),
+        err_bt);
+}
+
+FN_ATTR static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
+    sys::ITimerVal const zero_timer = {
+        .it_interval = {.tv_sec = 0, .tv_usec = 0},
+        .it_value = {.tv_sec = 0, .tv_usec = 0},
+    };
+    assert_with_trace(
+        sys::SetITimerStatus::Ok ==
+            sys::setitimer(err_bt, sys::ITIMER_VIRTUAL, &zero_timer, nullptr),
         err_bt);
 }
 
@@ -289,33 +300,49 @@ struct State {
     Timer timer;
     Alloc alloc;
     Alloc tmp_alloc;
+    CString state_path;
 };
 
-// FN_ATTR static u64 hash_self_exe(Backtrace *_Nullable err_bt,
-//                                                    Alloc *tmp_alloc) {
-//     u64 const initial_offset = tmp_alloc->offset();
+FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
+                                       Alloc *alloc, Slice<u8> fuzz_path,
+                                       u64 self_exe_hash) {
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
 
-//     SliceMut<u8> self_exe;
-//     assert_with_trace(io::ReadFileStatus::Ok ==
-//                           io::read_file(err_bt,
-//                                         CString::init_unsafe("/proc/self/exe"),
-//                                         16, tmp_alloc, &self_exe),
-//                       err_bt);
+    bool const needs_slash = fuzz_path.read_last_unsafe() != '/';
+    constexpr u64 HASH_HEX_LEN = 16;
 
-//     u64 const hash = rapidhash_v3::hash(self_exe.as_const(), 0);
+    bool overflow = false;
+    u64 len =
+        add_u64(fuzz_path.len(), needs_slash ? u64{1} : u64{0}, &overflow);
+    len = add_u64(len, HASH_HEX_LEN, &overflow);
+    // Null terminator.
+    len = add_u64(len, u64{1}, &overflow);
+    assert(!overflow);
 
-//     assert_with_trace(
-//         AllocResizeStatus::Ok == tmp_alloc->resize(err_bt, initial_offset),
-//         err_bt);
+    SliceMut<u8> path_mem;
+    assert_with_trace(
+        AllocStatus::Ok == alloc->alloc<u8>(err_bt, len, &path_mem), err_bt);
 
-//     return hash;
-// }
+    Fmt fmt = Fmt::init(path_mem);
+    bool fmt_overflow = false;
+    fmt.push_str(fuzz_path, &fmt_overflow);
+    if (needs_slash) {
+        fmt.push_char('/', &fmt_overflow);
+    }
+    fmt.push_u64_hex(self_exe_hash, &fmt_overflow);
+    fmt.push_char('\0', &fmt_overflow);
+    assert(!fmt_overflow);
+    assert(fmt.n_written() == len);
 
-FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
-    (void)_env;
-    // TODO: Re-load the previous state if exists. We should save/restore state
-    // based on hash of self binary bytes.
+    CString const out = CString::init_unsafe((char const *)fmt.written().ptr());
+    assert(out.len() == sub_unsafe_u64(len, 1));
 
+    return out;
+}
+
+FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     constexpr u64 MEMORY_BUDGET = u64{32} << 20;
     constexpr u64 TMP_MEMORY_BUDGET = u64{2} << 20;
     constexpr u64 ALLOC_MEMORY_BUDGET = MEMORY_BUDGET - TMP_MEMORY_BUDGET;
@@ -330,6 +357,14 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
         Alloc::init(SliceMut<u8>::init_unsafe(mem, ALLOC_MEMORY_BUDGET));
     Alloc tmp_alloc = Alloc::init(SliceMut<u8>::init_unsafe(
         &mem[ALLOC_MEMORY_BUDGET], TMP_MEMORY_BUDGET));
+
+    u64 self_exe_hash = 0;
+    assert_with_trace(
+        fuzz_::HashFileStatus::Ok ==
+            fuzz_::hash_file(err_bt, &alloc,
+                             CString::init_unsafe("/proc/self/exe"),
+                             &self_exe_hash),
+        err_bt);
 
     SliceMut<u8> fuzz_input;
     assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,
@@ -350,12 +385,43 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
         TimeInfo::InitStatus::Ok == TimeInfo::init(err_bt, &time_info), err_bt);
     Timer timer = Timer::init(time_info);
 
+    // Try to load previous state.
+    //
+    CString const state_path = make_state_path(
+        err_bt, &alloc, env.fuzz_path.as_slice(), self_exe_hash);
+
+    u64 const tmp_alloc_offset = tmp_alloc.offset();
+    Slice<u8> persisted_fuzz_input = Slice<u8>::init_dangling();
+    fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
+        err_bt, &tmp_alloc, state_path, &persisted_fuzz_input);
+    switch (load_status) {
+    case fuzz_::LoadStateStatus::Ok: {
+        fuzz_input.memcpy_from_unsafe(persisted_fuzz_input);
+        break;
+    }
+    case fuzz_::LoadStateStatus::NotFound: {
+        fuzz_input.memset(0);
+        break;
+    }
+    default: {
+        // Any existing but unreadable or invalid state is a hard error; writes
+        // are atomic so a broken state file should never be accepted.
+        panic_with_trace(err_bt);
+    }
+    }
+
+    // Roll tmp_alloc back.
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(err_bt, tmp_alloc_offset),
+                      err_bt);
+
     return State{
         .fuzz_input = fuzz_input,
         .fuzz_input_limits = limits,
         .timer = timer,
         .alloc = alloc,
         .tmp_alloc = tmp_alloc,
+        .state_path = state_path,
     };
 }
 
@@ -379,10 +445,22 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 }
 
 FN_ATTR static void on_exit(Env const env, State const *state,
-                            fuzz_::Stats const *stats) {
+                            fuzz_::Stats const *stats, Xoshiro256 *rand) {
+    // Don't save crashing input past this point since a crash after this point
+    // is not related to the fuzz target.
+    //
+    // Setting this to nullptr signals the panic_handler to not save the input.
     Backtrace err_bt = Backtrace::init();
+    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+    deinit_heartbeat_timeout(&err_bt);
+
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
                        state->timer.elapsed());
+
+    assert_with_trace(fuzz_::StoreStateStatus::Ok ==
+                          fuzz_::store_state(&err_bt, rand, state->state_path,
+                                             state->fuzz_input.as_const()),
+                      &err_bt);
 }
 
 FN_ATTR static void entry_impl(fuzz::Params params) {
@@ -392,13 +470,17 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     __atomic_store_n(&FUZZ_PATH, (u8 const *)env.fuzz_path.as_cstr(),
                      __ATOMIC_RELEASE);
 
+    Xoshiro256 rand;
+    assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
+                          Xoshiro256::init_from_sys(&err_bt, &rand),
+                      &err_bt);
     State state = load_state(&err_bt, env);
 
     u64 const tmp_alloc_initial_offset = state.tmp_alloc.offset();
     Slice<Slice<u8>> const crashing_inputs = fuzz_::load_crashing_inputs(
         &err_bt, &state.tmp_alloc, env.fuzz_path.as_slice());
 
-    setup_timeout(&err_bt);
+    init_heartbeat_timeout(&err_bt);
 
     re_run_crashing_inputs(params, state.fuzz_input_limits, crashing_inputs);
     assert_with_trace(
@@ -465,7 +547,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             }
 
             if (mut_index == 0) {
-                on_exit(env, &state, &stats);
+                on_exit(env, &state, &stats, &rand);
                 return;
             }
 
@@ -477,7 +559,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         stats.num_iters = saturating_add_u64(stats.num_iters, 1);
     }
 
-    on_exit(env, &state, &stats);
+    on_exit(env, &state, &stats, &rand);
 }
 
 [[noreturn]] void fuzz::entry(fuzz::Params params) {

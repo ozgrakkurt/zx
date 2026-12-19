@@ -26,11 +26,52 @@ import :def;
 import :panic;
 import :arith;
 import :slice;
+import :sys;
+import :backtrace;
 
 export namespace zx {
 
 struct Xoshiro256 {
     u64 s[4];
+
+    enum class [[nodiscard]] InitFromSysStatus : u8_c {
+        Ok = 0,
+        Nullptr,
+        GetRandomErr,
+        UnexpectedErr,
+    };
+
+    inline static InitFromSysStatus init_from_sys(Backtrace *_Nullable err_bt,
+                                                  Xoshiro256 *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return InitFromSysStatus::Nullptr;
+        }
+
+        u64 seed = 0;
+        u64 offset = 0;
+        constexpr u64 SEED_SIZE = sizeof(seed);
+        while (offset < SEED_SIZE) {
+            u64 const remaining = sub_unsafe_u64(SEED_SIZE, offset);
+            u64 n_read = 0;
+            sys::GetRandomStatus const status = sys::getrandom(
+                err_bt, (u8 *)&seed + offset, remaining, 0, &n_read);
+            if (status == sys::GetRandomStatus::EIntr) [[unlikely]] {
+                continue;
+            }
+            if (status != sys::GetRandomStatus::Ok) [[unlikely]] {
+                return InitFromSysStatus::GetRandomErr;
+            }
+            if (n_read == 0 || n_read > remaining) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return InitFromSysStatus::UnexpectedErr;
+            }
+            offset = add_unsafe_u64(offset, n_read);
+        }
+
+        *out = Xoshiro256::init(seed);
+        return InitFromSysStatus::Ok;
+    }
 
     inline static Xoshiro256 init(u64 seed) {
         constexpr u64 PHI = 0x9e3779b97f4a7c15;
