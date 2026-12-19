@@ -13,6 +13,7 @@ import :list;
 import :checked_strlen;
 import :hex;
 import :panic;
+import :xoshiro256;
 
 export namespace zx {
 
@@ -232,12 +233,20 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
 
 enum class [[nodiscard]] StoreStateStatus : u8_c {
     Ok = 0,
+    Nullptr,
+    PathTooLong,
     SerializeFail,
     WriteFail,
 };
 
-inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, CString path,
+inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
+                                    Xoshiro256 *rand, CString path,
                                     Slice<u8> fuzz_input) {
+    if (rand == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::Nullptr;
+    }
+
     u8 buf[STATE_SERIALIZED_SIZE];
     __builtin_memset(buf, 0, sizeof(buf));
 
@@ -247,9 +256,42 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, CString path,
         return StoreStateStatus::SerializeFail;
     }
 
-    io::WriteFileStatus const write_status =
-        io::write_file(err_bt, path, Slice<u8>::init_unsafe(buf, sizeof(buf)));
+    u8 temp_path_buf[4096];
+    __builtin_memset(temp_path_buf, 0, sizeof(temp_path_buf));
+    Fmt temp_path_fmt = Fmt::init(
+        SliceMut<u8>::init_unsafe(temp_path_buf, sizeof(temp_path_buf)));
+    bool path_overflow = false;
+    temp_path_fmt.push_str(path.as_slice(), &path_overflow);
+    temp_path_fmt.push_char('.', &path_overflow);
+    temp_path_fmt.push_u64_hex(rand->next(), &path_overflow);
+    temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
+    temp_path_fmt.push_char('\0', &path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::PathTooLong;
+    }
+
+    CString const temp_path =
+        CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
+    assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
+
+    io::WriteFileStatus const write_status = io::write_file(
+        err_bt, temp_path, Slice<u8>::init_unsafe(buf, sizeof(buf)));
     if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
+        return StoreStateStatus::WriteFail;
+    }
+
+    sys::RenameAt2Status const rename_status = sys::renameat2(
+        err_bt, sys::AT_FDCWD, temp_path.ptr(), sys::AT_FDCWD, path.ptr(), 0);
+    if (rename_status != sys::RenameAt2Status::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
         return StoreStateStatus::WriteFail;
     }
 

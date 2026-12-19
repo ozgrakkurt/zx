@@ -96,6 +96,11 @@ constexpr i32 AT_STATX_FORCE_SYNC = 0x2000;
 constexpr i32 AT_STATX_DONT_SYNC = 0x4000;
 constexpr i32 AT_FDCWD = -100;
 
+// grep -n "RENAME_" /usr/include/linux/fs.h
+constexpr u32 RENAME_NOREPLACE = 1;
+constexpr u32 RENAME_EXCHANGE = 2;
+constexpr u32 RENAME_WHITEOUT = 4;
+
 constexpr i32 STDIN = 0;
 constexpr i32 STDOUT = 1;
 constexpr i32 STDERR = 2;
@@ -273,6 +278,7 @@ constexpr u64 NR_EXIT = 60;
 constexpr u64 NR_MKDIRAT = 258;
 constexpr u64 NR_UNLINKAT = 263;
 constexpr u64 NR_LINKAT = 265;
+constexpr u64 NR_RENAMEAT2 = 316;
 constexpr u64 NR_PREAD64 = 17;
 constexpr u64 NR_PWRITE64 = 18;
 constexpr u64 NR_LSEEK = 8;
@@ -1600,6 +1606,134 @@ inline LinkAtStatus linkat(Backtrace *_Nullable err_bt, u8 const *oldpath,
     }
 
     return LinkAtStatus::Ok;
+}
+
+enum class [[nodiscard]] RenameAt2Status : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    EAcces,
+    EBusy,
+    EDQuot,
+    EFault,
+    EInval,
+    EIsDir,
+    ELoop,
+    EMLink,
+    ENameTooLong,
+    ENoEnt,
+    ENoMem,
+    ENoSpc,
+    ENotDir,
+    ENotEmpty,
+    EExist,
+    EPerm,
+    ERoFs,
+    EXDev,
+    EBadF,
+};
+
+// renameat2(2): rename `oldpath` to `newpath`. `oldpath` is interpreted
+// relative to `olddirfd` and `newpath` relative to `newdirfd` (both may be
+// AT_FDCWD). `flags` may be 0, RENAME_NOREPLACE, RENAME_EXCHANGE or
+// RENAME_WHITEOUT.
+inline RenameAt2Status renameat2(Backtrace *_Nullable err_bt, i32 olddirfd,
+                                 u8 const *oldpath, i32 newdirfd,
+                                 u8 const *newpath, u32 flags) {
+    if (oldpath == nullptr || newpath == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return RenameAt2Status::Nullptr;
+    }
+
+    u64 const res = syscall5(NR_RENAMEAT2, (u64)olddirfd, (u64)oldpath,
+                             (u64)newdirfd, (u64)newpath, (u64)flags);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EACCES: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EAcces;
+        }
+        case EBUSY: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EBusy;
+        }
+        case EDQUOT: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EDQuot;
+        }
+        case EFAULT: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EFault;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EInval;
+        }
+        case EISDIR: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EIsDir;
+        }
+        case ELOOP: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ELoop;
+        }
+        case EMLINK: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EMLink;
+        }
+        case ENAMETOOLONG: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENameTooLong;
+        }
+        case ENOENT: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENoEnt;
+        }
+        case ENOMEM: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENoMem;
+        }
+        case ENOSPC: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENoSpc;
+        }
+        case ENOTDIR: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENotDir;
+        }
+        case ENOTEMPTY: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ENotEmpty;
+        }
+        case EEXIST: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EExist;
+        }
+        case EPERM: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EPerm;
+        }
+        case EROFS: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::ERoFs;
+        }
+        case EXDEV: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EXDev;
+        }
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::EBadF;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return RenameAt2Status::UnexpectedErr;
+        }
+        }
+    }
+
+    return RenameAt2Status::Ok;
 }
 
 enum class [[nodiscard]] PReadStatus : u8_c {

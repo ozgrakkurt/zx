@@ -10,14 +10,10 @@ static void make_tmp_path(u8 *buf, u64 buf_len, Backtrace *err_bt) {
 
     fmt.push_cstr_unsafe("/tmp/", &fmt_overflow);
 
-    u64 seed = 0;
-    u64 n_read = 0;
-    assert_with_trace(
-        sys::GetRandomStatus::Ok ==
-            sys::getrandom(err_bt, (u8 *)&seed, sizeof(seed), 0, &n_read),
-        err_bt);
-    assert(n_read == sizeof(seed));
-    Xoshiro256 rand = Xoshiro256::init(seed);
+    Xoshiro256 rand;
+    assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
+                          Xoshiro256::init_from_sys(err_bt, &rand),
+                      err_bt);
 
     u128 id = 0;
     rand.fill(SliceMut<u8>::init_from_ptr_unsafe<u128>(&id));
@@ -622,6 +618,100 @@ static void test_linkat(Backtrace *err_bt) {
                       err_bt);
 }
 
+static void test_renameat2(Backtrace *err_bt) {
+    u8 src_buf[64];
+    make_tmp_path(src_buf, sizeof(src_buf), err_bt);
+    u8 const *src = src_buf;
+
+    u8 dst_buf[64];
+    make_tmp_path(dst_buf, sizeof(dst_buf), err_bt);
+    u8 const *dst = dst_buf;
+
+    assert_with_trace(sys::RenameAt2Status::Nullptr ==
+                          sys::renameat2(err_bt, sys::AT_FDCWD, nullptr,
+                                         sys::AT_FDCWD, dst, 0),
+                      err_bt);
+    assert_with_trace(sys::RenameAt2Status::Nullptr ==
+                          sys::renameat2(err_bt, sys::AT_FDCWD, src,
+                                         sys::AT_FDCWD, nullptr, 0),
+                      err_bt);
+    assert_with_trace(
+        sys::RenameAt2Status::ENoEnt ==
+            sys::renameat2(err_bt, sys::AT_FDCWD, src, sys::AT_FDCWD, dst, 0),
+        err_bt);
+
+    i32 fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, src,
+                                    sys::O_RDWR | sys::O_CREAT | sys::O_TRUNC,
+                                    sys::S_IWUSR | sys::S_IRUSR, &fd),
+                      err_bt);
+    u8 const data[] = {1, 2, 3, 4, 5};
+    u64 n_written = 0;
+    assert_with_trace(sys::WriteStatus::Ok == sys::write(err_bt, fd, data,
+                                                         sizeof(data),
+                                                         &n_written),
+                      err_bt);
+    assert(n_written == sizeof(data));
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    // An unknown flag is rejected without renaming.
+    assert_with_trace(sys::RenameAt2Status::EInval ==
+                          sys::renameat2(err_bt, sys::AT_FDCWD, src,
+                                         sys::AT_FDCWD, dst, 0x40000000),
+                      err_bt);
+
+    assert_with_trace(sys::RenameAt2Status::Ok ==
+                          sys::renameat2(err_bt, sys::AT_FDCWD, src,
+                                         sys::AT_FDCWD, dst,
+                                         sys::RENAME_NOREPLACE),
+                      err_bt);
+
+    fd = -1;
+    assert_with_trace(sys::OpenStatus::ENoEnt ==
+                          sys::open(err_bt, src, sys::O_RDONLY, 0, &fd),
+                      err_bt);
+    fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, dst, sys::O_RDONLY, 0, &fd),
+                      err_bt);
+    u8 read_buf[sizeof(data)];
+    u64 n_read = 0;
+    assert_with_trace(sys::ReadStatus::Ok == sys::read(err_bt, fd, read_buf,
+                                                       sizeof(read_buf),
+                                                       &n_read),
+                      err_bt);
+    assert(n_read == sizeof(data));
+    assert(Slice<u8>::init_unsafe(read_buf, sizeof(read_buf))
+               .memcmp_unsafe(Slice<u8>::init_unsafe(data, sizeof(data))) == 0);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    // RENAME_NOREPLACE fails when the destination exists.
+    fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(err_bt, src,
+                                    sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC,
+                                    sys::S_IWUSR | sys::S_IRUSR, &fd),
+                      err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+
+    assert_with_trace(sys::RenameAt2Status::EExist ==
+                          sys::renameat2(err_bt, sys::AT_FDCWD, src,
+                                         sys::AT_FDCWD, dst,
+                                         sys::RENAME_NOREPLACE),
+                      err_bt);
+
+    // Flags of 0 atomically replaces the existing destination.
+    assert_with_trace(
+        sys::RenameAt2Status::Ok ==
+            sys::renameat2(err_bt, sys::AT_FDCWD, src, sys::AT_FDCWD, dst, 0),
+        err_bt);
+
+    assert_with_trace(sys::UnlinkAtStatus::Ok ==
+                          sys::unlinkat(err_bt, sys::AT_FDCWD, dst, 0),
+                      err_bt);
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
@@ -633,4 +723,5 @@ int main() {
     test_mkdirat(&err_bt);
     test_unlinkat_dir(&err_bt);
     test_linkat(&err_bt);
+    test_renameat2(&err_bt);
 }

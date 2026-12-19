@@ -388,20 +388,13 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
         fuzz_input.memcpy_from_unsafe(persisted_fuzz_input);
         break;
     }
-    case fuzz_::LoadStateStatus::NotFound:
-        [[fallthrough]];
-    case fuzz_::LoadStateStatus::Corrupt: {
-        // We allow corruption errors since they might happen because of an
-        // interrupted write which is common since the build system will abort
-        // because of another test aborting. The build system abort will cause
-        // our process to also abort
-        //  which will cause an interrupted write.
+    case fuzz_::LoadStateStatus::NotFound: {
         fuzz_input.memset(0);
         break;
     }
     default: {
-        // We don't tolerate other errors like permission/OOM etc. since we
-        // don't expect that to ever happen.
+        // Any existing but unreadable or invalid state is a hard error; writes
+        // are atomic so a broken state file should never be accepted.
         panic_with_trace(err_bt);
     }
     }
@@ -441,7 +434,7 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 }
 
 FN_ATTR static void on_exit(Env const env, State const *state,
-                            fuzz_::Stats const *stats) {
+                            fuzz_::Stats const *stats, Xoshiro256 *rand) {
     // Don't save crashing input past this point since a crash after this point
     // is not related to the fuzz target.
     //
@@ -453,7 +446,7 @@ FN_ATTR static void on_exit(Env const env, State const *state,
                        state->timer.elapsed());
 
     assert_with_trace(fuzz_::StoreStateStatus::Ok ==
-                          fuzz_::store_state(&err_bt, state->state_path,
+                          fuzz_::store_state(&err_bt, rand, state->state_path,
                                              state->fuzz_input.as_const()),
                       &err_bt);
 }
@@ -465,6 +458,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     __atomic_store_n(&FUZZ_PATH, (u8 const *)env.fuzz_path.as_cstr(),
                      __ATOMIC_RELEASE);
 
+    Xoshiro256 rand;
+    assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
+                          Xoshiro256::init_from_sys(&err_bt, &rand),
+                      &err_bt);
     State state = load_state(&err_bt, env);
 
     u64 const tmp_alloc_initial_offset = state.tmp_alloc.offset();
@@ -538,7 +535,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             }
 
             if (mut_index == 0) {
-                on_exit(env, &state, &stats);
+                on_exit(env, &state, &stats, &rand);
                 return;
             }
 
@@ -550,7 +547,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         stats.num_iters = saturating_add_u64(stats.num_iters, 1);
     }
 
-    on_exit(env, &state, &stats);
+    on_exit(env, &state, &stats, &rand);
 }
 
 [[noreturn]] void fuzz::entry(fuzz::Params params) {

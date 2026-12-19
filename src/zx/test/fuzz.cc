@@ -288,6 +288,7 @@ int main() {
     Slice<u8> const crash_dir_with_slash = crash_dir_slash.as_slice();
 
     Xoshiro256 rand = Xoshiro256::init(0x12345678);
+    Xoshiro256 store_rand = Xoshiro256::init(0x87654321);
 
     u8 input_buf[INPUT_SIZE];
     rand.fill(SliceMut<u8>::init_unsafe(input_buf, sizeof(input_buf)));
@@ -584,7 +585,7 @@ int main() {
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     assert(fuzz_::StoreStateStatus::Ok ==
-           fuzz_::store_state(&err_bt, state_path, input));
+           fuzz_::store_state(&err_bt, &store_rand, state_path, input));
 
     assert(fuzz_::LoadStateStatus::Ok == fuzz_::load_state(&err_bt, &tmp_alloc,
                                                            state_path,
@@ -597,7 +598,7 @@ int main() {
                       &err_bt);
 
     assert(fuzz_::StoreStateStatus::SerializeFail ==
-           fuzz_::store_state(&err_bt, state_path, short_input));
+           fuzz_::store_state(&err_bt, &store_rand, state_path, short_input));
 
     assert_with_trace(
         io::WriteFileStatus::Ok ==
@@ -616,6 +617,8 @@ int main() {
                &err_bt,
                Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
                nullptr));
+    assert(fuzz_::StoreStateStatus::Nullptr ==
+           fuzz_::store_state(&err_bt, nullptr, state_path, input));
 
     u64 null_hash = 0;
     assert(fuzz_::HashFileStatus::Nullptr ==
@@ -726,6 +729,16 @@ int main() {
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
+
+    // A broken state file is a hard error; atomic writes mean it should never
+    // be produced normally.
+    assert_with_trace(
+        io::WriteFileStatus::Ok ==
+            io::write_file(&err_bt, engine_state_path,
+                           Slice<u8>::init_unsafe(bad_serialized_buf,
+                                                  sizeof(bad_serialized_buf))),
+        &err_bt);
+    run_fuzz_entry_child(engine_dir, false, 1);
 
     // A state path that fails to be read (here it is a directory) is not a
     // corruption case, so the engine panics instead of discarding state.
