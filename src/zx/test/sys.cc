@@ -618,6 +618,45 @@ static void test_linkat(Backtrace *err_bt) {
                       err_bt);
 }
 
+static void test_flock(Backtrace *err_bt) {
+    i32 const fd = open_temporary_file(err_bt);
+
+    assert_with_trace(sys::FlockStatus::Ok ==
+                          sys::flock(err_bt, fd, sys::LOCK_EX | sys::LOCK_NB),
+                      err_bt);
+    assert_with_trace(
+        sys::FlockStatus::Ok == sys::flock(err_bt, fd, sys::LOCK_UN), err_bt);
+    assert_with_trace(sys::FlockStatus::EInval == sys::flock(err_bt, fd, 0),
+                      err_bt);
+    assert_with_trace(sys::FlockStatus::EBadF ==
+                          sys::flock(err_bt, -1, sys::LOCK_EX),
+                      err_bt);
+
+    assert_with_trace(sys::FlockStatus::Ok ==
+                          sys::flock(err_bt, fd, sys::LOCK_EX | sys::LOCK_NB),
+                      err_bt);
+
+    u8 path_buf[64];
+    Fmt path_fmt =
+        Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
+    bool overflow = false;
+    path_fmt.push_cstr_unsafe("/proc/self/fd/", &overflow);
+    path_fmt.push_u64((u64)fd, &overflow);
+    path_fmt.push_char('\0', &overflow);
+    assert(!overflow);
+
+    i32 fd2 = -1;
+    assert_with_trace(sys::OpenStatus::Ok == sys::open(err_bt,
+                                                       path_fmt.written().ptr(),
+                                                       sys::O_RDONLY, 0, &fd2),
+                      err_bt);
+    assert_with_trace(sys::FlockStatus::EWouldBlock ==
+                          sys::flock(err_bt, fd2, sys::LOCK_EX | sys::LOCK_NB),
+                      err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd2), err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, fd), err_bt);
+}
+
 static void test_renameat2(Backtrace *err_bt) {
     u8 src_buf[64];
     make_tmp_path(src_buf, sizeof(src_buf), err_bt);
@@ -723,5 +762,6 @@ int main() {
     test_mkdirat(&err_bt);
     test_unlinkat_dir(&err_bt);
     test_linkat(&err_bt);
+    test_flock(&err_bt);
     test_renameat2(&err_bt);
 }

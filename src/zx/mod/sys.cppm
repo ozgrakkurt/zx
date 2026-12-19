@@ -56,6 +56,12 @@ constexpr i32 O_NOFOLLOW = 0400000;
 constexpr i32 O_PATH = 010000000;
 constexpr i32 O_TMPFILE = (020000000 | O_DIRECTORY);
 
+// echo '#include <sys/file.h>' | gcc -E -dM -xc - | grep -E "LOCK_"
+constexpr i32 LOCK_SH = 1;
+constexpr i32 LOCK_EX = 2;
+constexpr i32 LOCK_NB = 4;
+constexpr i32 LOCK_UN = 8;
+
 // echo '#include <sys/fcntl.h>' | gcc -E -dM -xc - | grep -i "S_"
 constexpr u32 S_IFBLK = 0060000;
 constexpr u32 S_IFIFO = 0010000;
@@ -283,6 +289,7 @@ constexpr u64 NR_PREAD64 = 17;
 constexpr u64 NR_PWRITE64 = 18;
 constexpr u64 NR_LSEEK = 8;
 constexpr u64 NR_GETRANDOM = 318;
+constexpr u64 NR_FLOCK = 73;
 constexpr u64 NR_FTRUNCATE = 77;
 constexpr u64 NR_RT_SIGRETURN = 15;
 constexpr u64 NR_RT_SIGACTION = 13;
@@ -676,6 +683,51 @@ inline CloseStatus close(Backtrace *_Nullable err_bt, i32 fd) {
     }
 
     return CloseStatus::Ok;
+}
+
+enum class [[nodiscard]] FlockStatus : u8_c {
+    Ok = 0,
+    UnexpectedErr,
+    EBadF,
+    EIntr,
+    EInval,
+    ENoLck,
+    EWouldBlock,
+};
+
+inline FlockStatus flock(Backtrace *_Nullable err_bt, i32 fd, i32 operation) {
+    u64 const res = syscall2(NR_FLOCK, (u64)fd, (u64)operation);
+    u64 const errno = errno_(res);
+    if (errno != SUCCESS) [[unlikely]] {
+        switch (errno) {
+        case EBADF: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::EBadF;
+        }
+        case EINTR: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::EIntr;
+        }
+        case EINVAL: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::EInval;
+        }
+        case ENOLCK: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::ENoLck;
+        }
+        case EWOULDBLOCK: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::EWouldBlock;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return FlockStatus::UnexpectedErr;
+        }
+        }
+    }
+
+    return FlockStatus::Ok;
 }
 
 enum class [[nodiscard]] MMapStatus : u8_c {

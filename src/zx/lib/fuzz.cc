@@ -239,6 +239,37 @@ FN_ATTR static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
         err_bt);
 }
 
+// Locks `<fuzz_path>/lock`. The descriptor is intentionally left open so the
+// lock is held until process exit and released by the kernel.
+FN_ATTR static void lock_fuzz_path(Backtrace *_Nullable err_bt,
+                                   Slice<u8> fuzz_path) {
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
+
+    u8 path_buf[4096];
+    __builtin_memset(path_buf, 0, sizeof(path_buf));
+    Fmt path_fmt =
+        Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
+    bool overflow = false;
+    path_fmt.push_str(fuzz_path, &overflow);
+    if (fuzz_path.read_last_unsafe() != '/') {
+        path_fmt.push_char('/', &overflow);
+    }
+    path_fmt.push_cstr_unsafe("lock", &overflow);
+    path_fmt.push_char('\0', &overflow);
+    assert(!overflow);
+
+    CString const lock_path =
+        CString::init_unsafe((char const *)path_fmt.written().ptr());
+    assert(add_unsafe_u64(lock_path.len(), 1) == path_fmt.n_written());
+
+    i32 fd = -1;
+    assert_with_trace(io::LockFileStatus::Ok ==
+                          io::lock_file(err_bt, lock_path, &fd),
+                      err_bt);
+}
+
 struct Env {
     u64 time_limit_nanos;
     CString fuzz_path;
@@ -467,6 +498,9 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     Backtrace err_bt = Backtrace::init();
 
     Env const env = load_env(&err_bt, params.envp);
+
+    lock_fuzz_path(&err_bt, env.fuzz_path.as_slice());
+
     __atomic_store_n(&FUZZ_PATH, (u8 const *)env.fuzz_path.as_cstr(),
                      __ATOMIC_RELEASE);
 

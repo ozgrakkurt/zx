@@ -190,6 +190,54 @@ inline void cleanup_file_(i32 fd) {
     }
 }
 
+enum class [[nodiscard]] LockFileStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    UnexpectedErr,
+    OpenFail,
+    WouldBlock,
+    LockFail,
+};
+
+// Opens `path` (creating it if needed) and takes an exclusive, non-blocking
+// `flock` on it. The caller owns the returned descriptor and keeps it open for
+// as long as the lock must be held.
+inline LockFileStatus lock_file(Backtrace *_Nullable err_bt, CString path,
+                                i32 *fd) {
+    if (path.ptr() == nullptr || fd == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LockFileStatus::Nullptr;
+    }
+
+    *fd = -1;
+
+    i32 opened_fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(),
+                  sys::O_RDWR | sys::O_CREAT | sys::O_CLOEXEC | sys::O_NOFOLLOW,
+                  0666, &opened_fd);
+    if (open_status != sys::OpenStatus::Ok) [[unlikely]] {
+        return LockFileStatus::OpenFail;
+    }
+    if (opened_fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LockFileStatus::UnexpectedErr;
+    }
+
+    sys::FlockStatus const lock_status =
+        sys::flock(err_bt, opened_fd, sys::LOCK_EX | sys::LOCK_NB);
+    if (lock_status != sys::FlockStatus::Ok) [[unlikely]] {
+        cleanup_file_(opened_fd);
+        if (lock_status == sys::FlockStatus::EWouldBlock) {
+            return LockFileStatus::WouldBlock;
+        }
+        return LockFileStatus::LockFail;
+    }
+
+    *fd = opened_fd;
+    return LockFileStatus::Ok;
+}
+
 enum class [[nodiscard]] WriteFileStatus : u8_c {
     Ok = 0,
     UnexpectedErr,

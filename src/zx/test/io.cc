@@ -116,6 +116,68 @@ int main() {
     assert(sys::UnlinkAtStatus::Ok ==
            sys::unlinkat(&err, sys::AT_FDCWD, path.ptr(), 0));
 
+    // lock_file creates and exclusively locks the file until its descriptor is
+    // closed.
+    u8 lock_path_buf[128];
+    Fmt lock_path_fmt = Fmt::init(
+        SliceMut<u8>::init_unsafe(lock_path_buf, sizeof(lock_path_buf)));
+    bool lock_path_overflow = false;
+    lock_path_fmt.push_cstr_unsafe("/tmp/zx_io_lock_test_",
+                                   &lock_path_overflow);
+    lock_path_fmt.push_u64((u64)sys::gettid(), &lock_path_overflow);
+    lock_path_fmt.push_char(0, &lock_path_overflow);
+    assert(!lock_path_overflow);
+    CString const lock_path =
+        CString::init_unsafe((char const *)lock_path_fmt.written().ptr());
+
+    (void)sys::unlinkat(nullptr, sys::AT_FDCWD, lock_path.ptr(), 0);
+
+    assert(io::LockFileStatus::Nullptr ==
+           io::lock_file(nullptr, lock_path, nullptr));
+
+    i32 lock_fd = -1;
+    assert_with_trace(io::LockFileStatus::Ok ==
+                          io::lock_file(&err, lock_path, &lock_fd),
+                      &err);
+    assert(lock_fd >= 0);
+
+    // A concurrent attempt fails instead of blocking.
+    i32 contended_fd = 123;
+    assert_with_trace(io::LockFileStatus::WouldBlock ==
+                          io::lock_file(&err, lock_path, &contended_fd),
+                      &err);
+    assert(contended_fd == -1);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(&err, lock_fd), &err);
+
+    // Once the descriptor is closed the lock can be acquired again.
+    assert_with_trace(io::LockFileStatus::Ok ==
+                          io::lock_file(&err, lock_path, &lock_fd),
+                      &err);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(&err, lock_fd), &err);
+
+    // Opening in a missing directory fails and leaves the output invalid.
+    u8 missing_lock_path_buf[128];
+    Fmt missing_lock_path_fmt = Fmt::init(SliceMut<u8>::init_unsafe(
+        missing_lock_path_buf, sizeof(missing_lock_path_buf)));
+    bool missing_lock_path_overflow = false;
+    missing_lock_path_fmt.push_cstr_unsafe("/tmp/zx_io_missing_",
+                                           &missing_lock_path_overflow);
+    missing_lock_path_fmt.push_u64((u64)sys::gettid(),
+                                   &missing_lock_path_overflow);
+    missing_lock_path_fmt.push_cstr_unsafe("/lock",
+                                           &missing_lock_path_overflow);
+    missing_lock_path_fmt.push_char(0, &missing_lock_path_overflow);
+    assert(!missing_lock_path_overflow);
+    CString const missing_lock_path = CString::init_unsafe(
+        (char const *)missing_lock_path_fmt.written().ptr());
+    i32 missing_lock_fd = 123;
+    assert(io::LockFileStatus::OpenFail ==
+           io::lock_file(nullptr, missing_lock_path, &missing_lock_fd));
+    assert(missing_lock_fd == -1);
+
+    assert(sys::UnlinkAtStatus::Ok ==
+           sys::unlinkat(&err, sys::AT_FDCWD, lock_path.ptr(), 0));
+
     assert_with_trace(sys::MMapStatus::Ok == sys::munmap(&err, mem, MEM_CAP),
                       &err);
 

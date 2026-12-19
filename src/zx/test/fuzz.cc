@@ -149,6 +149,12 @@ static void find_state_file_name(CString dir_path, u8 *name_out) {
                             CString::init_unsafe("stats").as_slice()) == 0) {
                 continue;
             }
+            if (name_len == 4 &&
+                Slice<u8>::init_unsafe(name, name_len)
+                        .memcmp_unsafe(
+                            CString::init_unsafe("lock").as_slice()) == 0) {
+                continue;
+            }
 
             assert(name_len == 16);
             for (u64 i = 0; i < 16; i++) {
@@ -698,6 +704,18 @@ int main() {
 
     // First run has no state file, so it creates a zeroed state file.
     run_fuzz_entry_child(engine_dir, false, 0);
+
+    u8 engine_lock_path_buf[512];
+    CString const engine_lock_path = join_path(
+        engine_lock_path_buf, sizeof(engine_lock_path_buf),
+        engine_dir.as_slice(), CString::init_unsafe("lock").as_slice());
+    i32 lock_fd = -1;
+    assert_with_trace(sys::OpenStatus::Ok ==
+                          sys::open(&err_bt, engine_lock_path.ptr(),
+                                    sys::O_RDONLY, 0, &lock_fd),
+                      &err_bt);
+    assert_with_trace(sys::CloseStatus::Ok == sys::close(&err_bt, lock_fd),
+                      &err_bt);
 
     u8 engine_state_name[16];
     find_state_file_name(engine_dir, engine_state_name);

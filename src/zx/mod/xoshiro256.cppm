@@ -56,9 +56,6 @@ struct Xoshiro256 {
             u64 n_read = 0;
             sys::GetRandomStatus const status = sys::getrandom(
                 err_bt, (u8 *)&seed + offset, remaining, 0, &n_read);
-            if (status == sys::GetRandomStatus::EIntr) [[unlikely]] {
-                continue;
-            }
             if (status != sys::GetRandomStatus::Ok) [[unlikely]] {
                 return InitFromSysStatus::GetRandomErr;
             }
