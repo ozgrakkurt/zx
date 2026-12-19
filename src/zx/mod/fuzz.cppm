@@ -110,6 +110,155 @@ namespace fuzz_ {
 
 constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
 
+constexpr u64 STATE_SERIALIZED_SIZE = FUZZ_INPUT_SIZE + sizeof(u64);
+
+enum class [[nodiscard]] SerializeStateStatus : u8_c {
+    Ok = 0,
+    InvalidInputSize,
+    BufferTooSmall,
+};
+
+inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
+                                            Slice<u8> fuzz_input,
+                                            SliceMut<u8> out) {
+    if (fuzz_input.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InvalidInputSize;
+    }
+
+    if (out.len() < STATE_SERIALIZED_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::BufferTooSmall;
+    }
+
+    SliceMut<u8> const out_exact = out.slice_unsafe(0, STATE_SERIALIZED_SIZE);
+    out_exact.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+
+    u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
+    __builtin_memcpy(out_exact.offset_mut_unsafe(FUZZ_INPUT_SIZE), &checksum,
+                     sizeof(checksum));
+
+    return SerializeStateStatus::Ok;
+}
+
+enum class [[nodiscard]] DeserializeStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidSize,
+    BadChecksum,
+};
+
+inline DeserializeStateStatus
+deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> data, Slice<u8> *out) {
+    if (out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::Nullptr;
+    }
+
+    if (data.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidSize;
+    }
+
+    Slice<u8> fuzz_input;
+    if (data.slice(err_bt, 0, FUZZ_INPUT_SIZE, &fuzz_input) != SliceStatus::Ok)
+        [[unlikely]] {
+        return DeserializeStateStatus::InvalidSize;
+    }
+
+    u64 checksum = 0;
+    __builtin_memcpy(&checksum, data.offset_unsafe(FUZZ_INPUT_SIZE),
+                     sizeof(checksum));
+
+    u64 const actual_checksum = rapidhash_v3::hash(fuzz_input, 0);
+    if (actual_checksum != checksum) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::BadChecksum;
+    }
+
+    *out = fuzz_input;
+    return DeserializeStateStatus::Ok;
+}
+
+enum class [[nodiscard]] LoadStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+    ReadFail,
+    Corrupt,
+};
+
+inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
+                                  CString path, Slice<u8> *out) {
+    if (alloc == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadStateStatus::Nullptr;
+    }
+
+    SliceMut<u8> file_contents;
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, path, 16, alloc, &file_contents);
+    if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
+        if (read_status == io::ReadFileStatus::OpenFail) {
+            return LoadStateStatus::NotFound;
+        }
+        return LoadStateStatus::ReadFail;
+    }
+
+    DeserializeStateStatus const deserialize_status =
+        deserialize_state(err_bt, file_contents.as_const(), out);
+    if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
+        return LoadStateStatus::Corrupt;
+    }
+
+    return LoadStateStatus::Ok;
+}
+
+enum class [[nodiscard]] StoreStateStatus : u8_c {
+    Ok = 0,
+    SerializeFail,
+    WriteFail,
+};
+
+inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, CString path,
+                                    Slice<u8> fuzz_input) {
+    u8 buf[STATE_SERIALIZED_SIZE];
+    __builtin_memset(buf, 0, sizeof(buf));
+
+    SerializeStateStatus const serialize_status = serialize_state(
+        err_bt, fuzz_input, SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
+    if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
+        return StoreStateStatus::SerializeFail;
+    }
+
+    io::WriteFileStatus const write_status =
+        io::write_file(err_bt, path, Slice<u8>::init_unsafe(buf, sizeof(buf)));
+    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+        return StoreStateStatus::WriteFail;
+    }
+
+    return StoreStateStatus::Ok;
+}
+
+inline u64 hash_file(Backtrace *_Nullable err_bt, Alloc *alloc, CString path) {
+    assert(alloc != nullptr);
+
+    u64 const initial_offset = alloc->offset();
+
+    SliceMut<u8> file_contents;
+    assert_with_trace(io::ReadFileStatus::Ok == io::read_file(err_bt, path, 16,
+                                                              alloc,
+                                                              &file_contents),
+                      err_bt);
+
+    u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
+
+    assert_with_trace(
+        AllocResizeStatus::Ok == alloc->resize(err_bt, initial_offset), err_bt);
+
+    return hash;
+}
+
 struct Stats {
     u64 num_iters;
     u64 max_knob_depth;

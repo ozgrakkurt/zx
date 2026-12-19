@@ -289,33 +289,34 @@ struct State {
     Timer timer;
     Alloc alloc;
     Alloc tmp_alloc;
+    u64 self_exe_hash;
 };
 
-// FN_ATTR static u64 hash_self_exe(Backtrace *_Nullable err_bt,
-//                                                    Alloc *tmp_alloc) {
-//     u64 const initial_offset = tmp_alloc->offset();
+FN_ATTR static CString
+make_state_path_(u8 *buf, u64 buf_len, Slice<u8> fuzz_path, u64 self_exe_hash) {
+    Fmt fmt = Fmt::init(SliceMut<u8>::init_unsafe(buf, buf_len));
+    bool overflow = false;
 
-//     SliceMut<u8> self_exe;
-//     assert_with_trace(io::ReadFileStatus::Ok ==
-//                           io::read_file(err_bt,
-//                                         CString::init_unsafe("/proc/self/exe"),
-//                                         16, tmp_alloc, &self_exe),
-//                       err_bt);
+    fmt.push_str(fuzz_path, &overflow);
 
-//     u64 const hash = rapidhash_v3::hash(self_exe.as_const(), 0);
+    assert(fuzz_path.len() > 0);
+    // Has to be an absolute path.
+    assert(fuzz_path.read_unsafe(0) == '/');
+    if (fuzz_path.read_last_unsafe() != '/') {
+        fmt.push_char('/', &overflow);
+    }
 
-//     assert_with_trace(
-//         AllocResizeStatus::Ok == tmp_alloc->resize(err_bt, initial_offset),
-//         err_bt);
+    fmt.push_u64_hex(self_exe_hash, &overflow);
+    fmt.push_char('\0', &overflow);
+    assert(!overflow);
 
-//     return hash;
-// }
+    CString const out = CString::init_unsafe((char const *)fmt.written().ptr());
+    assert(out.len() == sub_unsafe_u64(fmt.n_written(), 1));
 
-FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
-    (void)_env;
-    // TODO: Re-load the previous state if exists. We should save/restore state
-    // based on hash of self binary bytes.
+    return out;
+}
 
+FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     constexpr u64 MEMORY_BUDGET = u64{32} << 20;
     constexpr u64 TMP_MEMORY_BUDGET = u64{2} << 20;
     constexpr u64 ALLOC_MEMORY_BUDGET = MEMORY_BUDGET - TMP_MEMORY_BUDGET;
@@ -330,6 +331,9 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
         Alloc::init(SliceMut<u8>::init_unsafe(mem, ALLOC_MEMORY_BUDGET));
     Alloc tmp_alloc = Alloc::init(SliceMut<u8>::init_unsafe(
         &mem[ALLOC_MEMORY_BUDGET], TMP_MEMORY_BUDGET));
+
+    u64 const self_exe_hash = fuzz_::hash_file(
+        err_bt, &alloc, CString::init_unsafe("/proc/self/exe"));
 
     SliceMut<u8> fuzz_input;
     assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,
@@ -350,12 +354,45 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const _env) {
         TimeInfo::InitStatus::Ok == TimeInfo::init(err_bt, &time_info), err_bt);
     Timer timer = Timer::init(time_info);
 
+    // Try to load previous state.
+    // 
+    u8 state_path_buf[4096];
+    CString const state_path =
+        make_state_path_(state_path_buf, sizeof(state_path_buf),
+                         env.fuzz_path.as_slice(), self_exe_hash);
+
+    u64 const tmp_alloc_offset = tmp_alloc.offset();
+    Slice<u8> persisted_fuzz_input = Slice<u8>::init_dangling();
+    fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
+        err_bt, &tmp_alloc, state_path, &persisted_fuzz_input);
+    switch (load_status) {
+    case fuzz_::LoadStateStatus::Ok: {
+        fuzz_input.memcpy_from_unsafe(persisted_fuzz_input);
+        break;
+    }
+    case fuzz_::LoadStateStatus::NotFound:
+        [[fallthrough]];
+    case fuzz_::LoadStateStatus::Corrupt: {
+        fuzz_input.memset(0);
+        break;
+    }
+    default: {
+        panic_with_trace(err_bt);
+    }
+    }
+
+    // Roll tmp_alloc back.
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(err_bt, tmp_alloc_offset),
+                      err_bt);
+
     return State{
         .fuzz_input = fuzz_input,
         .fuzz_input_limits = limits,
         .timer = timer,
         .alloc = alloc,
         .tmp_alloc = tmp_alloc,
+        .self_exe_hash = self_exe_hash,
     };
 }
 
@@ -383,6 +420,15 @@ FN_ATTR static void on_exit(Env const env, State const *state,
     Backtrace err_bt = Backtrace::init();
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
                        state->timer.elapsed());
+
+    u8 state_path_buf[4096];
+    CString const state_path =
+        make_state_path_(state_path_buf, sizeof(state_path_buf),
+                         env.fuzz_path.as_slice(), state->self_exe_hash);
+    assert_with_trace(fuzz_::StoreStateStatus::Ok ==
+                          fuzz_::store_state(&err_bt, state_path,
+                                             state->fuzz_input.as_const()),
+                      &err_bt);
 }
 
 FN_ATTR static void entry_impl(fuzz::Params params) {

@@ -123,6 +123,12 @@ int main() {
     u8 stats_path_buf[256];
     CString const stats_path =
         make_path(stats_path_buf, sizeof(stats_path_buf), fuzz_path, "/stats");
+    u8 state_path_buf[256];
+    CString const state_path =
+        make_path(state_path_buf, sizeof(state_path_buf), fuzz_path, "/state");
+    u8 hash_path_buf[256];
+    CString const hash_path = make_path(hash_path_buf, sizeof(hash_path_buf),
+                                        fuzz_path, "/hash_target");
 
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);
@@ -130,6 +136,8 @@ int main() {
     unlink_if_exists(&err_bt, invalid_hex_path);
     unlink_if_exists(&err_bt, short_name_path);
     unlink_if_exists(&err_bt, stats_path);
+    unlink_if_exists(&err_bt, state_path);
+    unlink_if_exists(&err_bt, hash_path);
     rmdir_if_exists(crash_dir);
     rmdir_if_exists(base_dir);
 
@@ -262,12 +270,123 @@ int main() {
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
 
+    // hash_file hashes arbitrary paths and restores the allocator offset.
+    assert_with_trace(io::WriteFileStatus::Ok ==
+                          io::write_file(&err_bt, hash_path, short_input),
+                      &err_bt);
+    assert(fuzz_::hash_file(&err_bt, &tmp_alloc, hash_path) == short_hash);
+    assert(tmp_alloc.offset() == tmp_initial_offset);
+
+    u8 serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    __builtin_memset(serialized_buf, 0, sizeof(serialized_buf));
+    assert_with_trace(
+        fuzz_::SerializeStateStatus::Ok ==
+            fuzz_::serialize_state(&err_bt, input,
+                                   SliceMut<u8>::init_unsafe(
+                                       serialized_buf, sizeof(serialized_buf))),
+        &err_bt);
+    assert(Slice<u8>::init_unsafe(serialized_buf, INPUT_SIZE)
+               .memcmp_unsafe(input) == 0);
+    u64 serialized_hash = 0;
+    __builtin_memcpy(&serialized_hash, &serialized_buf[INPUT_SIZE],
+                     sizeof(serialized_hash));
+    assert(serialized_hash == input_hash);
+
+    Slice<u8> deserialized_input = Slice<u8>::init_dangling();
+    assert_with_trace(
+        fuzz_::DeserializeStateStatus::Ok ==
+            fuzz_::deserialize_state(
+                &err_bt,
+                Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
+                &deserialized_input),
+        &err_bt);
+    assert(deserialized_input.len() == INPUT_SIZE);
+    assert(deserialized_input.memcmp_unsafe(input) == 0);
+
+    u8 small_buf[16];
+    assert(fuzz_::SerializeStateStatus::BufferTooSmall ==
+           fuzz_::serialize_state(
+               &err_bt, input,
+               SliceMut<u8>::init_unsafe(small_buf, sizeof(small_buf))));
+
+    assert(fuzz_::SerializeStateStatus::InvalidInputSize ==
+           fuzz_::serialize_state(&err_bt, short_input,
+                                  SliceMut<u8>::init_unsafe(
+                                      serialized_buf, sizeof(serialized_buf))));
+
+    u8 bad_serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    __builtin_memcpy(bad_serialized_buf, serialized_buf,
+                     sizeof(bad_serialized_buf));
+
+    assert(fuzz_::DeserializeStateStatus::InvalidSize ==
+           fuzz_::deserialize_state(
+               &err_bt,
+               Slice<u8>::init_unsafe(bad_serialized_buf,
+                                      sizeof(bad_serialized_buf) - 1),
+               &deserialized_input));
+
+    bad_serialized_buf[0] ^= 0xff;
+    assert(fuzz_::DeserializeStateStatus::BadChecksum ==
+           fuzz_::deserialize_state(
+               &err_bt,
+               Slice<u8>::init_unsafe(bad_serialized_buf,
+                                      sizeof(bad_serialized_buf)),
+               &deserialized_input));
+
+    __builtin_memcpy(bad_serialized_buf, serialized_buf,
+                     sizeof(bad_serialized_buf));
+    bad_serialized_buf[INPUT_SIZE] ^= 1;
+    assert(fuzz_::DeserializeStateStatus::BadChecksum ==
+           fuzz_::deserialize_state(
+               &err_bt,
+               Slice<u8>::init_unsafe(bad_serialized_buf,
+                                      sizeof(bad_serialized_buf)),
+               &deserialized_input));
+
+    Slice<u8> loaded_file_input = Slice<u8>::init_dangling();
+    assert(
+        fuzz_::LoadStateStatus::NotFound ==
+        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+    assert(tmp_alloc.offset() == tmp_initial_offset);
+
+    assert(fuzz_::StoreStateStatus::Ok ==
+           fuzz_::store_state(&err_bt, state_path, input));
+
+    assert(fuzz_::LoadStateStatus::Ok == fuzz_::load_state(&err_bt, &tmp_alloc,
+                                                           state_path,
+                                                           &loaded_file_input));
+    assert(loaded_file_input.len() == INPUT_SIZE);
+    assert(loaded_file_input.memcmp_unsafe(input) == 0);
+    assert(tmp_alloc.offset() > tmp_initial_offset);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
+
+    assert(fuzz_::StoreStateStatus::SerializeFail ==
+           fuzz_::store_state(&err_bt, state_path, short_input));
+
+    assert_with_trace(
+        io::WriteFileStatus::Ok ==
+            io::write_file(&err_bt, state_path,
+                           Slice<u8>::init_unsafe(bad_serialized_buf,
+                                                  sizeof(bad_serialized_buf))),
+        &err_bt);
+    assert(
+        fuzz_::LoadStateStatus::Corrupt ==
+        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+    assert(tmp_alloc.offset() > tmp_initial_offset);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
+
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);
     unlink_if_exists(&err_bt, wrong_path);
     unlink_if_exists(&err_bt, invalid_hex_path);
     unlink_if_exists(&err_bt, short_name_path);
     unlink_if_exists(&err_bt, stats_path);
+    unlink_if_exists(&err_bt, state_path);
+    unlink_if_exists(&err_bt, hash_path);
     rmdir_or_panic(crash_dir);
     rmdir_or_panic(base_dir);
 
