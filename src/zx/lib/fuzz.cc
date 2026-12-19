@@ -378,90 +378,11 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
     }
 }
 
-struct Stats {
-    u64 num_iters;
-    u64 max_knob_depth;
-    u64 make_input_ms;
-    u64 target_ms;
-};
-
-FN_ATTR static void write_stats(Env const env, Stats const *stats,
-                                u64 elapsed_nanos) {
-    Backtrace err_bt = Backtrace::init();
-
-    u8 path_buf[4096];
-    __builtin_memset(path_buf, 0, sizeof(path_buf));
-    Fmt path_builder =
-        Fmt::init(SliceMut<u8>::init_unsafe(path_buf, sizeof(path_buf)));
-    bool path_overflow = false;
-
-    Slice<u8> const fuzz_path = env.fuzz_path.as_slice();
-    path_builder.push_str(fuzz_path, &path_overflow);
-
-    assert(fuzz_path.len() > 0);
-    // Has to be an absolute path.
-    assert(fuzz_path.read_unsafe(0) == '/');
-    if (fuzz_path.read_last_unsafe() != '/') {
-        path_builder.push_char('/', &path_overflow);
-    }
-
-    path_builder.push_cstr_unsafe("stats", &path_overflow);
-    path_builder.push_char('\0', &path_overflow);
-    assert(!path_overflow);
-
-    CString const path =
-        CString::init_unsafe((char const *)path_builder.written().ptr());
-    assert(path.len() == sub_unsafe_u64(path_builder.n_written(), 1));
-
-    u64 iterations_per_second = 0;
-    if (elapsed_nanos > 0) {
-        constexpr u64 NANOS_PER_SECOND = 1'000'000'000;
-        bool overflow = false;
-        u64 const numerator =
-            mul_u64(stats->num_iters, NANOS_PER_SECOND, &overflow);
-        iterations_per_second =
-            overflow ? U64_MAX : div_unsafe_u64(numerator, elapsed_nanos);
-    }
-
-    u8 stats_buf[1024];
-    __builtin_memset(stats_buf, 0, sizeof(stats_buf));
-    Fmt stats_fmt =
-        Fmt::init(SliceMut<u8>::init_unsafe(stats_buf, sizeof(stats_buf)));
-    bool stats_overflow = false;
-
-    stats_fmt.push_cstr_unsafe("Total iterations = ", &stats_overflow);
-    stats_fmt.push_u64(stats->num_iters, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-
-    stats_fmt.push_cstr_unsafe("Iterations per second = ", &stats_overflow);
-    stats_fmt.push_u64(iterations_per_second, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-
-    stats_fmt.push_cstr_unsafe("Total time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(elapsed_nanos / 1'000'000, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-
-    stats_fmt.push_cstr_unsafe("Max knob depth = ", &stats_overflow);
-    stats_fmt.push_u64(stats->max_knob_depth, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-
-    stats_fmt.push_cstr_unsafe("Make input time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->make_input_ms, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-
-    stats_fmt.push_cstr_unsafe("Target time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->target_ms, &stats_overflow);
-    stats_fmt.push_char('\n', &stats_overflow);
-    assert(!stats_overflow);
-
-    assert_with_trace(io::WriteFileStatus::Ok ==
-                          io::write_file(&err_bt, path, stats_fmt.written()),
-                      &err_bt);
-}
-
 FN_ATTR static void on_exit(Env const env, State const *state,
-                            Stats const *stats) {
-    write_stats(env, stats, state->timer.elapsed());
+                            fuzz_::Stats const *stats) {
+    Backtrace err_bt = Backtrace::init();
+    fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
+                       state->timer.elapsed());
 }
 
 FN_ATTR static void entry_impl(fuzz::Params params) {
@@ -493,7 +414,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     __atomic_store_n(&FUZZ_INPUT, state.fuzz_input.as_const().ptr(),
                      __ATOMIC_RELEASE);
 
-    Stats stats;
+    fuzz_::Stats stats;
     __builtin_memset(&stats, 0, sizeof(stats));
 
     Timer lap_timer = Timer::init(state.timer.info());

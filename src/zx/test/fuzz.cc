@@ -120,12 +120,16 @@ int main() {
     CString const short_name_path =
         make_path(short_name_path_buf, sizeof(short_name_path_buf),
                   crash_dir_with_slash, "abc");
+    u8 stats_path_buf[256];
+    CString const stats_path =
+        make_path(stats_path_buf, sizeof(stats_path_buf), fuzz_path, "/stats");
 
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);
     unlink_if_exists(&err_bt, wrong_path);
     unlink_if_exists(&err_bt, invalid_hex_path);
     unlink_if_exists(&err_bt, short_name_path);
+    unlink_if_exists(&err_bt, stats_path);
     rmdir_if_exists(crash_dir);
     rmdir_if_exists(base_dir);
 
@@ -202,11 +206,68 @@ int main() {
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
 
+    fuzz_::Stats const stats = {
+        .num_iters = u64{123456},
+        .max_knob_depth = u64{42},
+        .make_input_ms = u64{7},
+        .target_ms = u64{89},
+    };
+    fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{2'000'000'000});
+
+    char const expected_stats_text[] = "Total iterations = 123456\n"
+                                       "Iterations per second = 61728\n"
+                                       "Total time (ms) = 2000\n"
+                                       "Max knob depth = 42\n"
+                                       "Make input time (ms) = 7\n"
+                                       "Target time (ms) = 89\n";
+    Slice<u8> const expected_stats = Slice<u8>::init_unsafe(
+        (u8 const *)expected_stats_text, sizeof(expected_stats_text) - 1);
+
+    SliceMut<u8> stats_contents;
+    assert_with_trace(
+        io::ReadFileStatus::Ok ==
+            io::read_file(&err_bt, stats_path, 16, &tmp_alloc, &stats_contents),
+        &err_bt);
+    assert(stats_contents.len() == expected_stats.len());
+    assert(stats_contents.as_const().memcmp_unsafe(expected_stats) == 0);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
+
+    fuzz_::Stats const zero_stats = {
+        .num_iters = u64{0},
+        .max_knob_depth = u64{0},
+        .make_input_ms = u64{0},
+        .target_ms = u64{0},
+    };
+    fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0});
+
+    char const expected_zero_stats_text[] = "Total iterations = 0\n"
+                                            "Iterations per second = 0\n"
+                                            "Total time (ms) = 0\n"
+                                            "Max knob depth = 0\n"
+                                            "Make input time (ms) = 0\n"
+                                            "Target time (ms) = 0\n";
+    Slice<u8> const expected_zero_stats =
+        Slice<u8>::init_unsafe((u8 const *)expected_zero_stats_text,
+                               sizeof(expected_zero_stats_text) - 1);
+
+    assert_with_trace(
+        io::ReadFileStatus::Ok ==
+            io::read_file(&err_bt, stats_path, 16, &tmp_alloc, &stats_contents),
+        &err_bt);
+    assert(stats_contents.len() == expected_zero_stats.len());
+    assert(stats_contents.as_const().memcmp_unsafe(expected_zero_stats) == 0);
+    assert_with_trace(AllocResizeStatus::Ok ==
+                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                      &err_bt);
+
     unlink_if_exists(&err_bt, valid_path);
     unlink_if_exists(&err_bt, short_path);
     unlink_if_exists(&err_bt, wrong_path);
     unlink_if_exists(&err_bt, invalid_hex_path);
     unlink_if_exists(&err_bt, short_name_path);
+    unlink_if_exists(&err_bt, stats_path);
     rmdir_or_panic(crash_dir);
     rmdir_or_panic(base_dir);
 
