@@ -50,9 +50,9 @@ struct Xoshiro256 {
 
         u64 seed = 0;
         u64 offset = 0;
-        u64 const seed_size = sizeof(seed);
-        while (offset < seed_size) {
-            u64 const remaining = sub_unsafe_u64(seed_size, offset);
+        constexpr u64 SEED_SIZE = sizeof(seed);
+        while (offset < SEED_SIZE) {
+            u64 const remaining = sub_unsafe_u64(SEED_SIZE, offset);
             u64 n_read = 0;
             sys::GetRandomStatus const status = sys::getrandom(
                 nullptr, (u8 *)&seed + offset, remaining, 0, &n_read);
