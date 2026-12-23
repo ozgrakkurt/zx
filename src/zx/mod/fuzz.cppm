@@ -45,20 +45,22 @@ struct Input {
     }
 };
 
+struct UserContext;
+
 struct Params {
     // From main()
     i32_c argc;
     i8_c **argv;
     i8_c **envp;
     // User provided context, passed to user callbacks.
-    void *usr_ctx;
+    UserContext *usr_ctx;
     // Callbacks that implement the fuzz target:
     // Called on each iteration to construct the user defined input based on the
     // fuzz::Input
-    void (*make_input)(void *usr_ctx, Input *input);
+    void (*make_input)(UserContext *usr_ctx, Input *input);
     // Called on each iteration to run the code that is being tested. Code
     // coverage is only collected while this function is running.
-    void (*target)(void *usr_ctx);
+    void (*target)(UserContext *usr_ctx);
 };
 
 [[noreturn]] void entry(Params params);
