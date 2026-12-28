@@ -26,6 +26,17 @@ static u8 const *_Nullable FUZZ_PATH = nullptr;
 // Set to true only while the fuzz target function is executing.
 static bool ENABLE_COVERAGE = false;
 
+// This is used to give indices to fuzz instrumentation guard variables.
+// For each new discovered guard in __sanitizer_cov_trace_pc_guard_init,
+// we will set *guard = NUM_GUARDS and do NUM_GUARDS += 1;
+//
+// We intentionally start it from 1 because *guard = 0 will disable that guard
+// so the callback won't be called with that guard.
+static u32 NUM_GUARDS = 1;
+
+static u32 *HIT_COUNTERS = nullptr;
+static u32 *GLOBAL_HIT_COUNTERS = nullptr;
+
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
 void fuzz::save_crashing_input_() {
@@ -50,133 +61,88 @@ void fuzz::save_crashing_input_() {
 
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
-FN_ATTR static bool is_coverage_enabled() {
-    return __atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE);
-}
-
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
-    (void)start;
-    (void)stop;
-}
+    assert(HIT_COUNTERS == nullptr);
 
-extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard_variable) {
-    (void)guard_variable;
+    assert(start != nullptr);
+    assert(stop != nullptr);
 
-    if (!is_coverage_enabled()) {
-        return;
+    for (u32_c *ptr = start; ptr < stop; ptr++) {
+        assert(*ptr == 0);
+        assert(NUM_GUARDS > 0);
+        *ptr = NUM_GUARDS;
+        NUM_GUARDS = add_unsafe_u32(NUM_GUARDS, 1);
     }
 }
 
-extern "C" FN_ATTR void __sanitizer_cov_trace_cmp1(u8_c arg1, u8_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
+    if (!ENABLE_COVERAGE) {
         return;
     }
-}
 
-extern "C" FN_ATTR void __sanitizer_cov_trace_cmp2(u16_c arg1, u16_c arg2) {
-    (void)arg1;
-    (void)arg2;
+    assert(HIT_COUNTERS != nullptr);
 
-    if (!is_coverage_enabled()) {
-        return;
+    u64 const idx = *guard;
+
+    assert(idx > 0);
+    assert(idx < NUM_GUARDS);
+
+    u32 count;
+    bool const overflow =
+        __builtin_add_overflow(HIT_COUNTERS[idx], u32{1}, &count);
+
+    // Doing this makes us "skip zero" on the counter. So a counter that has
+    // been hit once won't ever be zero again. This mechanism is better than
+    // doing `count |= 1` because that makes us waste one bit of information
+    // always.
+    if (overflow) [[unlikely]] {
+        assert(count == 0);
+        count = u32{1};
     }
+
+    HIT_COUNTERS[idx] = count;
 }
 
-extern "C" FN_ATTR void __sanitizer_cov_trace_cmp4(u32_c arg1, u32_c arg2) {
-    (void)arg1;
-    (void)arg2;
+struct CoverageResult {
+    // Kind-of-unique hash per run, used to deduplicate and group runs on a
+    // level.
+    u64 hash;
+    // Indicates a new global coverage discovery. Means we hit something we
+    // never hit before.
+    bool discovery;
+}
 
-    if (!is_coverage_enabled()) {
-        return;
+static CoverageResult
+process_coverage() {
+    assert(!ENABLE_COVERAGE);
+
+    bool discovery = false;
+    u64 hash = 0;
+    for (u64 i = 1; i < NUM_GUARDS; i++) {
+        u32 const count = HIT_COUNTERS[i];
+        // Doing this implements log2 bucketing on number of hits.
+        // So hitting an edge 200 or 220 times means the same thing, but hitting
+        // it 200 or 100 times are different.
+        u32 const mask = bit_width_u32(count);
+
+        if (mask == 0)
+            continue;
+
+        u32 const global = GLOBAL_HIT_COUNTERS[i];
+        discovery |= ((global & mask) == 0);
+        GLOBAL_HIT_COUNTERS[i] |= mask;
+        hash += mask;
+
+        // clear the counter for the next run
+        HIT_COUNTERS[i] = 0;
     }
+
+    return CoverageResult{
+        .discovery = discovery,
+        .hash = hash,
+    };
 }
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_cmp8(u64_c arg1, u64_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp1(u8_c arg1, u8_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp2(u16_c arg1,
-                                                         u16_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp4(u32_c arg1,
-                                                         u32_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_const_cmp8(u64_c arg1,
-                                                         u64_c arg2) {
-    (void)arg1;
-    (void)arg2;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_switch(u64_c val, u64_c *cases) {
-    (void)val;
-    (void)cases;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_div4(u32_c val) {
-    (void)val;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_div8(u64_c val) {
-    (void)val;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_trace_pc_indir(u64_c callee) {
-    (void)callee;
-
-    if (!is_coverage_enabled()) {
-        return;
-    }
-}
-
-extern "C" FN_ATTR void __sanitizer_cov_stack_depth(void) {}
 
 FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
                                     void *ucontext) {
