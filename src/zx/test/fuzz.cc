@@ -512,6 +512,7 @@ int main() {
         .grouping_iters = u64{3},
         .backtracking_iters = u64{5},
         .exploration_iters = u64{101},
+        .resets = u64{7},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{2'000'000'000});
 
@@ -519,6 +520,7 @@ int main() {
                                        "Iterations per second = 61728\n"
                                        "Total time (ms) = 2000\n"
                                        "Max knob depth = 42\n"
+                                       "Resets = 7\n"
                                        "Make input time (ms) = 7\n"
                                        "Target time (ms) = 89\n"
                                        "Process coverage time (ms) = 13\n"
@@ -554,6 +556,7 @@ int main() {
         .grouping_iters = u64{0},
         .backtracking_iters = u64{0},
         .exploration_iters = u64{0},
+        .resets = u64{0},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0});
 
@@ -561,6 +564,7 @@ int main() {
                                             "Iterations per second = 0\n"
                                             "Total time (ms) = 0\n"
                                             "Max knob depth = 0\n"
+                                            "Resets = 0\n"
                                             "Make input time (ms) = 0\n"
                                             "Target time (ms) = 0\n"
                                             "Process coverage time (ms) = 0\n"
@@ -628,7 +632,9 @@ int main() {
     current_group_buf[2] = 0;
 
     fuzz_::KnobGroup group_data_0[2] = {
-        {.hash = u64{0x1111111111111111}, .values_bitset = u256{0b11}},
+        {.hash = u64{0x1111111111111111},
+         .values_bitset = u256{0b11},
+         .backtrack_discovery_values = u256{0b10}},
         {.hash = u64{0x2222222222222222}, .values_bitset = u256{0b100}},
     };
     fuzz_::KnobGroup group_data_2[1] = {
@@ -652,6 +658,7 @@ int main() {
         .global_hit_counters = global_counters,
         .discovery_bitmap = u256{0b10101},
         .level_phase = fuzz_::LevelPhase::Backtracking,
+        .resets = u64{0x1234},
     };
 
     alignas(fuzz_::KnobGroup) u8 serialized_buf[SERIALIZED_SIZE];
@@ -679,6 +686,9 @@ int main() {
                                   sizeof(u64))
                .read_unaligned_unsafe<u64>(0) ==
            (u64)fuzz_::LevelPhase::Backtracking);
+    assert(Slice<u8>::init_unsafe(&serialized_buf[fuzz_::STATE_OFF_RESETS],
+                                  sizeof(u64))
+               .read_unaligned_unsafe<u64>(0) == snapshot.resets);
 
     SliceMut<fuzz_::KnobGroup> deserialized_levels[fuzz_::MAX_KNOB_LEVELS];
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
@@ -691,6 +701,7 @@ int main() {
         .global_hit_counters = Slice<u32>::init_dangling(),
         .discovery_bitmap = 0,
         .level_phase = fuzz_::LevelPhase::Grouping,
+        .resets = 0,
     };
     assert_with_trace(fuzz_::DeserializeStateStatus::Ok ==
                           fuzz_::deserialize_state(
@@ -712,6 +723,7 @@ int main() {
                global_counters.cast_unsafe<u8>()) == 0);
     assert(deserialized.discovery_bitmap == snapshot.discovery_bitmap);
     assert(deserialized.level_phase == fuzz_::LevelPhase::Backtracking);
+    assert(deserialized.resets == snapshot.resets);
     assert(deserialized_levels[0].len() == 2);
     assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
                Slice<u8>::init_unsafe((u8 const *)group_data_0,
@@ -742,6 +754,7 @@ int main() {
         .global_hit_counters = global_counters,
         .discovery_bitmap = snapshot.discovery_bitmap,
         .level_phase = snapshot.level_phase,
+        .resets = snapshot.resets,
     };
     assert(fuzz_::SerializeStateStatus::InvalidInputSize ==
            fuzz_::serialize_state(&err_bt, short_snapshot,
@@ -801,6 +814,7 @@ int main() {
         .global_hit_counters = Slice<u32>::init_dangling(),
         .discovery_bitmap = 0,
         .level_phase = fuzz_::LevelPhase::Grouping,
+        .resets = 0,
     };
     assert(fuzz_::LoadStateStatus::NotFound ==
            fuzz_::load_state(&err_bt, &tmp_alloc, state_path,
@@ -828,6 +842,7 @@ int main() {
                global_counters.cast_unsafe<u8>()) == 0);
     assert(loaded_file.discovery_bitmap == snapshot.discovery_bitmap);
     assert(loaded_file.level_phase == fuzz_::LevelPhase::Backtracking);
+    assert(loaded_file.resets == snapshot.resets);
     assert(deserialized_levels[0].len() == 2);
     assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
                Slice<u8>::init_unsafe((u8 const *)group_data_0,
@@ -905,6 +920,7 @@ int main() {
         .global_hit_counters = global_counters,
         .discovery_bitmap = snapshot.discovery_bitmap,
         .level_phase = snapshot.level_phase,
+        .resets = snapshot.resets,
     };
     assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
            fuzz_::serialize_state(
@@ -925,6 +941,7 @@ int main() {
         .global_hit_counters = global_counters,
         .discovery_bitmap = snapshot.discovery_bitmap,
         .level_phase = snapshot.level_phase,
+        .resets = snapshot.resets,
     };
     assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
            fuzz_::serialize_state(&err_bt, shifted_overlap_snapshot,
@@ -996,6 +1013,7 @@ int main() {
     assert(loaded_file.current_level == 0);
     assert(loaded_file.discovery_bitmap == 0);
     assert(loaded_file.level_phase == fuzz_::LevelPhase::Grouping);
+    assert(loaded_file.resets == 0);
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
         assert(deserialized_levels[i].len() == 0);
     }
@@ -1031,6 +1049,7 @@ int main() {
         .global_hit_counters = engine_global_counters.as_const(),
         .discovery_bitmap = u256{0b1001},
         .level_phase = fuzz_::LevelPhase::Backtracking,
+        .resets = u64{9},
     };
     assert_with_trace(fuzz_::SerializeStateStatus::Ok ==
                           fuzz_::serialize_state(&err_bt, engine_snapshot,

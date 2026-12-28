@@ -102,15 +102,19 @@ struct KnobGroup {
     // Bit i is set if knob value i is in this group. Since valid knob values
     // are in [0, 255), bit 255 is always clear.
     u256 values_bitset;
+    // Bit i is set if backtracking with value i from this group discovered new
+    // coverage. These values are descended into before advancing past the
+    // group. Always a subset of values_bitset.
+    u256 backtrack_discovery_values = 0;
 };
 
 // KnobGroup is stored in large per-level arrays and serialized with a fixed
 // stride, so it must not contain alignment padding. On x86_64 Clang's _BitInt
-// alignment is capped at 8 bytes, making KnobGroup exactly 40 bytes.
+// alignment is capped at 8 bytes, making KnobGroup exactly 72 bytes.
 static_assert(sizeof(u256) == 32);
 static_assert(alignof(u256) == 8);
-static_assert(sizeof(KnobGroup) == sizeof(u64) + sizeof(u256));
-static_assert(sizeof(KnobGroup) == 40);
+static_assert(sizeof(KnobGroup) == sizeof(u64) + 2 * sizeof(u256));
+static_assert(sizeof(KnobGroup) == 72);
 static_assert(alignof(KnobGroup) == 8);
 
 // Scratch space holds the per-level List<KnobGroup> (255 groups) and the
@@ -121,8 +125,9 @@ constexpr u64 STATE_OFF_FUZZ_INPUT = 0;
 constexpr u64 STATE_OFF_CURRENT_KNOB_GROUP = FUZZ_INPUT_SIZE;
 constexpr u64 STATE_OFF_CURRENT_LEVEL =
     STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
+constexpr u64 STATE_OFF_RESETS = STATE_OFF_CURRENT_LEVEL + sizeof(u64);
 constexpr u64 STATE_OFF_GLOBAL_HIT_COUNTERS_LEN =
-    STATE_OFF_CURRENT_LEVEL + sizeof(u64);
+    STATE_OFF_RESETS + sizeof(u64);
 constexpr u64 STATE_OFF_DISCOVERY_BITMAP =
     STATE_OFF_GLOBAL_HIT_COUNTERS_LEN + sizeof(u64);
 constexpr u64 STATE_OFF_LEVEL_PHASE = STATE_OFF_DISCOVERY_BITMAP + sizeof(u256);
@@ -159,6 +164,7 @@ struct StateSnapshot {
     Slice<u32> global_hit_counters;
     u256 discovery_bitmap = 0;
     LevelPhase level_phase = LevelPhase::Grouping;
+    u64 resets = 0;
 };
 
 struct DeserializedState {
@@ -168,6 +174,7 @@ struct DeserializedState {
     Slice<u32> global_hit_counters;
     u256 discovery_bitmap = 0;
     LevelPhase level_phase = LevelPhase::Grouping;
+    u64 resets = 0;
 };
 
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
@@ -233,6 +240,7 @@ inline void write_state_header_(StateSnapshot state, SliceMut<u8> out) {
         .memcpy_from_unsafe(state.current_knob_group);
     out.write_unaligned_unsafe<u64>(STATE_OFF_CURRENT_LEVEL,
                                     u64{state.current_level});
+    out.write_unaligned_unsafe<u64>(STATE_OFF_RESETS, state.resets);
     out.write_unaligned_unsafe<u64>(STATE_OFF_GLOBAL_HIT_COUNTERS_LEN,
                                     state.global_hit_counters.len());
     out.write_unaligned_unsafe<u256>(STATE_OFF_DISCOVERY_BITMAP,
@@ -405,6 +413,7 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
     out->discovery_bitmap =
         data.read_unaligned_unsafe<u256>(STATE_OFF_DISCOVERY_BITMAP);
     out->level_phase = (LevelPhase)level_phase;
+    out->resets = data.read_unaligned_unsafe<u64>(STATE_OFF_RESETS);
 
     u64 offset = STATE_HEADER_SIZE + global_padded;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
@@ -667,6 +676,7 @@ struct Stats {
     u64 grouping_iters;
     u64 backtracking_iters;
     u64 exploration_iters;
+    u64 resets = 0;
 };
 
 inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
@@ -726,6 +736,10 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
 
     stats_fmt.push_cstr_unsafe("Max knob depth = ", &stats_overflow);
     stats_fmt.push_u64(stats->max_knob_depth, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Resets = ", &stats_overflow);
+    stats_fmt.push_u64(stats->resets, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Make input time (ms) = ", &stats_overflow);

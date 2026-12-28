@@ -39,9 +39,11 @@
 // Backtracking is triggered by discoveries from grouping and normal runs. For
 // each discovered value, it walks back to previous levels and, at each level,
 // tries the other values in the same group as the currently selected value,
-// keeping the rest of the input fixed. It works on temporary copies and does
-// not modify persistent state. New discoveries during backtracking still
-// update global coverage but are not processed recursively.
+// keeping the rest of the input fixed. It works on temporary copies. If a
+// probe discovers new coverage, its value is recorded in the ancestor group so
+// the normal traversal descends into that value before moving to the next
+// group. New discoveries during backtracking still update global coverage but
+// are not processed recursively.
 //
 // When level 0 is exhausted, a fresh pass starts with a newly randomized input.
 // The time budget is checked before grouping a level and before every
@@ -197,59 +199,9 @@ struct CoverageResult {
 FN_ATTR static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
-    static constexpr u32_c C31 = 31;
-    static constexpr u32_c C1 = 1;
-
     bool discovery = false;
     u64 hash = 0;
-
-    u64 i = 1;
-    for (; i + 16 <= (u64)NUM_GUARDS; i += 16) {
-        u32_c hit_mask_c = 0;
-        __asm__ volatile("vmovdqu32 (%[hit]), %%zmm0\n\t"
-                         "vptestmd %%zmm0, %%zmm0, %%k1\n\t"
-                         "kmovd %%k1, %[hit_mask]\n\t"
-                         : [hit_mask] "=r"(hit_mask_c)
-                         : [hit] "r"(&HIT_COUNTERS[i])
-                         : "zmm0", "k1", "memory");
-        if (hit_mask_c == 0) {
-            continue;
-        }
-        u32 mask = (u32)hit_mask_c;
-
-        u32_c discovery_mask_c = 0;
-        __asm__ volatile(
-            "vmovdqu32 (%[hit]), %%zmm0\n\t"
-            "vpxord %%zmm6, %%zmm6, %%zmm6\n\t"
-            "vptestmd %%zmm0, %%zmm0, %%k1\n\t"
-            "vplzcntd %%zmm0, %%zmm1\n\t"
-            "vpbroadcastd %[c31], %%zmm2\n\t"
-            "vpsubd %%zmm1, %%zmm2, %%zmm1\n\t"
-            "vpbroadcastd %[c1], %%zmm2\n\t"
-            "vpsllvd %%zmm1, %%zmm2, %%zmm3 %{%%k1%}%{z%}\n\t"
-            "vmovdqu32 (%[glob]), %%zmm4\n\t"
-            "vpandd %%zmm4, %%zmm3, %%zmm5\n\t"
-            "vptestmd %%zmm5, %%zmm5, %%k2\n\t"
-            "vpord %%zmm4, %%zmm3, %%zmm4\n\t"
-            "vmovdqu32 %%zmm4, (%[glob])\n\t"
-            "vmovdqu32 %%zmm6, (%[hit])\n\t"
-            "kmovd %%k2, %[discovery_mask]\n\t"
-            : [discovery_mask] "=r"(discovery_mask_c)
-            : [hit] "r"(&HIT_COUNTERS[i]), [glob] "r"(&GLOBAL_HIT_COUNTERS[i]),
-              [c31] "m"(C31), [c1] "m"(C1)
-            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "k1",
-              "k2", "memory");
-
-        discovery |= (discovery_mask_c != 0);
-        while (mask != 0) {
-            u32 const pos = ctz_u32(mask);
-            mask &= mask - 1;
-            u64 const idx = i + pos;
-            hash = murmur2_64::hash_u64_with_seed(idx, hash);
-        }
-    }
-
-    for (; i < (u64)NUM_GUARDS; i++) {
+    for (u64 i = 1; i < NUM_GUARDS; i++) {
         u32 const count = HIT_COUNTERS[i];
 
         if (count == 0) {
@@ -461,6 +413,8 @@ struct State {
     // this is either the next level to group or the grouped level whose
     // discovery bitmap is still being processed.
     u32 current_level;
+    // Number of randomized passes started after exhausting level 0.
+    u64 resets;
     // Pending discovery values whose backtracking has not been abandoned yet.
     // Only non-zero while level_phase is Backtracking.
     u256 discovery_bitmap;
@@ -621,12 +575,14 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .global_hit_counters = Slice<u32>::init_dangling(),
         .discovery_bitmap = 0,
         .level_phase = fuzz_::LevelPhase::Grouping,
+        .resets = 0,
     };
     fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
         err_bt, &alloc, state_path, knob_group_levels, &deserialized);
     u32 current_level = 0;
     u256 discovery_bitmap = 0;
     fuzz_::LevelPhase level_phase = fuzz_::LevelPhase::Grouping;
+    u64 resets = 0;
     switch (load_status) {
     case fuzz_::LoadStateStatus::Ok: {
         fuzz_input.memcpy_from_unsafe(deserialized.fuzz_input);
@@ -634,6 +590,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         current_level = deserialized.current_level;
         discovery_bitmap = deserialized.discovery_bitmap;
         level_phase = deserialized.level_phase;
+        resets = deserialized.resets;
         u64 const n_global =
             min_u64(deserialized.global_hit_counters.len(), (u64)NUM_GUARDS);
         if (n_global > 0) {
@@ -677,6 +634,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .fuzz_input = fuzz_input,
         .current_knob_group = current_knob_group,
         .current_level = current_level,
+        .resets = resets,
         .discovery_bitmap = discovery_bitmap,
         .level_phase = level_phase,
         .knob_groups =
@@ -963,7 +921,7 @@ enum class [[nodiscard]] BacktrackStatus : u8_c {
 };
 
 FN_ATTR static BacktrackStatus
-backtrack(fuzz::Params params, State const *state, u32 current_level,
+backtrack(fuzz::Params params, State *state, u32 current_level,
           u8 discovered_val, u64 time_limit_nanos, TimeInfo const *time_info,
           fuzz_::Stats *stats) {
     if (current_level == 0) {
@@ -988,7 +946,7 @@ backtrack(fuzz::Params params, State const *state, u32 current_level,
         assert(parent_groups.len() > 0);
         u32 const group_idx = state->current_knob_group.read_unsafe(parent);
         assert(group_idx < parent_groups.len());
-        KnobGroup const group = parent_groups.read_unsafe(group_idx);
+        KnobGroup group = parent_groups.read_unsafe(group_idx);
 
         u8 const current_val = temp_input[parent];
         assert((group.values_bitset & (u256{1} << current_val)) != 0);
@@ -1004,9 +962,14 @@ backtrack(fuzz::Params params, State const *state, u32 current_level,
                 return BacktrackStatus::TimedOut;
             }
             temp_input[parent] = (u8)v;
-            run_target(params, temp_input_mut.as_const(), temp_limits_mut,
-                       &state->timer, time_limit_nanos, time_info, stats,
-                       FuzzPhase::Backtracking);
+            RunResult const result = run_target(
+                params, temp_input_mut.as_const(), temp_limits_mut,
+                &state->timer, time_limit_nanos, time_info, stats,
+                FuzzPhase::Backtracking);
+            if (result.coverage.discovery) {
+                group.backtrack_discovery_values |= (u256{1} << v);
+                parent_groups.write_unsafe(group_idx, group);
+            }
             temp_input[parent] = current_val;
         }
     }
@@ -1076,6 +1039,7 @@ FN_ATTR static void start_fresh_pass(State *state, Xoshiro256 *rand) {
     state->fuzz_input_limits.memset(0);
     state->current_knob_group.memset(0);
     state->current_level = 0;
+    state->resets = saturating_add_u64(state->resets, 1);
     state->discovery_bitmap = 0;
     state->level_phase = LevelPhase::Grouping;
 }
@@ -1088,11 +1052,33 @@ FN_ATTR static void advance_parent_or_restart(State *state, i32 level,
             state->knob_groups.by_level.read_unsafe(l);
         assert(groups.len() > 0);
         u32 const current = state->current_knob_group.read_unsafe(l);
+        assert(current < groups.len());
+
+        KnobGroup group = groups.read_unsafe(current);
+        if (group.backtrack_discovery_values != 0) {
+            assert(l + 1 < MAX_KNOB_LEVELS);
+            u64 v = 0;
+            for (; v < MAX_KNOB_GROUPS_PER_LEVEL; v++) {
+                if ((group.backtrack_discovery_values & (u256{1} << v)) != 0) {
+                    break;
+                }
+            }
+            assert(v < MAX_KNOB_GROUPS_PER_LEVEL);
+            assert((group.values_bitset & (u256{1} << v)) != 0);
+            group.backtrack_discovery_values &= ~(u256{1} << v);
+            groups.write_unsafe(current, group);
+
+            state->fuzz_input.write_unsafe(l, (u8)v);
+            state->current_level = add_unsafe_u32(l, 1);
+            return;
+        }
+
         u32 const next = add_unsafe_u32(current, 1);
         if (next < (u32)groups.len()) {
             state->current_knob_group.write_unsafe(l, (u8)next);
-            KnobGroup const group = groups.read_unsafe(next);
-            state->fuzz_input.write_unsafe(l, pick_random_value_(&group, rand));
+            KnobGroup const next_group = groups.read_unsafe(next);
+            state->fuzz_input.write_unsafe(
+                l, pick_random_value_(&next_group, rand));
             state->current_level = l + 1;
             return;
         }
@@ -1127,6 +1113,7 @@ FN_ATTR static void on_exit(Env const env, State const *state,
             Slice<u32>::init_unsafe(GLOBAL_HIT_COUNTERS, (u64)NUM_GUARDS),
         .discovery_bitmap = state->discovery_bitmap,
         .level_phase = state->level_phase,
+        .resets = state->resets,
     };
     assert_with_trace(
         fuzz_::StoreStateStatus::Ok ==
@@ -1233,6 +1220,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         }
     }
 
+    stats.resets = state.resets;
     on_exit(env, &state, &stats, &rand);
 }
 
