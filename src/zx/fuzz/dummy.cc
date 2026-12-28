@@ -13,7 +13,8 @@ struct UserContext {
     Slice<u8> m_input;
 };
 
-static void make_dummy_input(UserContext *ctx, fuzz::Input *input) {
+static void make_dummy_input(void *usr_ctx, fuzz::Input *input) {
+    UserContext *ctx = (UserContext *)usr_ctx;
     for (u64 i = 0; i < INPUT_LEN; i++) {
         u8 const ch_idx = mod_unsafe_u8(input->next(), N_CHARS);
         ctx->m_bytes[i] = (u8)CHARS[ch_idx];
@@ -21,7 +22,8 @@ static void make_dummy_input(UserContext *ctx, fuzz::Input *input) {
     ctx->m_input = Slice<u8>::init_unsafe(ctx->m_bytes, INPUT_LEN);
 }
 
-static void run_dummy_target(UserContext *ctx) {
+static void run_dummy_target(void *usr_ctx) {
+    UserContext *ctx = (UserContext *)usr_ctx;
     CString const bad = CString::init_unsafe("bad!");
     assert(ctx->m_input.memcmp_unsafe(bad.as_slice()) != 0);
 }
