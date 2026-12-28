@@ -136,7 +136,13 @@ FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
             GLOBAL_HIT_COUNTERS[i] |= mask;
         }
 
-        hash = murmur2_64::hash_u64_with_seed(u64{mask}, hash);
+        // We could mix-in the mask or (count > 0) here.
+        // Using mask gives more sensitivity since it accounts for the number of hits,
+        // using count > 0 gives less sensitivity since it is just a HIT/NO_HIT boolean.
+        //
+        // We choose less sensitivity option, since we want to group a run with another run that hits the
+        // same points but more/less times together.
+        hash = murmur2_64::hash_u64_with_seed(count > 0, hash);
 
         // clear the counter for the next run
         HIT_COUNTERS[i] = 0;
