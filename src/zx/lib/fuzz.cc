@@ -15,45 +15,45 @@
 // between the runs. Since the whole input space will likely be very large, we
 // want to be smart about how we explore that input space.
 //
-// We call each input byte a "kob". We call each index into the input buffer a
+// We call each input byte a "knob". We call each index into the input buffer a
 // "level". So input[0] is level 0 and input[5] is level 5 and so on.
 //
-// We start at level 0 and try to go as low as we can. We also have access to
-// the number of knobs that the fuzz target read in the previous run so we don't
-// lose time modifying knobs that the input didn't read.
+// The engine starts at level 0 and works its way deeper one level at a time.
+// On a fresh state fuzz_input is randomized once. Because Input::next reduces
+// knobs modulo their limit, any random byte is acceptable.
 //
-// When we start on a level, we want to first group the knob values into groups
-// that give roughly the same coverage. We interpret this as "the knob values in
-// a group are roughly equivalent". We randomize the deeper knob values before
-// calculating the grouping.
+// To process level k, we run the target with every knob value in [0, limit)
+// while keeping the rest of the input fixed. Runs are grouped by their coverage
+// hash mixed with n_read, using a List<KnobGroup> and a hash table that maps
+// group hashes to group indexes. Values in the same group are considered
+// equivalent. Values whose run produced a new global discovery are tracked in
+// a temporary discovery bitmap and processed after grouping finishes.
 //
-// Then we can go to the next level per-group by chosing a random value from
-// each group.
+// After grouping, the groups of a level are visited in order. For each group a
+// random representative value is written to fuzz_input[k] and we descend to
+// level k + 1. If the target does not read knob k + 1, there is nothing deeper
+// to explore for this group, so we move to the next group. Once all groups of a
+// level are exhausted, its groups are deleted and its allocation is rolled
+// back before moving back to the parent level and advancing its group.
 //
-// Whenever we hit a globally interesting coverage point, we track back to the
-// previous levels and try the other values in the same group as the value we
-// used before we advanced to the next levels. This way we only use more time
-// when we are likely to find more interesting values.
+// Backtracking is triggered by discoveries from grouping and normal runs. For
+// each discovered value, it walks back to previous levels and, at each level,
+// tries the other values in the same group as the currently selected value,
+// keeping the rest of the input fixed. It works on temporary copies and does
+// not modify persistent state. New discoveries during backtracking still
+// update global coverage but are not processed recursively.
 //
-// We ignore new discoveries while backtracking to avoid wasting too much time.
-// We will repeat the whole algorithm with different random seeds so we should
-// eventually explore more possibilities that way.
-//
-// After we are done backtracking all the way to level 0, we can just go back to
-// where we were before starting the backtrack and continue the algorithm.
-//
-// The knob groups are only meaningful with the same knob values on the entire
-// input except their own level. So when we reach a max depth and we want to go
-// back to modifying the previous knob, we will delete the groups on current
-// level, we will set the current knob to a random value and go back a level.
-// Then we can advance to the next group on that level and descend again if we
-// can.
+// When level 0 is exhausted, a fresh pass starts with a newly randomized input.
+// The time budget is checked before starting to group a new level. All state
+// transitions are arranged so that persisted state is always ready to resume
+// by grouping current_level.
 
 module zx;
 
 using namespace zx;
 using fuzz_::KNOB_GROUP_SCRATCH_BUDGET;
 using fuzz_::KnobGroup;
+using fuzz_::MAX_KNOB_GROUPS_PER_LEVEL;
 using fuzz_::MAX_KNOB_LEVELS;
 
 // We use atomics for reading/writing the globals because they are accessed
@@ -123,9 +123,7 @@ void fuzz::save_crashing_input_() {
 //
 // We have to use globals to communicate with sanitizer coverage trace
 // callbacks.
-FN_ATTR [[maybe_unused]] static void compiler_barrier() {
-    __asm__ volatile("" ::: "memory");
-}
+FN_ATTR static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
 
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
@@ -142,17 +140,29 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
     }
 }
 
+FN_ATTR [[noreturn]] static void coverage_guard_fail_() {
+    // Disable coverage before panicking so the panic path's instrumented code
+    // does not re-enter the coverage callback.
+    __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
+    panic();
+}
+
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
-    if (!ENABLE_COVERAGE) {
+    if (!__atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE)) {
         return;
     }
 
-    assert(HIT_COUNTERS != nullptr);
+    // Do not call instrumented functions (including assert) here while
+    // coverage is enabled: their coverage guards would recursively re-enter
+    // this callback.
+    if (HIT_COUNTERS == nullptr) [[unlikely]] {
+        coverage_guard_fail_();
+    }
 
     u64 const idx = *guard;
-
-    assert(idx > 0);
-    assert(idx < NUM_GUARDS);
+    if (idx == 0 || idx >= NUM_GUARDS) [[unlikely]] {
+        coverage_guard_fail_();
+    }
 
     u32 count;
     bool const overflow =
@@ -163,7 +173,6 @@ extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
     // doing `count |= 1` because that makes us waste one bit of information
     // always.
     if (overflow) [[unlikely]] {
-        assert(count == 0);
         count = u32{1};
     }
 
@@ -182,7 +191,7 @@ struct CoverageResult {
 // Updates coverage state and reaps the results from it.
 //
 // Intended to be called after every fuzz target run.
-FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
+FN_ATTR static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
     bool discovery = false;
@@ -389,14 +398,14 @@ struct KnobGroups {
 
 struct State {
     // Persistent state
-    // Input knobs, current_knob_group/current_knob_val are indexed by level and
-    // have MAX_KNOB_LEVELS entries.
+    // Input knobs and current_knob_group are indexed by level and have
+    // MAX_KNOB_LEVELS entries. The selected knob value for level k lives in
+    // fuzz_input[k].
     SliceMut<u8> fuzz_input;
     // Current group index within each level's group range, in [0, 254].
     SliceMut<u8> current_knob_group;
-    // Current knob value selected for each level, in [0, 254].
-    SliceMut<u8> current_knob_val;
-    // Current level index, in [0, MAX_KNOB_LEVELS].
+    // Current level index, in [0, MAX_KNOB_LEVELS]. On resume, grouping starts
+    // at this level.
     u32 current_level;
     KnobGroups knob_groups;
     // Runtime state
@@ -454,7 +463,8 @@ FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
     return out;
 }
 
-FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
+FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
+                                Xoshiro256 *rand) {
     constexpr u64 MEMORY_BUDGET = u64{8} << 20;
 
     u8 *mem = nullptr;
@@ -494,12 +504,18 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
                       err_bt);
     current_knob_group.memset(0);
 
-    SliceMut<u8> current_knob_val;
-    assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,
-                                                         MAX_KNOB_LEVELS,
-                                                         &current_knob_val),
+    SliceMut<u32> hit_counters;
+    assert_with_trace(AllocStatus::Ok ==
+                          alloc.alloc<u32>(err_bt, NUM_GUARDS, &hit_counters),
                       err_bt);
-    current_knob_val.memset(0);
+    hit_counters.memset(0);
+    SliceMut<u32> global_hit_counters;
+    assert_with_trace(AllocStatus::Ok == alloc.alloc<u32>(err_bt, NUM_GUARDS,
+                                                          &global_hit_counters),
+                      err_bt);
+    global_hit_counters.memset(0);
+    HIT_COUNTERS = hit_counters.ptr();
+    GLOBAL_HIT_COUNTERS = global_hit_counters.ptr();
 
     SliceMut<SliceMut<KnobGroup>> knob_group_levels;
     assert_with_trace(AllocStatus::Ok ==
@@ -543,7 +559,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     fuzz_::DeserializedState deserialized = {
         .fuzz_input = Slice<u8>::init_dangling(),
         .current_knob_group = Slice<u8>::init_dangling(),
-        .current_knob_val = Slice<u8>::init_dangling(),
         .current_level = 0,
     };
     fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
@@ -553,7 +568,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     case fuzz_::LoadStateStatus::Ok: {
         fuzz_input.memcpy_from_unsafe(deserialized.fuzz_input);
         current_knob_group.memcpy_from_unsafe(deserialized.current_knob_group);
-        current_knob_val.memcpy_from_unsafe(deserialized.current_knob_val);
         current_level = deserialized.current_level;
 
         u64 const alloc_base = (u64)alloc.m_mem.ptr();
@@ -572,9 +586,8 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
         break;
     }
     case fuzz_::LoadStateStatus::NotFound: {
-        fuzz_input.memset(0);
+        rand->fill(fuzz_input);
         current_knob_group.memset(0);
-        current_knob_val.memset(0);
         current_level = 0;
         assert_with_trace(AllocResizeStatus::Ok ==
                               alloc.resize(err_bt, fixed_alloc_offset),
@@ -591,7 +604,6 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     return State{
         .fuzz_input = fuzz_input,
         .current_knob_group = current_knob_group,
-        .current_knob_val = current_knob_val,
         .current_level = current_level,
         .knob_groups =
             KnobGroups{
@@ -619,9 +631,339 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz_::FUZZ_INPUT_SIZE);
-        fuzz::Input input = fuzz::Input::init_(input_bytes, dummy_limits, true);
+        fuzz::Input input = fuzz::Input::init_(input_bytes, dummy_limits);
         params.make_input(params.usr_ctx, &input);
         params.target(params.usr_ctx);
+    }
+}
+
+enum class FuzzPhase : u8_c {
+    Exploration = 0,
+    Grouping,
+    Backtracking,
+};
+
+struct RunResult {
+    CoverageResult coverage;
+    u64 n_read;
+};
+
+FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
+                                    SliceMut<u8> limits,
+                                    TimeInfo const *time_info,
+                                    fuzz_::Stats *stats, FuzzPhase phase) {
+    assert(fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
+    assert(limits.len() == fuzz_::FUZZ_INPUT_SIZE);
+
+    __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
+
+    u8 const *const prev_fuzz_input =
+        __atomic_load_n(&FUZZ_INPUT, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&FUZZ_INPUT, fuzz_input.ptr(), __ATOMIC_RELEASE);
+
+    Timer lap_timer = Timer::init(*time_info);
+    fuzz::Input input = fuzz::Input::init_(fuzz_input, limits);
+
+    compiler_barrier();
+    params.make_input(params.usr_ctx, &input);
+    u64 const make_input_ns = lap_timer.lap();
+    stats->make_input_ms =
+        saturating_add_u64(stats->make_input_ms, make_input_ns / 1'000'000);
+
+    compiler_barrier();
+    __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
+    compiler_barrier();
+    params.target(params.usr_ctx);
+    compiler_barrier();
+    __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
+    compiler_barrier();
+    u64 const target_ns = lap_timer.lap();
+    stats->target_ms =
+        saturating_add_u64(stats->target_ms, target_ns / 1'000'000);
+
+    CoverageResult const coverage = process_coverage();
+    u64 const coverage_ns = lap_timer.lap();
+    stats->process_coverage_ms =
+        saturating_add_u64(stats->process_coverage_ms, coverage_ns / 1'000'000);
+
+    u64 const total_ms =
+        add_unsafe_u64(add_unsafe_u64(make_input_ns, target_ns), coverage_ns) /
+        1'000'000;
+    switch (phase) {
+    case FuzzPhase::Exploration: {
+        stats->exploration_ms =
+            saturating_add_u64(stats->exploration_ms, total_ms);
+        stats->exploration_iters =
+            saturating_add_u64(stats->exploration_iters, 1);
+        break;
+    }
+    case FuzzPhase::Grouping: {
+        stats->grouping_ms = saturating_add_u64(stats->grouping_ms, total_ms);
+        stats->grouping_iters = saturating_add_u64(stats->grouping_iters, 1);
+        break;
+    }
+    case FuzzPhase::Backtracking: {
+        stats->backtracking_ms =
+            saturating_add_u64(stats->backtracking_ms, total_ms);
+        stats->backtracking_iters =
+            saturating_add_u64(stats->backtracking_iters, 1);
+        break;
+    }
+    default: {
+        panic();
+    }
+    }
+
+    u64 const n_read = input.n_read_();
+    stats->num_iters = saturating_add_u64(stats->num_iters, 1);
+    stats->max_knob_depth = max_u64(stats->max_knob_depth, n_read);
+
+    __atomic_store_n(&FUZZ_INPUT, prev_fuzz_input, __ATOMIC_RELEASE);
+
+    return RunResult{
+        .coverage = coverage,
+        .n_read = n_read,
+    };
+}
+
+struct GroupMapEntry {
+    u64 hash;
+    u32 group_index;
+};
+
+FN_ATTR static bool group_map_eq_(void const *ctx, GroupMapEntry const *a,
+                                  GroupMapEntry const *b) {
+    (void)ctx;
+    return a->hash == b->hash;
+}
+
+using GroupHashtable = Hashtable<GroupMapEntry, void const *, group_map_eq_>;
+
+struct GroupingResult {
+    bool reachable;
+    u256 discovery_bitmap;
+};
+
+FN_ATTR static void add_group_for_run_(List<KnobGroup> *groups,
+                                       GroupHashtable *table, u32 value,
+                                       RunResult const *result,
+                                       u256 *discovery_bitmap) {
+    u64 const group_hash =
+        murmur2_64::hash_u64_with_seed(result->n_read, result->coverage.hash);
+    GroupMapEntry const probe = {
+        .hash = group_hash,
+        .group_index = (u32)groups->n_written(),
+    };
+    GroupMapEntry const *found = nullptr;
+    HashtableGetOrInsertStatus const status =
+        table->get_or_insert(group_hash, &probe, nullptr, &found);
+    u256 const bit = u256{1} << value;
+    switch (status) {
+    case HashtableGetOrInsertStatus::CreatedNewEntry: {
+        KnobGroup const group = {
+            .hash = group_hash,
+            .values_bitset = bit,
+        };
+        assert(ListPushStatus::Ok == groups->push(nullptr, group));
+        break;
+    }
+    case HashtableGetOrInsertStatus::FoundExistingEntry: {
+        assert(found != nullptr);
+        u32 const idx = found->group_index;
+        assert(idx < groups->n_written());
+        KnobGroup group = groups->slice().read_unsafe(idx);
+        group.values_bitset |= bit;
+        groups->slice().write_unsafe(idx, group);
+        break;
+    }
+    case HashtableGetOrInsertStatus::OutOfCapacity:
+    case HashtableGetOrInsertStatus::Nullptr: {
+        panic();
+    }
+    default: {
+        panic();
+    }
+    }
+
+    if (result->coverage.discovery) {
+        *discovery_bitmap |= bit;
+    }
+}
+
+FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
+                                          u32 level, TimeInfo const *time_info,
+                                          fuzz_::Stats *stats) {
+    assert(level < MAX_KNOB_LEVELS);
+    assert(state->knob_groups.by_level.read_unsafe(level).len() == 0);
+
+    // Run value 0 first to discover the limit for this level.
+    state->fuzz_input.write_unsafe(level, 0);
+    RunResult first = run_target(params, state->fuzz_input.as_const(),
+                                 state->fuzz_input_limits, time_info, stats,
+                                 FuzzPhase::Grouping);
+    if (first.n_read <= (u64)level) [[unlikely]] {
+        return GroupingResult{
+            .reachable = false,
+            .discovery_bitmap = u256{0},
+        };
+    }
+
+    u8 const limit = state->fuzz_input_limits.read_unsafe(level);
+    assert(limit > 0);
+
+    Alloc *scratch = &state->knob_group_scratch_alloc;
+    scratch->reset();
+
+    SliceMut<KnobGroup> list_mem;
+    assert(AllocStatus::Ok ==
+           scratch->alloc<KnobGroup>(nullptr, MAX_KNOB_GROUPS_PER_LEVEL,
+                                     &list_mem));
+    List<KnobGroup> groups = List<KnobGroup>::init(list_mem);
+
+    GroupHashtable table;
+    assert(HashtableInitStatus::Ok ==
+           GroupHashtable::init(nullptr, scratch,
+                                (u32)MAX_KNOB_GROUPS_PER_LEVEL, &table));
+
+    u256 discovery_bitmap = 0;
+    add_group_for_run_(&groups, &table, 0, &first, &discovery_bitmap);
+
+    for (u32 v = 1; v < (u32)limit; v++) {
+        state->fuzz_input.write_unsafe(level, (u8)v);
+        RunResult result = run_target(params, state->fuzz_input.as_const(),
+                                      state->fuzz_input_limits, time_info,
+                                      stats, FuzzPhase::Grouping);
+        add_group_for_run_(&groups, &table, v, &result, &discovery_bitmap);
+    }
+
+    u32 const n_groups = (u32)groups.n_written();
+    assert(n_groups > 0);
+
+    state->knob_groups.level_alloc_offsets.write_unsafe(level,
+                                                        state->alloc.offset());
+    SliceMut<KnobGroup> stored;
+    assert(AllocStatus::Ok ==
+           state->alloc.alloc<KnobGroup>(nullptr, n_groups, &stored));
+    stored.memcpy_from_unsafe(groups.written());
+    state->knob_groups.by_level.write_unsafe(level, stored);
+
+    scratch->reset();
+
+    return GroupingResult{
+        .reachable = true,
+        .discovery_bitmap = discovery_bitmap,
+    };
+}
+
+FN_ATTR static void backtrack(fuzz::Params params, State const *state,
+                              u32 current_level, u8 discovered_val,
+                              TimeInfo const *time_info, fuzz_::Stats *stats) {
+    if (current_level == 0) {
+        return;
+    }
+
+    u8 temp_input[fuzz_::FUZZ_INPUT_SIZE];
+    u8 temp_limits[fuzz_::FUZZ_INPUT_SIZE];
+    __builtin_memset(temp_limits, 0, sizeof(temp_limits));
+
+    SliceMut<u8> const temp_input_mut =
+        SliceMut<u8>::init_unsafe(temp_input, sizeof(temp_input));
+    temp_input_mut.memcpy_from_unsafe(state->fuzz_input.as_const());
+    temp_input_mut.write_unsafe(current_level, discovered_val);
+    SliceMut<u8> const temp_limits_mut =
+        SliceMut<u8>::init_unsafe(temp_limits, sizeof(temp_limits));
+
+    for (u32 j = current_level; j > 0; j--) {
+        u32 const parent = sub_unsafe_u32(j, 1);
+        SliceMut<KnobGroup> const parent_groups =
+            state->knob_groups.by_level.read_unsafe(parent);
+        assert(parent_groups.len() > 0);
+        u32 const group_idx = state->current_knob_group.read_unsafe(parent);
+        assert(group_idx < parent_groups.len());
+        KnobGroup const group = parent_groups.read_unsafe(group_idx);
+
+        u8 const current_val = temp_input[parent];
+        assert((group.values_bitset & (u256{1} << current_val)) != 0);
+
+        for (u64 v = 0; v < MAX_KNOB_GROUPS_PER_LEVEL; v++) {
+            if (v == current_val) {
+                continue;
+            }
+            if ((group.values_bitset & (u256{1} << v)) == 0) {
+                continue;
+            }
+            temp_input[parent] = (u8)v;
+            run_target(params, temp_input_mut.as_const(), temp_limits_mut,
+                       time_info, stats, FuzzPhase::Backtracking);
+            temp_input[parent] = current_val;
+        }
+    }
+}
+
+FN_ATTR static void
+process_discovery_bitmap(fuzz::Params params, State const *state,
+                         u32 current_level, u256 discovery_bitmap,
+                         TimeInfo const *time_info, fuzz_::Stats *stats) {
+    for (u64 v = 0; v < MAX_KNOB_GROUPS_PER_LEVEL; v++) {
+        if ((discovery_bitmap & (u256{1} << v)) != 0) {
+            backtrack(params, state, current_level, (u8)v, time_info, stats);
+        }
+    }
+}
+
+FN_ATTR static u8 pick_random_value_(KnobGroup const *group, Xoshiro256 *rand) {
+    u8 values[MAX_KNOB_GROUPS_PER_LEVEL];
+    u64 n_values = 0;
+    for (u64 v = 0; v < MAX_KNOB_GROUPS_PER_LEVEL; v++) {
+        if ((group->values_bitset & (u256{1} << v)) != 0) {
+            values[n_values] = (u8)v;
+            n_values = add_unsafe_u64(n_values, 1);
+        }
+    }
+    assert(n_values > 0);
+    return values[rand_mulshift_mod_u64(rand->next(), n_values)];
+}
+
+FN_ATTR static void cleanup_level(State *state, u32 level) {
+    u64 const offset =
+        state->knob_groups.level_alloc_offsets.read_unsafe(level);
+    assert(offset > 0);
+    assert(AllocResizeStatus::Ok == state->alloc.resize(nullptr, offset));
+    state->knob_groups.by_level.write_unsafe(
+        level, SliceMut<KnobGroup>::init_dangling());
+    state->knob_groups.level_alloc_offsets.write_unsafe(level, 0);
+    state->current_knob_group.write_unsafe(level, 0);
+}
+
+FN_ATTR static void start_fresh_pass(State *state, Xoshiro256 *rand) {
+    rand->fill(state->fuzz_input);
+    state->fuzz_input_limits.memset(0);
+    state->current_knob_group.memset(0);
+    state->current_level = 0;
+}
+
+FN_ATTR static void advance_parent_or_restart(State *state, i32 level,
+                                              Xoshiro256 *rand) {
+    while (level >= 0) {
+        u32 const l = (u32)level;
+        SliceMut<KnobGroup> const groups =
+            state->knob_groups.by_level.read_unsafe(l);
+        assert(groups.len() > 0);
+        u32 const current = state->current_knob_group.read_unsafe(l);
+        u32 const next = add_unsafe_u32(current, 1);
+        if (next < (u32)groups.len()) {
+            state->current_knob_group.write_unsafe(l, (u8)next);
+            KnobGroup const group = groups.read_unsafe(next);
+            state->fuzz_input.write_unsafe(l, pick_random_value_(&group, rand));
+            state->current_level = l + 1;
+            return;
+        }
+        cleanup_level(state, l);
+        if (l == 0) {
+            start_fresh_pass(state, rand);
+            return;
+        }
+        level = (i32)sub_unsafe_u32(l, 1);
     }
 }
 
@@ -641,7 +983,6 @@ FN_ATTR static void on_exit(Env const env, State const *state,
     fuzz_::StateSnapshot const snapshot = {
         .fuzz_input = state->fuzz_input.as_const(),
         .current_knob_group = state->current_knob_group.as_const(),
-        .current_knob_val = state->current_knob_val.as_const(),
         .current_level = state->current_level,
         .groups_by_level = state->knob_groups.by_level.as_const(),
     };
@@ -665,7 +1006,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
                           Xoshiro256::init_from_sys(&err_bt, &rand),
                       &err_bt);
-    State state = load_state(&err_bt, env);
+    State state = load_state(&err_bt, env, &rand);
 
     // Fixed state is already allocated; use the allocator temporarily for
     // crashing inputs, then roll it back before knob group allocations begin.
@@ -691,38 +1032,51 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     fuzz_::Stats stats;
     __builtin_memset(&stats, 0, sizeof(stats));
 
-    Timer lap_timer = Timer::init(state.timer.info());
+    TimeInfo const time_info = state.timer.info();
 
     // Reset the timer since the budget only applies to new fuzz runs.
     state.timer.lap();
-    // Main loop
-    while (state.timer.elapsed() < env.time_limit_nanos) {
-        __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 
-        fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const(),
-                                               state.fuzz_input_limits, false);
-        lap_timer.lap();
-        params.make_input(params.usr_ctx, &input);
-        stats.make_input_ms = saturating_add_u64(stats.make_input_ms,
-                                                 lap_timer.lap() / 1'000'000);
+    while (true) {
+        if (state.timer.elapsed() >= env.time_limit_nanos) {
+            break;
+        }
 
-        __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
-        params.target(params.usr_ctx);
-        __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
+        u32 const level = state.current_level;
+        assert(level < MAX_KNOB_LEVELS);
+        assert(state.knob_groups.by_level.read_unsafe(level).len() == 0);
 
-        stats.target_ms =
-            saturating_add_u64(stats.target_ms, lap_timer.lap() / 1'000'000);
+        GroupingResult const grouping =
+            group_level(params, &state, level, &time_info, &stats);
 
-        assert(input.n_read_() > 0);
+        if (!grouping.reachable) [[unlikely]] {
+            if (level == 0) {
+                panic();
+            }
+            advance_parent_or_restart(&state, (i32)level - 1, &rand);
+            continue;
+        }
 
-        stats.max_knob_depth = max_u64(stats.max_knob_depth, input.n_read_());
+        process_discovery_bitmap(params, &state, level,
+                                 grouping.discovery_bitmap, &time_info, &stats);
 
-        u64 const mut_idx = rand_mulshift_mod_u64(rand.next(), input.n_read_());
-        u8 const mut_val = (u8)rand.next();
-
-        state.fuzz_input.write_unsafe(mut_idx, mut_val);
-
-        stats.num_iters = saturating_add_u64(stats.num_iters, 1);
+        if (level + 1 < MAX_KNOB_LEVELS) {
+            SliceMut<KnobGroup> const groups =
+                state.knob_groups.by_level.read_unsafe(level);
+            assert(groups.len() > 0);
+            state.current_knob_group.write_unsafe(level, 0);
+            KnobGroup const group = groups.read_unsafe(0);
+            state.fuzz_input.write_unsafe(level,
+                                          pick_random_value_(&group, &rand));
+            state.current_level = add_unsafe_u32(level, 1);
+        } else {
+            cleanup_level(&state, level);
+            if (level == 0) {
+                start_fresh_pass(&state, &rand);
+            } else {
+                advance_parent_or_restart(&state, (i32)level - 1, &rand);
+            }
+        }
     }
 
     on_exit(env, &state, &stats, &rand);

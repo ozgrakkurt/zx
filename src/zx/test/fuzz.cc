@@ -304,13 +304,13 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
 int main() {
     Backtrace err_bt = Backtrace::init();
 
-    // Input::next returns successive knob bytes within the given limit,
-    // records each limit, and tracks how many knobs were read.
+    // Input::next returns successive knob bytes reduced modulo the given
+    // limit, records each limit, and tracks how many knobs were read.
     u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)254};
     u8 limits_buf[4] = {};
     fuzz::Input knob_input = fuzz::Input::init_(
         Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)),
-        SliceMut<u8>::init_unsafe(limits_buf, sizeof(limits_buf)), false);
+        SliceMut<u8>::init_unsafe(limits_buf, sizeof(limits_buf)));
     u8 const knob_limits[4] = {(u8)11, (u8)201, (u8)1, (u8)255};
     for (u64 i = 0; i < 4; i++) {
         assert(knob_input.n_read_() == i);
@@ -319,20 +319,28 @@ int main() {
         assert(knob_input.limits_().read_unsafe(i) == knob_limits[i]);
     }
 
-    // Previously saved crash inputs may contain knob values above the current
-    // limit; they are clamped to 0 while still recording the limit and offset.
+    // Raw knob values above the limit are reduced modulo the limit, including
+    // saved crash inputs and arbitrary random knob bytes.
     u8 crash_knob_buf[2] = {(u8)200, (u8)255};
     u8 crash_limits_buf[2] = {};
     fuzz::Input crash_input = fuzz::Input::init_(
         Slice<u8>::init_unsafe(crash_knob_buf, sizeof(crash_knob_buf)),
-        SliceMut<u8>::init_unsafe(crash_limits_buf, sizeof(crash_limits_buf)),
-        true);
+        SliceMut<u8>::init_unsafe(crash_limits_buf, sizeof(crash_limits_buf)));
     assert(crash_input.next(10) == 0);
     assert(crash_input.n_read_() == 1);
     assert(crash_input.limits_().read_unsafe(0) == 10);
     assert(crash_input.next(255) == 0);
     assert(crash_input.n_read_() == 2);
     assert(crash_input.limits_().read_unsafe(1) == 255);
+
+    u8 modulo_knob_buf[2] = {(u8)25, (u8)7};
+    u8 modulo_limits_buf[2] = {};
+    fuzz::Input modulo_input = fuzz::Input::init_(
+        Slice<u8>::init_unsafe(modulo_knob_buf, sizeof(modulo_knob_buf)),
+        SliceMut<u8>::init_unsafe(modulo_limits_buf,
+                                  sizeof(modulo_limits_buf)));
+    assert(modulo_input.next(10) == 5);
+    assert(modulo_input.next(5) == 2);
 
     constexpr u64 INPUT_SIZE = fuzz_::FUZZ_INPUT_SIZE;
 
@@ -497,6 +505,13 @@ int main() {
         .max_knob_depth = u64{42},
         .make_input_ms = u64{7},
         .target_ms = u64{89},
+        .process_coverage_ms = u64{13},
+        .grouping_ms = u64{17},
+        .backtracking_ms = u64{19},
+        .exploration_ms = u64{23},
+        .grouping_iters = u64{3},
+        .backtracking_iters = u64{5},
+        .exploration_iters = u64{101},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{2'000'000'000});
 
@@ -505,7 +520,14 @@ int main() {
                                        "Total time (ms) = 2000\n"
                                        "Max knob depth = 42\n"
                                        "Make input time (ms) = 7\n"
-                                       "Target time (ms) = 89\n";
+                                       "Target time (ms) = 89\n"
+                                       "Process coverage time (ms) = 13\n"
+                                       "Grouping time (ms) = 17\n"
+                                       "Grouping iterations = 3\n"
+                                       "Backtracking time (ms) = 19\n"
+                                       "Backtracking iterations = 5\n"
+                                       "Exploration time (ms) = 23\n"
+                                       "Exploration iterations = 101\n";
     Slice<u8> const expected_stats = Slice<u8>::init_unsafe(
         (u8 const *)expected_stats_text, sizeof(expected_stats_text) - 1);
 
@@ -525,6 +547,13 @@ int main() {
         .max_knob_depth = u64{0},
         .make_input_ms = u64{0},
         .target_ms = u64{0},
+        .process_coverage_ms = u64{0},
+        .grouping_ms = u64{0},
+        .backtracking_ms = u64{0},
+        .exploration_ms = u64{0},
+        .grouping_iters = u64{0},
+        .backtracking_iters = u64{0},
+        .exploration_iters = u64{0},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0});
 
@@ -533,7 +562,14 @@ int main() {
                                             "Total time (ms) = 0\n"
                                             "Max knob depth = 0\n"
                                             "Make input time (ms) = 0\n"
-                                            "Target time (ms) = 0\n";
+                                            "Target time (ms) = 0\n"
+                                            "Process coverage time (ms) = 0\n"
+                                            "Grouping time (ms) = 0\n"
+                                            "Grouping iterations = 0\n"
+                                            "Backtracking time (ms) = 0\n"
+                                            "Backtracking iterations = 0\n"
+                                            "Exploration time (ms) = 0\n"
+                                            "Exploration iterations = 0\n";
     Slice<u8> const expected_zero_stats =
         Slice<u8>::init_unsafe((u8 const *)expected_zero_stats_text,
                                sizeof(expected_zero_stats_text) - 1);
@@ -577,11 +613,8 @@ int main() {
         fuzz_::STATE_CHECKSUM_SIZE;
 
     u8 current_group_buf[fuzz_::MAX_KNOB_LEVELS] = {};
-    u8 current_val_buf[fuzz_::MAX_KNOB_LEVELS] = {};
     current_group_buf[0] = 1;
     current_group_buf[2] = 0;
-    current_val_buf[0] = 5;
-    current_val_buf[2] = 3;
 
     fuzz_::KnobGroup group_data_0[2] = {
         {.hash = u64{0x1111111111111111}, .values_bitset = u256{0b11}},
@@ -602,8 +635,6 @@ int main() {
         .fuzz_input = input,
         .current_knob_group = Slice<u8>::init_unsafe(current_group_buf,
                                                      sizeof(current_group_buf)),
-        .current_knob_val =
-            Slice<u8>::init_unsafe(current_val_buf, sizeof(current_val_buf)),
         .current_level = u32{2},
         .groups_by_level = Slice<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
             group_levels, fuzz_::MAX_KNOB_LEVELS),
@@ -624,11 +655,6 @@ int main() {
                fuzz_::MAX_KNOB_LEVELS)
                .memcmp_unsafe(Slice<u8>::init_unsafe(
                    current_group_buf, sizeof(current_group_buf))) == 0);
-    assert(Slice<u8>::init_unsafe(
-               &serialized_buf[fuzz_::STATE_OFF_CURRENT_KNOB_VAL],
-               fuzz_::MAX_KNOB_LEVELS)
-               .memcmp_unsafe(Slice<u8>::init_unsafe(
-                   current_val_buf, sizeof(current_val_buf))) == 0);
 
     SliceMut<fuzz_::KnobGroup> deserialized_levels[fuzz_::MAX_KNOB_LEVELS];
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
@@ -637,7 +663,6 @@ int main() {
     fuzz_::DeserializedState deserialized = {
         .fuzz_input = Slice<u8>::init_dangling(),
         .current_knob_group = Slice<u8>::init_dangling(),
-        .current_knob_val = Slice<u8>::init_dangling(),
         .current_level = 0,
     };
     assert_with_trace(fuzz_::DeserializeStateStatus::Ok ==
@@ -653,8 +678,6 @@ int main() {
     assert(deserialized.fuzz_input.memcmp_unsafe(input) == 0);
     assert(deserialized.current_knob_group.memcmp_unsafe(Slice<u8>::init_unsafe(
                current_group_buf, sizeof(current_group_buf))) == 0);
-    assert(deserialized.current_knob_val.memcmp_unsafe(Slice<u8>::init_unsafe(
-               current_val_buf, sizeof(current_val_buf))) == 0);
     assert(deserialized.current_level == u32{2});
     assert(deserialized_levels[0].len() == 2);
     assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
@@ -681,7 +704,6 @@ int main() {
     fuzz_::StateSnapshot const short_snapshot = {
         .fuzz_input = short_input,
         .current_knob_group = snapshot.current_knob_group,
-        .current_knob_val = snapshot.current_knob_val,
         .current_level = snapshot.current_level,
         .groups_by_level = snapshot.groups_by_level,
     };
@@ -728,7 +750,6 @@ int main() {
     fuzz_::DeserializedState loaded_file = {
         .fuzz_input = Slice<u8>::init_dangling(),
         .current_knob_group = Slice<u8>::init_dangling(),
-        .current_knob_val = Slice<u8>::init_dangling(),
         .current_level = 0,
     };
     assert(fuzz_::LoadStateStatus::NotFound ==
@@ -750,8 +771,6 @@ int main() {
     assert(loaded_file.fuzz_input.memcmp_unsafe(input) == 0);
     assert(loaded_file.current_knob_group.memcmp_unsafe(Slice<u8>::init_unsafe(
                current_group_buf, sizeof(current_group_buf))) == 0);
-    assert(loaded_file.current_knob_val.memcmp_unsafe(Slice<u8>::init_unsafe(
-               current_val_buf, sizeof(current_val_buf))) == 0);
     assert(loaded_file.current_level == u32{2});
     assert(deserialized_levels[0].len() == 2);
     assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
@@ -825,7 +844,6 @@ int main() {
     fuzz_::StateSnapshot const overlap_snapshot = {
         .fuzz_input = Slice<u8>::init_unsafe(overlap_buf, INPUT_SIZE),
         .current_knob_group = snapshot.current_knob_group,
-        .current_knob_val = snapshot.current_knob_val,
         .current_level = snapshot.current_level,
         .groups_by_level = snapshot.groups_by_level,
     };
@@ -843,7 +861,6 @@ int main() {
         .fuzz_input =
             Slice<u8>::init_unsafe(&shifted_overlap_buf[8], INPUT_SIZE),
         .current_knob_group = snapshot.current_knob_group,
-        .current_knob_val = snapshot.current_knob_val,
         .current_level = snapshot.current_level,
         .groups_by_level = snapshot.groups_by_level,
     };
@@ -902,8 +919,9 @@ int main() {
                               &loaded_file),
                       &err_bt);
     assert(loaded_file.fuzz_input.len() == INPUT_SIZE);
-    for (u64 i = 0; i < INPUT_SIZE; i++) {
-        assert(loaded_file.fuzz_input.read_unsafe(i) == (u8)0);
+    assert(loaded_file.current_knob_group.len() == fuzz_::MAX_KNOB_LEVELS);
+    for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
+        assert(loaded_file.current_knob_group.read_unsafe(i) == (u8)0);
     }
     assert(loaded_file.current_level == 0);
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {

@@ -24,18 +24,15 @@ struct Input {
     Slice<u8> m_knobs;
     SliceMut<u8> m_limits;
     u64 m_offset;
-    bool m_is_crash_input;
 
     // Should only be used by the fuzz engine
-    static inline Input init_(Slice<u8> knobs, SliceMut<u8> limits,
-                              bool is_crash_input) {
+    static inline Input init_(Slice<u8> knobs, SliceMut<u8> limits) {
         assert(knobs.len() == limits.len());
 
         return Input{
             .m_knobs = knobs,
             .m_limits = limits,
             .m_offset = 0,
-            .m_is_crash_input = is_crash_input,
         };
     }
 
@@ -59,29 +56,10 @@ struct Input {
 
         this->m_offset = add_unsafe_u64(offset, 1);
 
-        if (out >= limit) {
-            if (this->m_is_crash_input) {
-                // We do this to not crash when re-running previously
-                // crashing inputs.
-                //
-                // Specifically, we want to handle a case where we have some
-                // value >= limit here because the code for the fuzz target
-                // changed which cause the limit to be lower than what it was
-                // before when this saved crash input happened.
-                //
-                // This will just run the fuzz target and exit because the
-                // target is expected to always accept 0 knob values. If the
-                // target crashes anyway, then we coincidentally found a bug in
-                // the fuzz target.
-                return 0;
-            } else {
-                // This should never happen. It indicates a bug in the fuzz
-                // engine.
-                panic();
-            }
-        }
-
-        return out;
+        // Raw knob bytes are reduced modulo the limit. This also handles saved
+        // crash inputs whose knob values may exceed a lower limit after target
+        // code changes, and the grouping values which may be any random byte.
+        return mod_unsafe_u8(out, limit);
     }
 };
 
@@ -135,15 +113,14 @@ static_assert(sizeof(KnobGroup) == sizeof(u64) + sizeof(u256));
 static_assert(sizeof(KnobGroup) == 40);
 static_assert(alignof(KnobGroup) == 8);
 
-constexpr u64 KNOB_GROUP_SCRATCH_BUDGET =
-    MAX_KNOB_GROUPS_PER_LEVEL * sizeof(KnobGroup) + u64{64};
+// Scratch space holds the per-level List<KnobGroup> (255 groups) and the
+// temporary hash table used to deduplicate them.
+constexpr u64 KNOB_GROUP_SCRATCH_BUDGET = u64{32} << 10;
 
 constexpr u64 STATE_OFF_FUZZ_INPUT = 0;
 constexpr u64 STATE_OFF_CURRENT_KNOB_GROUP = FUZZ_INPUT_SIZE;
-constexpr u64 STATE_OFF_CURRENT_KNOB_VAL =
-    STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
 constexpr u64 STATE_OFF_CURRENT_LEVEL =
-    STATE_OFF_CURRENT_KNOB_VAL + MAX_KNOB_LEVELS;
+    STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
 constexpr u64 STATE_OFF_GROUP_COUNTS = STATE_OFF_CURRENT_LEVEL + sizeof(u64);
 constexpr u64 STATE_HEADER_SIZE = STATE_OFF_GROUP_COUNTS + MAX_KNOB_LEVELS;
 constexpr u64 STATE_CHECKSUM_SIZE = sizeof(u64);
@@ -158,7 +135,6 @@ inline u64 state_serialized_size(u64 total_groups) {
 struct StateSnapshot {
     Slice<u8> fuzz_input;
     Slice<u8> current_knob_group;
-    Slice<u8> current_knob_val;
     u32 current_level;
     Slice<SliceMut<KnobGroup>> groups_by_level;
 };
@@ -166,7 +142,6 @@ struct StateSnapshot {
 struct DeserializedState {
     Slice<u8> fuzz_input;
     Slice<u8> current_knob_group;
-    Slice<u8> current_knob_val;
     u32 current_level;
 };
 
@@ -192,7 +167,6 @@ validate_state_snapshot_(Backtrace *_Nullable err_bt, StateSnapshot state,
                          u64 *total_groups_out) {
     if (state.fuzz_input.len() != FUZZ_INPUT_SIZE ||
         state.current_knob_group.len() != MAX_KNOB_LEVELS ||
-        state.current_knob_val.len() != MAX_KNOB_LEVELS ||
         state.groups_by_level.len() != MAX_KNOB_LEVELS) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidInputSize;
@@ -218,8 +192,6 @@ inline void write_state_header_(StateSnapshot state, SliceMut<u8> out) {
         .memcpy_from_unsafe(state.fuzz_input);
     out.slice_unsafe(STATE_OFF_CURRENT_KNOB_GROUP, MAX_KNOB_LEVELS)
         .memcpy_from_unsafe(state.current_knob_group);
-    out.slice_unsafe(STATE_OFF_CURRENT_KNOB_VAL, MAX_KNOB_LEVELS)
-        .memcpy_from_unsafe(state.current_knob_val);
     out.write_unaligned_unsafe<u64>(STATE_OFF_CURRENT_LEVEL,
                                     u64{state.current_level});
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
@@ -245,8 +217,7 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
     }
 
     if (out.as_const().is_overlapping(state.fuzz_input) ||
-        out.as_const().is_overlapping(state.current_knob_group) ||
-        out.as_const().is_overlapping(state.current_knob_val)) [[unlikely]] {
+        out.as_const().is_overlapping(state.current_knob_group)) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InputOutputOverlap;
     }
@@ -349,8 +320,6 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
         data.as_const().slice_unsafe(STATE_OFF_FUZZ_INPUT, FUZZ_INPUT_SIZE);
     out->current_knob_group = data.as_const().slice_unsafe(
         STATE_OFF_CURRENT_KNOB_GROUP, MAX_KNOB_LEVELS);
-    out->current_knob_val = data.as_const().slice_unsafe(
-        STATE_OFF_CURRENT_KNOB_VAL, MAX_KNOB_LEVELS);
     out->current_level = (u32)level;
 
     u64 offset = STATE_HEADER_SIZE;
@@ -588,6 +557,13 @@ struct Stats {
     u64 max_knob_depth;
     u64 make_input_ms;
     u64 target_ms;
+    u64 process_coverage_ms;
+    u64 grouping_ms;
+    u64 backtracking_ms;
+    u64 exploration_ms;
+    u64 grouping_iters;
+    u64 backtracking_iters;
+    u64 exploration_iters;
 };
 
 inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
@@ -655,6 +631,35 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
 
     stats_fmt.push_cstr_unsafe("Target time (ms) = ", &stats_overflow);
     stats_fmt.push_u64(stats->target_ms, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Process coverage time (ms) = ",
+                               &stats_overflow);
+    stats_fmt.push_u64(stats->process_coverage_ms, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Grouping time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->grouping_ms, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Grouping iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->grouping_iters, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Backtracking time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->backtracking_ms, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Backtracking iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->backtracking_iters, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Exploration time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->exploration_ms, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Exploration iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->exploration_iters, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
     assert(!stats_overflow);
 
