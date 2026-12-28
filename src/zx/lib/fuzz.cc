@@ -44,15 +44,17 @@
 // update global coverage but are not processed recursively.
 //
 // When level 0 is exhausted, a fresh pass starts with a newly randomized input.
-// The time budget is checked before starting to group a new level. All state
-// transitions are arranged so that persisted state is always ready to resume
-// by grouping current_level.
+// The time budget is checked before grouping a level and before every
+// backtracking run. If it expires during backtracking, the current discovery
+// bit is abandoned and cleared before exiting, and the remaining bitmap is
+// persisted so resuming does not recompute the level or repeat abandoned work.
 
 module zx;
 
 using namespace zx;
 using fuzz_::KNOB_GROUP_SCRATCH_BUDGET;
 using fuzz_::KnobGroup;
+using fuzz_::LevelPhase;
 using fuzz_::MAX_KNOB_GROUPS_PER_LEVEL;
 using fuzz_::MAX_KNOB_LEVELS;
 
@@ -455,9 +457,14 @@ struct State {
     SliceMut<u8> fuzz_input;
     // Current group index within each level's group range, in [0, 254].
     SliceMut<u8> current_knob_group;
-    // Current level index, in [0, MAX_KNOB_LEVELS]. On resume, grouping starts
-    // at this level.
+    // Current level index, in [0, MAX_KNOB_LEVELS]. Depending on level_phase
+    // this is either the next level to group or the grouped level whose
+    // discovery bitmap is still being processed.
     u32 current_level;
+    // Pending discovery values whose backtracking has not been abandoned yet.
+    // Only non-zero while level_phase is Backtracking.
+    u256 discovery_bitmap;
+    LevelPhase level_phase;
     KnobGroups knob_groups;
     // Runtime state
     // Limits for each knob read by the most recent make_input call. Filled by
@@ -612,15 +619,21 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .current_knob_group = Slice<u8>::init_dangling(),
         .current_level = 0,
         .global_hit_counters = Slice<u32>::init_dangling(),
+        .discovery_bitmap = 0,
+        .level_phase = fuzz_::LevelPhase::Grouping,
     };
     fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
         err_bt, &alloc, state_path, knob_group_levels, &deserialized);
     u32 current_level = 0;
+    u256 discovery_bitmap = 0;
+    fuzz_::LevelPhase level_phase = fuzz_::LevelPhase::Grouping;
     switch (load_status) {
     case fuzz_::LoadStateStatus::Ok: {
         fuzz_input.memcpy_from_unsafe(deserialized.fuzz_input);
         current_knob_group.memcpy_from_unsafe(deserialized.current_knob_group);
         current_level = deserialized.current_level;
+        discovery_bitmap = deserialized.discovery_bitmap;
+        level_phase = deserialized.level_phase;
         u64 const n_global =
             min_u64(deserialized.global_hit_counters.len(), (u64)NUM_GUARDS);
         if (n_global > 0) {
@@ -664,6 +677,8 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .fuzz_input = fuzz_input,
         .current_knob_group = current_knob_group,
         .current_level = current_level,
+        .discovery_bitmap = discovery_bitmap,
+        .level_phase = level_phase,
         .knob_groups =
             KnobGroups{
                 .by_level = knob_group_levels,
@@ -926,11 +941,17 @@ FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
     };
 }
 
-FN_ATTR static void backtrack(fuzz::Params params, State const *state,
-                              u32 current_level, u8 discovered_val,
-                              TimeInfo const *time_info, fuzz_::Stats *stats) {
+enum class [[nodiscard]] BacktrackStatus : u8_c {
+    Completed = 0,
+    TimedOut,
+};
+
+FN_ATTR static BacktrackStatus
+backtrack(fuzz::Params params, State const *state, u32 current_level,
+          u8 discovered_val, u64 time_limit_nanos, TimeInfo const *time_info,
+          fuzz_::Stats *stats) {
     if (current_level == 0) {
-        return;
+        return BacktrackStatus::Completed;
     }
 
     u8 temp_input[fuzz_::FUZZ_INPUT_SIZE];
@@ -963,23 +984,50 @@ FN_ATTR static void backtrack(fuzz::Params params, State const *state,
             if ((group.values_bitset & (u256{1} << v)) == 0) {
                 continue;
             }
+            if (state->timer.elapsed() >= time_limit_nanos) [[unlikely]] {
+                return BacktrackStatus::TimedOut;
+            }
             temp_input[parent] = (u8)v;
             run_target(params, temp_input_mut.as_const(), temp_limits_mut,
                        time_info, stats, FuzzPhase::Backtracking);
             temp_input[parent] = current_val;
         }
     }
+    return BacktrackStatus::Completed;
 }
 
-FN_ATTR static void
-process_discovery_bitmap(fuzz::Params params, State const *state,
-                         u32 current_level, u256 discovery_bitmap,
-                         TimeInfo const *time_info, fuzz_::Stats *stats) {
+// Processes pending discovery bits. Returns true if the time budget expired
+// with work still pending, in which case the current bit has been abandoned and
+// cleared so the saved state resumes with the next pending bit.
+FN_ATTR static bool process_discovery_bitmap(fuzz::Params params, State *state,
+                                             u32 current_level,
+                                             u64 time_limit_nanos,
+                                             TimeInfo const *time_info,
+                                             fuzz_::Stats *stats) {
     for (u64 v = 0; v < MAX_KNOB_GROUPS_PER_LEVEL; v++) {
-        if ((discovery_bitmap & (u256{1} << v)) != 0) {
-            backtrack(params, state, current_level, (u8)v, time_info, stats);
+        u256 const bit = u256{1} << v;
+        if ((state->discovery_bitmap & bit) == 0) {
+            continue;
+        }
+        if (state->timer.elapsed() >= time_limit_nanos) [[unlikely]] {
+            return true;
+        }
+        BacktrackStatus const status =
+            backtrack(params, state, current_level, (u8)v, time_limit_nanos,
+                      time_info, stats);
+        // Dropping the remainder of a timed-out bit is intentional: keeping a
+        // partial backtrack cursor would need more persisted state, and these
+        // sibling probes are only a heuristic. Clearing the bit guarantees
+        // forward progress across time-budget exits.
+        state->discovery_bitmap &= ~bit;
+        if (state->discovery_bitmap != 0) {
+            if (status != BacktrackStatus::Completed ||
+                state->timer.elapsed() >= time_limit_nanos) [[unlikely]] {
+                return true;
+            }
         }
     }
+    return false;
 }
 
 FN_ATTR static u8 pick_random_value_(KnobGroup const *group, Xoshiro256 *rand) {
@@ -1011,6 +1059,8 @@ FN_ATTR static void start_fresh_pass(State *state, Xoshiro256 *rand) {
     state->fuzz_input_limits.memset(0);
     state->current_knob_group.memset(0);
     state->current_level = 0;
+    state->discovery_bitmap = 0;
+    state->level_phase = LevelPhase::Grouping;
 }
 
 FN_ATTR static void advance_parent_or_restart(State *state, i32 level,
@@ -1058,6 +1108,8 @@ FN_ATTR static void on_exit(Env const env, State const *state,
         .groups_by_level = state->knob_groups.by_level.as_const(),
         .global_hit_counters =
             Slice<u32>::init_unsafe(GLOBAL_HIT_COUNTERS, (u64)NUM_GUARDS),
+        .discovery_bitmap = state->discovery_bitmap,
+        .level_phase = state->level_phase,
     };
     assert_with_trace(
         fuzz_::StoreStateStatus::Ok ==
@@ -1112,21 +1164,37 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         u32 const level = state.current_level;
         assert(level < MAX_KNOB_LEVELS);
-        assert(state.knob_groups.by_level.read_unsafe(level).len() == 0);
 
-        GroupingResult const grouping =
-            group_level(params, &state, level, &time_info, &stats);
+        if (state.level_phase == fuzz_::LevelPhase::Grouping) {
+            assert(state.discovery_bitmap == 0);
+            assert(state.knob_groups.by_level.read_unsafe(level).len() == 0);
 
-        if (!grouping.reachable) [[unlikely]] {
-            if (level == 0) {
-                panic();
+            GroupingResult const grouping =
+                group_level(params, &state, level, &time_info, &stats);
+
+            if (!grouping.reachable) [[unlikely]] {
+                if (level == 0) {
+                    panic();
+                }
+                advance_parent_or_restart(&state, (i32)level - 1, &rand);
+                continue;
             }
-            advance_parent_or_restart(&state, (i32)level - 1, &rand);
-            continue;
+
+            state.discovery_bitmap = grouping.discovery_bitmap;
+            state.level_phase = fuzz_::LevelPhase::Backtracking;
+        } else {
+            assert(state.level_phase == fuzz_::LevelPhase::Backtracking);
+            assert(state.knob_groups.by_level.read_unsafe(level).len() > 0);
         }
 
-        process_discovery_bitmap(params, &state, level,
-                                 grouping.discovery_bitmap, &time_info, &stats);
+        bool const time_exceeded = process_discovery_bitmap(
+            params, &state, level, env.time_limit_nanos, &time_info, &stats);
+        if (time_exceeded) [[unlikely]] {
+            break;
+        }
+
+        assert(state.discovery_bitmap == 0);
+        state.level_phase = fuzz_::LevelPhase::Grouping;
 
         if (level + 1 < MAX_KNOB_LEVELS) {
             SliceMut<KnobGroup> const groups =

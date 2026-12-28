@@ -123,12 +123,22 @@ constexpr u64 STATE_OFF_CURRENT_LEVEL =
     STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
 constexpr u64 STATE_OFF_GLOBAL_HIT_COUNTERS_LEN =
     STATE_OFF_CURRENT_LEVEL + sizeof(u64);
-constexpr u64 STATE_OFF_GROUP_COUNTS =
+constexpr u64 STATE_OFF_DISCOVERY_BITMAP =
     STATE_OFF_GLOBAL_HIT_COUNTERS_LEN + sizeof(u64);
+constexpr u64 STATE_OFF_LEVEL_PHASE = STATE_OFF_DISCOVERY_BITMAP + sizeof(u256);
+constexpr u64 STATE_OFF_GROUP_COUNTS = STATE_OFF_LEVEL_PHASE + sizeof(u64);
 constexpr u64 STATE_HEADER_SIZE = STATE_OFF_GROUP_COUNTS + MAX_KNOB_LEVELS;
 constexpr u64 STATE_CHECKSUM_SIZE = sizeof(u64);
 
 static_assert(STATE_HEADER_SIZE % alignof(KnobGroup) == 0);
+
+// Whether groups for current_level have already been computed. While
+// backtracking the persisted state also carries the pending discovery bitmap
+// so a time-budget exit can resume without recomputing the level.
+enum class LevelPhase : u8_c {
+    Grouping = 0,
+    Backtracking = 1,
+};
 
 inline u64 state_global_counters_padded_size_(u64 count) {
     u64 const bytes = count * sizeof(u32);
@@ -147,6 +157,8 @@ struct StateSnapshot {
     u32 current_level;
     Slice<SliceMut<KnobGroup>> groups_by_level;
     Slice<u32> global_hit_counters;
+    u256 discovery_bitmap = 0;
+    LevelPhase level_phase = LevelPhase::Grouping;
 };
 
 struct DeserializedState {
@@ -154,6 +166,8 @@ struct DeserializedState {
     Slice<u8> current_knob_group;
     u32 current_level;
     Slice<u32> global_hit_counters;
+    u256 discovery_bitmap = 0;
+    LevelPhase level_phase = LevelPhase::Grouping;
 };
 
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
@@ -190,7 +204,9 @@ validate_state_snapshot_(Backtrace *_Nullable err_bt, StateSnapshot state,
     if (state.fuzz_input.len() != FUZZ_INPUT_SIZE ||
         state.current_knob_group.len() != MAX_KNOB_LEVELS ||
         state.groups_by_level.len() != MAX_KNOB_LEVELS ||
-        state.global_hit_counters.len() == 0) [[unlikely]] {
+        state.global_hit_counters.len() == 0 ||
+        (state.level_phase != LevelPhase::Grouping &&
+         state.level_phase != LevelPhase::Backtracking)) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidInputSize;
     }
@@ -219,6 +235,10 @@ inline void write_state_header_(StateSnapshot state, SliceMut<u8> out) {
                                     u64{state.current_level});
     out.write_unaligned_unsafe<u64>(STATE_OFF_GLOBAL_HIT_COUNTERS_LEN,
                                     state.global_hit_counters.len());
+    out.write_unaligned_unsafe<u256>(STATE_OFF_DISCOVERY_BITMAP,
+                                     state.discovery_bitmap);
+    out.write_unaligned_unsafe<u64>(STATE_OFF_LEVEL_PHASE,
+                                    (u64)state.level_phase);
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         u8 const count = (u8)state.groups_by_level.read_unsafe(i).len();
         out.write_unsafe(STATE_OFF_GROUP_COUNTS + i, count);
@@ -342,6 +362,13 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
         return DeserializeStateStatus::InvalidData;
     }
 
+    u64 const level_phase =
+        data.read_unaligned_unsafe<u64>(STATE_OFF_LEVEL_PHASE);
+    if (level_phase > (u64)LevelPhase::Backtracking) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidData;
+    }
+
     u64 total_groups = 0;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         u64 const count = data.read_unsafe(STATE_OFF_GROUP_COUNTS + i);
@@ -375,6 +402,9 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
         data.as_const()
             .slice_unsafe(STATE_HEADER_SIZE, global_counter_count * sizeof(u32))
             .cast_unsafe<u32>();
+    out->discovery_bitmap =
+        data.read_unaligned_unsafe<u256>(STATE_OFF_DISCOVERY_BITMAP);
+    out->level_phase = (LevelPhase)level_phase;
 
     u64 offset = STATE_HEADER_SIZE + global_padded;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
