@@ -121,15 +121,24 @@ constexpr u64 STATE_OFF_FUZZ_INPUT = 0;
 constexpr u64 STATE_OFF_CURRENT_KNOB_GROUP = FUZZ_INPUT_SIZE;
 constexpr u64 STATE_OFF_CURRENT_LEVEL =
     STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
-constexpr u64 STATE_OFF_GROUP_COUNTS = STATE_OFF_CURRENT_LEVEL + sizeof(u64);
+constexpr u64 STATE_OFF_GLOBAL_HIT_COUNTERS_LEN =
+    STATE_OFF_CURRENT_LEVEL + sizeof(u64);
+constexpr u64 STATE_OFF_GROUP_COUNTS =
+    STATE_OFF_GLOBAL_HIT_COUNTERS_LEN + sizeof(u64);
 constexpr u64 STATE_HEADER_SIZE = STATE_OFF_GROUP_COUNTS + MAX_KNOB_LEVELS;
 constexpr u64 STATE_CHECKSUM_SIZE = sizeof(u64);
 
 static_assert(STATE_HEADER_SIZE % alignof(KnobGroup) == 0);
 
-inline u64 state_serialized_size(u64 total_groups) {
-    return STATE_HEADER_SIZE + total_groups * sizeof(KnobGroup) +
-           STATE_CHECKSUM_SIZE;
+inline u64 state_global_counters_padded_size_(u64 count) {
+    u64 const bytes = count * sizeof(u32);
+    return (bytes + u64{7}) & ~u64{7};
+}
+
+inline u64 state_serialized_size(u64 total_groups, u64 global_counter_count) {
+    return STATE_HEADER_SIZE +
+           state_global_counters_padded_size_(global_counter_count) +
+           total_groups * sizeof(KnobGroup) + STATE_CHECKSUM_SIZE;
 }
 
 struct StateSnapshot {
@@ -137,12 +146,14 @@ struct StateSnapshot {
     Slice<u8> current_knob_group;
     u32 current_level;
     Slice<SliceMut<KnobGroup>> groups_by_level;
+    Slice<u32> global_hit_counters;
 };
 
 struct DeserializedState {
     Slice<u8> fuzz_input;
     Slice<u8> current_knob_group;
     u32 current_level;
+    Slice<u32> global_hit_counters;
 };
 
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
@@ -162,12 +173,24 @@ inline u64 state_checksum_append_(u64 hash, Slice<u8> bytes) {
     return hash;
 }
 
+inline u64 state_checksum_append_global_counters_(u64 hash,
+                                                   Slice<u32> counters) {
+    for (u64 i = 0; i < counters.len(); i += 2) {
+        u64 const lo = (u64)counters.read_unsafe(i);
+        u64 const hi =
+            (i + 1 < counters.len()) ? (u64)counters.read_unsafe(i + 1) : 0;
+        hash = murmur2_64::hash_u64_with_seed(lo | (hi << 32), hash);
+    }
+    return hash;
+}
+
 inline SerializeStateStatus
 validate_state_snapshot_(Backtrace *_Nullable err_bt, StateSnapshot state,
                          u64 *total_groups_out) {
     if (state.fuzz_input.len() != FUZZ_INPUT_SIZE ||
         state.current_knob_group.len() != MAX_KNOB_LEVELS ||
-        state.groups_by_level.len() != MAX_KNOB_LEVELS) [[unlikely]] {
+        state.groups_by_level.len() != MAX_KNOB_LEVELS ||
+        state.global_hit_counters.len() == 0) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidInputSize;
     }
@@ -194,6 +217,8 @@ inline void write_state_header_(StateSnapshot state, SliceMut<u8> out) {
         .memcpy_from_unsafe(state.current_knob_group);
     out.write_unaligned_unsafe<u64>(STATE_OFF_CURRENT_LEVEL,
                                     u64{state.current_level});
+    out.write_unaligned_unsafe<u64>(STATE_OFF_GLOBAL_HIT_COUNTERS_LEN,
+                                    state.global_hit_counters.len());
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         u8 const count = (u8)state.groups_by_level.read_unsafe(i).len();
         out.write_unsafe(STATE_OFF_GROUP_COUNTS + i, count);
@@ -210,14 +235,17 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return validate_status;
     }
 
-    u64 const expected_size = state_serialized_size(total_groups);
+    u64 const expected_size = state_serialized_size(
+        total_groups, state.global_hit_counters.len());
     if (out.len() != expected_size) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidOutputSize;
     }
 
     if (out.as_const().is_overlapping(state.fuzz_input) ||
-        out.as_const().is_overlapping(state.current_knob_group)) [[unlikely]] {
+        out.as_const().is_overlapping(state.current_knob_group) ||
+        out.as_const().is_overlapping(
+            state.global_hit_counters.cast_unsafe<u8>())) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InputOutputOverlap;
     }
@@ -236,7 +264,19 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
 
     write_state_header_(state, out.slice_unsafe(0, STATE_HEADER_SIZE));
 
-    u64 offset = STATE_HEADER_SIZE;
+    u64 const global_bytes =
+        state.global_hit_counters.len() * sizeof(u32);
+    u64 const global_padded =
+        state_global_counters_padded_size_(state.global_hit_counters.len());
+    out.slice_unsafe(STATE_HEADER_SIZE, global_bytes)
+        .memcpy_from_unsafe(state.global_hit_counters.cast_unsafe<u8>());
+    if (global_padded > global_bytes) {
+        out.slice_unsafe(STATE_HEADER_SIZE + global_bytes,
+                         global_padded - global_bytes)
+            .memset(0);
+    }
+
+    u64 offset = STATE_HEADER_SIZE + global_padded;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         SliceMut<KnobGroup> const groups = state.groups_by_level.read_unsafe(i);
         if (groups.len() == 0) {
@@ -295,13 +335,24 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
         return DeserializeStateStatus::InvalidData;
     }
 
+    u64 const global_counter_count =
+        data.read_unaligned_unsafe<u64>(STATE_OFF_GLOBAL_HIT_COUNTERS_LEN);
+    if (global_counter_count == 0 ||
+        global_counter_count > data.len() / sizeof(u32)) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidData;
+    }
+
     u64 total_groups = 0;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         u64 const count = data.read_unsafe(STATE_OFF_GROUP_COUNTS + i);
         total_groups = add_unsafe_u64(total_groups, count);
     }
 
-    u64 const expected_size = state_serialized_size(total_groups);
+    u64 const global_padded =
+        state_global_counters_padded_size_(global_counter_count);
+    u64 const expected_size =
+        state_serialized_size(total_groups, global_counter_count);
     if (data.len() != expected_size) [[unlikely]] {
         Backtrace::collect(err_bt);
         return DeserializeStateStatus::InvalidSize;
@@ -321,8 +372,13 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
     out->current_knob_group = data.as_const().slice_unsafe(
         STATE_OFF_CURRENT_KNOB_GROUP, MAX_KNOB_LEVELS);
     out->current_level = (u32)level;
+    out->global_hit_counters =
+        data.as_const()
+            .slice_unsafe(STATE_HEADER_SIZE,
+                          global_counter_count * sizeof(u32))
+            .cast_unsafe<u32>();
 
-    u64 offset = STATE_HEADER_SIZE;
+    u64 offset = STATE_HEADER_SIZE + global_padded;
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         u64 const count = data.read_unsafe(STATE_OFF_GROUP_COUNTS + i);
         if (count == 0) {
@@ -460,6 +516,27 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
         return store_state_cleanup_(err_bt, fd, temp_path);
     }
 
+    Slice<u8> const global_bytes =
+        state.global_hit_counters.cast_unsafe<u8>();
+    checksum =
+        state_checksum_append_global_counters_(checksum,
+                                               state.global_hit_counters);
+    if (io::write_all(err_bt, fd, global_bytes) != io::WriteAllStatus::Ok)
+        [[unlikely]] {
+        return store_state_cleanup_(err_bt, fd, temp_path);
+    }
+    u64 const global_padded =
+        state_global_counters_padded_size_(state.global_hit_counters.len());
+    if (global_padded > global_bytes.len()) {
+        u8 pad_bytes[8] = {};
+        Slice<u8> const pad = Slice<u8>::init_unsafe(
+            pad_bytes, global_padded - global_bytes.len());
+        if (io::write_all(err_bt, fd, pad) != io::WriteAllStatus::Ok)
+            [[unlikely]] {
+            return store_state_cleanup_(err_bt, fd, temp_path);
+        }
+    }
+
     for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
         SliceMut<KnobGroup> const groups = state.groups_by_level.read_unsafe(i);
         if (groups.len() == 0) {
@@ -555,12 +632,12 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
 struct Stats {
     u64 num_iters;
     u64 max_knob_depth;
-    u64 make_input_ms;
-    u64 target_ms;
-    u64 process_coverage_ms;
-    u64 grouping_ms;
-    u64 backtracking_ms;
-    u64 exploration_ms;
+    u64 make_input_ns;
+    u64 target_ns;
+    u64 process_coverage_ns;
+    u64 grouping_ns;
+    u64 backtracking_ns;
+    u64 exploration_ns;
     u64 grouping_iters;
     u64 backtracking_iters;
     u64 exploration_iters;
@@ -626,20 +703,21 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Make input time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->make_input_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->make_input_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Target time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->target_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->target_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Process coverage time (ms) = ",
                                &stats_overflow);
-    stats_fmt.push_u64(stats->process_coverage_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->process_coverage_ns / 1'000'000,
+                       &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Grouping time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->grouping_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->grouping_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Grouping iterations = ", &stats_overflow);
@@ -647,7 +725,7 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Backtracking time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->backtracking_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->backtracking_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Backtracking iterations = ", &stats_overflow);
@@ -655,7 +733,7 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Exploration time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->exploration_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->exploration_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Exploration iterations = ", &stats_overflow);

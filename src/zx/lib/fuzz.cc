@@ -69,8 +69,9 @@ using fuzz_::MAX_KNOB_LEVELS;
 // target or something else. So we panic if we find that this is the case.
 static bool TIMEOUT_HEARTBEAT = false;
 
-// FUZZ_INPUT = nullptr means the input won't be saved by the panic_handler
-// (save_crashing_input_) in case of a panic.
+// FUZZ_INPUT is non-null only while user callbacks (make_input/target) are
+// running. A panic outside those callbacks is an engine failure, so
+// save_crashing_input_ ignores it.
 static u8 const *_Nullable FUZZ_INPUT = nullptr;
 
 // Expected to be != nullptr when a fuzz binary is running. Corresponds to the
@@ -560,6 +561,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .fuzz_input = Slice<u8>::init_dangling(),
         .current_knob_group = Slice<u8>::init_dangling(),
         .current_level = 0,
+        .global_hit_counters = Slice<u32>::init_dangling(),
     };
     fuzz_::LoadStateStatus const load_status = fuzz_::load_state(
         err_bt, &alloc, state_path, knob_group_levels, &deserialized);
@@ -569,6 +571,13 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         fuzz_input.memcpy_from_unsafe(deserialized.fuzz_input);
         current_knob_group.memcpy_from_unsafe(deserialized.current_knob_group);
         current_level = deserialized.current_level;
+        u64 const n_global = min_u64(deserialized.global_hit_counters.len(),
+                                     (u64)NUM_GUARDS);
+        if (n_global > 0) {
+            global_hit_counters.slice_unsafe(0, n_global)
+                .memcpy_from_unsafe(
+                    deserialized.global_hit_counters.slice_unsafe(0, n_global));
+        }
 
         u64 const alloc_base = (u64)alloc.m_mem.ptr();
         u64 const file_offset =
@@ -632,8 +641,19 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz_::FUZZ_INPUT_SIZE);
         fuzz::Input input = fuzz::Input::init_(input_bytes, dummy_limits);
+        compiler_barrier();
+        __atomic_store_n(&FUZZ_INPUT, input_bytes.ptr(), __ATOMIC_RELEASE);
+        compiler_barrier();
         params.make_input(params.usr_ctx, &input);
+        compiler_barrier();
+        __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+        compiler_barrier();
+        __atomic_store_n(&FUZZ_INPUT, input_bytes.ptr(), __ATOMIC_RELEASE);
+        compiler_barrier();
         params.target(params.usr_ctx);
+        compiler_barrier();
+        __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+        compiler_barrier();
     }
 }
 
@@ -657,54 +677,57 @@ FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
 
     __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 
-    u8 const *const prev_fuzz_input =
-        __atomic_load_n(&FUZZ_INPUT, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&FUZZ_INPUT, fuzz_input.ptr(), __ATOMIC_RELEASE);
-
     Timer lap_timer = Timer::init(*time_info);
     fuzz::Input input = fuzz::Input::init_(fuzz_input, limits);
 
     compiler_barrier();
+    __atomic_store_n(&FUZZ_INPUT, fuzz_input.ptr(), __ATOMIC_RELEASE);
+    compiler_barrier();
     params.make_input(params.usr_ctx, &input);
+    compiler_barrier();
+    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
+    compiler_barrier();
     u64 const make_input_ns = lap_timer.lap();
-    stats->make_input_ms =
-        saturating_add_u64(stats->make_input_ms, make_input_ns / 1'000'000);
+    stats->make_input_ns =
+        saturating_add_u64(stats->make_input_ns, make_input_ns);
 
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
     compiler_barrier();
+    __atomic_store_n(&FUZZ_INPUT, fuzz_input.ptr(), __ATOMIC_RELEASE);
+    compiler_barrier();
     params.target(params.usr_ctx);
+    compiler_barrier();
+    __atomic_store_n(&FUZZ_INPUT, nullptr, __ATOMIC_RELEASE);
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
     compiler_barrier();
     u64 const target_ns = lap_timer.lap();
-    stats->target_ms =
-        saturating_add_u64(stats->target_ms, target_ns / 1'000'000);
+    stats->target_ns = saturating_add_u64(stats->target_ns, target_ns);
 
     CoverageResult const coverage = process_coverage();
     u64 const coverage_ns = lap_timer.lap();
-    stats->process_coverage_ms =
-        saturating_add_u64(stats->process_coverage_ms, coverage_ns / 1'000'000);
+    stats->process_coverage_ns =
+        saturating_add_u64(stats->process_coverage_ns, coverage_ns);
 
-    u64 const total_ms =
-        add_unsafe_u64(add_unsafe_u64(make_input_ns, target_ns), coverage_ns) /
-        1'000'000;
+    u64 const total_ns =
+        add_unsafe_u64(add_unsafe_u64(make_input_ns, target_ns), coverage_ns);
     switch (phase) {
     case FuzzPhase::Exploration: {
-        stats->exploration_ms =
-            saturating_add_u64(stats->exploration_ms, total_ms);
+        stats->exploration_ns =
+            saturating_add_u64(stats->exploration_ns, total_ns);
         stats->exploration_iters =
             saturating_add_u64(stats->exploration_iters, 1);
         break;
     }
     case FuzzPhase::Grouping: {
-        stats->grouping_ms = saturating_add_u64(stats->grouping_ms, total_ms);
+        stats->grouping_ns = saturating_add_u64(stats->grouping_ns, total_ns);
         stats->grouping_iters = saturating_add_u64(stats->grouping_iters, 1);
         break;
     }
     case FuzzPhase::Backtracking: {
-        stats->backtracking_ms =
-            saturating_add_u64(stats->backtracking_ms, total_ms);
+        stats->backtracking_ns =
+            saturating_add_u64(stats->backtracking_ns, total_ns);
         stats->backtracking_iters =
             saturating_add_u64(stats->backtracking_iters, 1);
         break;
@@ -717,8 +740,6 @@ FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
     u64 const n_read = input.n_read_();
     stats->num_iters = saturating_add_u64(stats->num_iters, 1);
     stats->max_knob_depth = max_u64(stats->max_knob_depth, n_read);
-
-    __atomic_store_n(&FUZZ_INPUT, prev_fuzz_input, __ATOMIC_RELEASE);
 
     return RunResult{
         .coverage = coverage,
@@ -985,6 +1006,8 @@ FN_ATTR static void on_exit(Env const env, State const *state,
         .current_knob_group = state->current_knob_group.as_const(),
         .current_level = state->current_level,
         .groups_by_level = state->knob_groups.by_level.as_const(),
+        .global_hit_counters =
+            Slice<u32>::init_unsafe(GLOBAL_HIT_COUNTERS, (u64)NUM_GUARDS),
     };
     assert_with_trace(
         fuzz_::StoreStateStatus::Ok ==
@@ -1022,12 +1045,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                       &err_bt);
     state.fuzz_input_limits.memset(0);
 
-    // Set this so the panic_handler can save crashing input past this point.
-    // We don't set it before since any potential crashing isn't related to this
-    // input before this point.
     assert(state.fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
-    __atomic_store_n(&FUZZ_INPUT, state.fuzz_input.as_const().ptr(),
-                     __ATOMIC_RELEASE);
 
     fuzz_::Stats stats;
     __builtin_memset(&stats, 0, sizeof(stats));
