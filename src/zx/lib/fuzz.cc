@@ -195,9 +195,59 @@ struct CoverageResult {
 FN_ATTR static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
+    static constexpr u32_c C31 = 31;
+    static constexpr u32_c C1 = 1;
+
     bool discovery = false;
     u64 hash = 0;
-    for (u64 i = 1; i < NUM_GUARDS; i++) {
+
+    u64 i = 1;
+    for (; i + 16 <= (u64)NUM_GUARDS; i += 16) {
+        u32_c hit_mask_c = 0;
+        __asm__ volatile("vmovdqu32 (%[hit]), %%zmm0\n\t"
+                         "vptestmd %%zmm0, %%zmm0, %%k1\n\t"
+                         "kmovd %%k1, %[hit_mask]\n\t"
+                         : [hit_mask] "=r"(hit_mask_c)
+                         : [hit] "r"(&HIT_COUNTERS[i])
+                         : "zmm0", "k1", "memory");
+        if (hit_mask_c == 0) {
+            continue;
+        }
+        u32 mask = (u32)hit_mask_c;
+
+        u32_c discovery_mask_c = 0;
+        __asm__ volatile(
+            "vmovdqu32 (%[hit]), %%zmm0\n\t"
+            "vpxord %%zmm6, %%zmm6, %%zmm6\n\t"
+            "vptestmd %%zmm0, %%zmm0, %%k1\n\t"
+            "vplzcntd %%zmm0, %%zmm1\n\t"
+            "vpbroadcastd %[c31], %%zmm2\n\t"
+            "vpsubd %%zmm1, %%zmm2, %%zmm1\n\t"
+            "vpbroadcastd %[c1], %%zmm2\n\t"
+            "vpsllvd %%zmm1, %%zmm2, %%zmm3 %{%%k1%}%{z%}\n\t"
+            "vmovdqu32 (%[glob]), %%zmm4\n\t"
+            "vpandd %%zmm4, %%zmm3, %%zmm5\n\t"
+            "vptestmd %%zmm5, %%zmm5, %%k2\n\t"
+            "vpord %%zmm4, %%zmm3, %%zmm4\n\t"
+            "vmovdqu32 %%zmm4, (%[glob])\n\t"
+            "vmovdqu32 %%zmm6, (%[hit])\n\t"
+            "kmovd %%k2, %[discovery_mask]\n\t"
+            : [discovery_mask] "=r"(discovery_mask_c)
+            : [hit] "r"(&HIT_COUNTERS[i]), [glob] "r"(&GLOBAL_HIT_COUNTERS[i]),
+              [c31] "m"(C31), [c1] "m"(C1)
+            : "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "k1",
+              "k2", "memory");
+
+        discovery |= (discovery_mask_c != 0);
+        while (mask != 0) {
+            u32 const pos = ctz_u32(mask);
+            mask &= mask - 1;
+            u64 const idx = i + pos;
+            hash = murmur2_64::hash_u64_with_seed(idx, hash);
+        }
+    }
+
+    for (; i < (u64)NUM_GUARDS; i++) {
         u32 const count = HIT_COUNTERS[i];
 
         if (count == 0) {
@@ -571,8 +621,8 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         fuzz_input.memcpy_from_unsafe(deserialized.fuzz_input);
         current_knob_group.memcpy_from_unsafe(deserialized.current_knob_group);
         current_level = deserialized.current_level;
-        u64 const n_global = min_u64(deserialized.global_hit_counters.len(),
-                                     (u64)NUM_GUARDS);
+        u64 const n_global =
+            min_u64(deserialized.global_hit_counters.len(), (u64)NUM_GUARDS);
         if (n_global > 0) {
             global_hit_counters.slice_unsafe(0, n_global)
                 .memcpy_from_unsafe(

@@ -174,7 +174,7 @@ inline u64 state_checksum_append_(u64 hash, Slice<u8> bytes) {
 }
 
 inline u64 state_checksum_append_global_counters_(u64 hash,
-                                                   Slice<u32> counters) {
+                                                  Slice<u32> counters) {
     for (u64 i = 0; i < counters.len(); i += 2) {
         u64 const lo = (u64)counters.read_unsafe(i);
         u64 const hi =
@@ -235,8 +235,8 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return validate_status;
     }
 
-    u64 const expected_size = state_serialized_size(
-        total_groups, state.global_hit_counters.len());
+    u64 const expected_size =
+        state_serialized_size(total_groups, state.global_hit_counters.len());
     if (out.len() != expected_size) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidOutputSize;
@@ -264,8 +264,7 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
 
     write_state_header_(state, out.slice_unsafe(0, STATE_HEADER_SIZE));
 
-    u64 const global_bytes =
-        state.global_hit_counters.len() * sizeof(u32);
+    u64 const global_bytes = state.global_hit_counters.len() * sizeof(u32);
     u64 const global_padded =
         state_global_counters_padded_size_(state.global_hit_counters.len());
     out.slice_unsafe(STATE_HEADER_SIZE, global_bytes)
@@ -374,8 +373,7 @@ deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
     out->current_level = (u32)level;
     out->global_hit_counters =
         data.as_const()
-            .slice_unsafe(STATE_HEADER_SIZE,
-                          global_counter_count * sizeof(u32))
+            .slice_unsafe(STATE_HEADER_SIZE, global_counter_count * sizeof(u32))
             .cast_unsafe<u32>();
 
     u64 offset = STATE_HEADER_SIZE + global_padded;
@@ -516,11 +514,9 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
         return store_state_cleanup_(err_bt, fd, temp_path);
     }
 
-    Slice<u8> const global_bytes =
-        state.global_hit_counters.cast_unsafe<u8>();
-    checksum =
-        state_checksum_append_global_counters_(checksum,
-                                               state.global_hit_counters);
+    Slice<u8> const global_bytes = state.global_hit_counters.cast_unsafe<u8>();
+    checksum = state_checksum_append_global_counters_(
+        checksum, state.global_hit_counters);
     if (io::write_all(err_bt, fd, global_bytes) != io::WriteAllStatus::Ok)
         [[unlikely]] {
         return store_state_cleanup_(err_bt, fd, temp_path);
@@ -712,8 +708,7 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
 
     stats_fmt.push_cstr_unsafe("Process coverage time (ms) = ",
                                &stats_overflow);
-    stats_fmt.push_u64(stats->process_coverage_ns / 1'000'000,
-                       &stats_overflow);
+    stats_fmt.push_u64(stats->process_coverage_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Grouping time (ms) = ", &stats_overflow);

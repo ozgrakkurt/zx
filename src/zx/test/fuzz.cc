@@ -620,9 +620,8 @@ int main() {
         0x22222222__wbu,
         0x33333333__wbu,
     };
-    Slice<u32> const global_counters =
-        Slice<u32>::init_unsafe(global_counters_buf,
-                                SERIALIZED_GLOBAL_COUNTER_COUNT);
+    Slice<u32> const global_counters = Slice<u32>::init_unsafe(
+        global_counters_buf, SERIALIZED_GLOBAL_COUNTER_COUNT);
 
     u8 current_group_buf[fuzz_::MAX_KNOB_LEVELS] = {};
     current_group_buf[0] = 1;
@@ -669,10 +668,8 @@ int main() {
                .memcmp_unsafe(Slice<u8>::init_unsafe(
                    current_group_buf, sizeof(current_group_buf))) == 0);
     assert(Slice<u8>::init_unsafe(&serialized_buf[fuzz_::STATE_HEADER_SIZE],
-                                  SERIALIZED_GLOBAL_COUNTER_COUNT *
-                                      sizeof(u32))
-               .memcmp_unsafe(
-                   global_counters.cast_unsafe<u8>()) == 0);
+                                  SERIALIZED_GLOBAL_COUNTER_COUNT * sizeof(u32))
+               .memcmp_unsafe(global_counters.cast_unsafe<u8>()) == 0);
 
     SliceMut<fuzz_::KnobGroup> deserialized_levels[fuzz_::MAX_KNOB_LEVELS];
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
@@ -950,11 +947,10 @@ int main() {
     u64 const engine_global_n = loaded_file.global_hit_counters.len();
     assert(engine_global_n > 0);
     u64 const engine_global_bytes = engine_global_n * sizeof(u32);
-    u64 const engine_global_padded =
-        ((engine_global_bytes + 7) / 8) * 8;
-    assert(engine_state_contents.len() ==
-           fuzz_::STATE_HEADER_SIZE + engine_global_padded +
-               fuzz_::STATE_CHECKSUM_SIZE);
+    u64 const engine_global_padded = ((engine_global_bytes + 7) / 8) * 8;
+    assert(engine_state_contents.len() == fuzz_::STATE_HEADER_SIZE +
+                                              engine_global_padded +
+                                              fuzz_::STATE_CHECKSUM_SIZE);
     assert(loaded_file.fuzz_input.len() == INPUT_SIZE);
     assert(loaded_file.current_knob_group.len() == fuzz_::MAX_KNOB_LEVELS);
     for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
@@ -975,10 +971,10 @@ int main() {
     // nonzero global hit counters, and verify a second run preserves it,
     // even with a trailing slash in ZX_FUZZ_PATH.
     SliceMut<u32> engine_global_counters;
-    assert_with_trace(AllocStatus::Ok ==
-                          alloc.alloc<u32>(&err_bt, engine_global_n,
-                                           &engine_global_counters),
-                      &err_bt);
+    assert_with_trace(
+        AllocStatus::Ok ==
+            alloc.alloc<u32>(&err_bt, engine_global_n, &engine_global_counters),
+        &err_bt);
     for (u64 i = 0; i < engine_global_n; i++) {
         engine_global_counters.write_unsafe(i, (u32)(i + 1));
     }
@@ -998,16 +994,14 @@ int main() {
         .groups_by_level = snapshot.groups_by_level,
         .global_hit_counters = engine_global_counters.as_const(),
     };
-    assert_with_trace(
-        fuzz_::SerializeStateStatus::Ok ==
-            fuzz_::serialize_state(&err_bt, engine_snapshot,
-                                   engine_serialized_buf),
-        &err_bt);
-    assert_with_trace(
-        io::WriteFileStatus::Ok ==
-            io::write_file(&err_bt, engine_state_path,
-                           engine_serialized_buf.as_const()),
-        &err_bt);
+    assert_with_trace(fuzz_::SerializeStateStatus::Ok ==
+                          fuzz_::serialize_state(&err_bt, engine_snapshot,
+                                                 engine_serialized_buf),
+                      &err_bt);
+    assert_with_trace(io::WriteFileStatus::Ok ==
+                          io::write_file(&err_bt, engine_state_path,
+                                         engine_serialized_buf.as_const()),
+                      &err_bt);
     run_fuzz_entry_child(engine_dir, true, 0);
 
     u8 engine_state_name_after[16];
