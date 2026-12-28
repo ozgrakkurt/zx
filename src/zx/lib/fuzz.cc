@@ -123,7 +123,9 @@ void fuzz::save_crashing_input_() {
 //
 // We have to use globals to communicate with sanitizer coverage trace
 // callbacks.
-FN_ATTR static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
+FN_ATTR [[maybe_unused]] static void compiler_barrier() {
+    __asm__ volatile("" ::: "memory");
+}
 
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
@@ -180,7 +182,7 @@ struct CoverageResult {
 // Updates coverage state and reaps the results from it.
 //
 // Intended to be called after every fuzz target run.
-FN_ATTR static CoverageResult process_coverage() {
+FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
     bool discovery = false;
