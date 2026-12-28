@@ -691,12 +691,10 @@ struct RunResult {
     u64 n_read;
 };
 
-FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
-                                    SliceMut<u8> limits,
-                                    Timer const *global_timer,
-                                    u64 time_limit_nanos,
-                                    TimeInfo const *time_info,
-                                    fuzz_::Stats *stats, FuzzPhase phase) {
+FN_ATTR static RunResult
+run_target(fuzz::Params params, Slice<u8> fuzz_input, SliceMut<u8> limits,
+           Timer const *global_timer, u64 time_limit_nanos,
+           TimeInfo const *time_info, fuzz_::Stats *stats, FuzzPhase phase) {
     assert(fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
     assert(limits.len() == fuzz_::FUZZ_INPUT_SIZE);
 
@@ -858,8 +856,7 @@ FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
     state->fuzz_input.write_unsafe(level, 0);
     RunResult first = run_target(
         params, state->fuzz_input.as_const(), state->fuzz_input_limits,
-        &state->timer, time_limit_nanos, time_info, stats,
-        FuzzPhase::Grouping);
+        &state->timer, time_limit_nanos, time_info, stats, FuzzPhase::Grouping);
     if (first.n_read <= (u64)level) [[unlikely]] {
         return GroupingResult{
             .reachable = false,
@@ -889,10 +886,10 @@ FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
 
     for (u32 v = 1; v < (u32)limit; v++) {
         state->fuzz_input.write_unsafe(level, (u8)v);
-        RunResult result = run_target(
-            params, state->fuzz_input.as_const(), state->fuzz_input_limits,
-            &state->timer, time_limit_nanos, time_info, stats,
-            FuzzPhase::Grouping);
+        RunResult result =
+            run_target(params, state->fuzz_input.as_const(),
+                       state->fuzz_input_limits, &state->timer,
+                       time_limit_nanos, time_info, stats, FuzzPhase::Grouping);
         add_group_for_run_(&groups, &table, v, &result, &discovery_bitmap);
     }
 
@@ -920,10 +917,11 @@ enum class [[nodiscard]] BacktrackStatus : u8_c {
     TimedOut,
 };
 
-FN_ATTR static BacktrackStatus
-backtrack(fuzz::Params params, State *state, u32 current_level,
-          u8 discovered_val, u64 time_limit_nanos, TimeInfo const *time_info,
-          fuzz_::Stats *stats) {
+FN_ATTR static BacktrackStatus backtrack(fuzz::Params params, State *state,
+                                         u32 current_level, u8 discovered_val,
+                                         u64 time_limit_nanos,
+                                         TimeInfo const *time_info,
+                                         fuzz_::Stats *stats) {
     if (current_level == 0) {
         return BacktrackStatus::Completed;
     }
@@ -962,10 +960,10 @@ backtrack(fuzz::Params params, State *state, u32 current_level,
                 return BacktrackStatus::TimedOut;
             }
             temp_input[parent] = (u8)v;
-            RunResult const result = run_target(
-                params, temp_input_mut.as_const(), temp_limits_mut,
-                &state->timer, time_limit_nanos, time_info, stats,
-                FuzzPhase::Backtracking);
+            RunResult const result =
+                run_target(params, temp_input_mut.as_const(), temp_limits_mut,
+                           &state->timer, time_limit_nanos, time_info, stats,
+                           FuzzPhase::Backtracking);
             if (result.coverage.discovery) {
                 group.backtrack_discovery_values |= (u256{1} << v);
                 parent_groups.write_unsafe(group_idx, group);
