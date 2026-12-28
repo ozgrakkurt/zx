@@ -735,6 +735,8 @@ struct RunResult {
 
 FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
                                     SliceMut<u8> limits,
+                                    Timer const *global_timer,
+                                    u64 time_limit_nanos,
                                     TimeInfo const *time_info,
                                     fuzz_::Stats *stats, FuzzPhase phase) {
     assert(fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
@@ -767,6 +769,17 @@ FN_ATTR static RunResult run_target(fuzz::Params params, Slice<u8> fuzz_input,
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
     compiler_barrier();
+
+    u64 const elapsed_ns = global_timer->elapsed();
+    if (elapsed_ns > time_limit_nanos &&
+        sub_unsafe_u64(elapsed_ns, time_limit_nanos) > time_limit_nanos)
+        [[unlikely]] {
+        io::eprint_lossy(
+            "Fuzz target overshot the time limit by too much time. "
+            "It should be designed so it runs faster.\n");
+        panic();
+    }
+
     u64 const target_ns = lap_timer.lap();
     stats->target_ns = saturating_add_u64(stats->target_ns, target_ns);
 
@@ -877,16 +890,18 @@ FN_ATTR static void add_group_for_run_(List<KnobGroup> *groups,
 }
 
 FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
-                                          u32 level, TimeInfo const *time_info,
+                                          u32 level, u64 time_limit_nanos,
+                                          TimeInfo const *time_info,
                                           fuzz_::Stats *stats) {
     assert(level < MAX_KNOB_LEVELS);
     assert(state->knob_groups.by_level.read_unsafe(level).len() == 0);
 
     // Run value 0 first to discover the limit for this level.
     state->fuzz_input.write_unsafe(level, 0);
-    RunResult first = run_target(params, state->fuzz_input.as_const(),
-                                 state->fuzz_input_limits, time_info, stats,
-                                 FuzzPhase::Grouping);
+    RunResult first = run_target(
+        params, state->fuzz_input.as_const(), state->fuzz_input_limits,
+        &state->timer, time_limit_nanos, time_info, stats,
+        FuzzPhase::Grouping);
     if (first.n_read <= (u64)level) [[unlikely]] {
         return GroupingResult{
             .reachable = false,
@@ -916,9 +931,10 @@ FN_ATTR static GroupingResult group_level(fuzz::Params params, State *state,
 
     for (u32 v = 1; v < (u32)limit; v++) {
         state->fuzz_input.write_unsafe(level, (u8)v);
-        RunResult result = run_target(params, state->fuzz_input.as_const(),
-                                      state->fuzz_input_limits, time_info,
-                                      stats, FuzzPhase::Grouping);
+        RunResult result = run_target(
+            params, state->fuzz_input.as_const(), state->fuzz_input_limits,
+            &state->timer, time_limit_nanos, time_info, stats,
+            FuzzPhase::Grouping);
         add_group_for_run_(&groups, &table, v, &result, &discovery_bitmap);
     }
 
@@ -989,7 +1005,8 @@ backtrack(fuzz::Params params, State const *state, u32 current_level,
             }
             temp_input[parent] = (u8)v;
             run_target(params, temp_input_mut.as_const(), temp_limits_mut,
-                       time_info, stats, FuzzPhase::Backtracking);
+                       &state->timer, time_limit_nanos, time_info, stats,
+                       FuzzPhase::Backtracking);
             temp_input[parent] = current_val;
         }
     }
@@ -1170,7 +1187,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             assert(state.knob_groups.by_level.read_unsafe(level).len() == 0);
 
             GroupingResult const grouping =
-                group_level(params, &state, level, &time_info, &stats);
+                group_level(params, &state, level, env.time_limit_nanos,
+                            &time_info, &stats);
 
             if (!grouping.reachable) [[unlikely]] {
                 if (level == 0) {
