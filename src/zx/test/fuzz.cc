@@ -325,8 +325,7 @@ int main() {
     u8 crash_limits_buf[2] = {};
     fuzz::Input crash_input = fuzz::Input::init_(
         Slice<u8>::init_unsafe(crash_knob_buf, sizeof(crash_knob_buf)),
-        SliceMut<u8>::init_unsafe(crash_limits_buf,
-                                  sizeof(crash_limits_buf)),
+        SliceMut<u8>::init_unsafe(crash_limits_buf, sizeof(crash_limits_buf)),
         true);
     assert(crash_input.next(10) == 0);
     assert(crash_input.n_read_() == 1);
@@ -571,67 +570,148 @@ int main() {
     assert(file_hash == short_hash);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
-    u8 serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    constexpr u64 SERIALIZED_GROUP_COUNT = 3;
+    constexpr u64 SERIALIZED_SIZE =
+        fuzz_::STATE_HEADER_SIZE +
+        SERIALIZED_GROUP_COUNT * sizeof(fuzz_::KnobGroup) +
+        fuzz_::STATE_CHECKSUM_SIZE;
+
+    u8 current_group_buf[fuzz_::MAX_KNOB_LEVELS] = {};
+    u8 current_val_buf[fuzz_::MAX_KNOB_LEVELS] = {};
+    current_group_buf[0] = 1;
+    current_group_buf[2] = 0;
+    current_val_buf[0] = 5;
+    current_val_buf[2] = 3;
+
+    fuzz_::KnobGroup group_data_0[2] = {
+        {.hash = u64{0x1111111111111111}, .values_bitset = u256{0b11}},
+        {.hash = u64{0x2222222222222222}, .values_bitset = u256{0b100}},
+    };
+    fuzz_::KnobGroup group_data_2[1] = {
+        {.hash = u64{0x3333333333333333}, .values_bitset = u256{0b10000}},
+    };
+
+    SliceMut<fuzz_::KnobGroup> group_levels[fuzz_::MAX_KNOB_LEVELS];
+    for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
+        group_levels[i] = SliceMut<fuzz_::KnobGroup>::init_dangling();
+    }
+    group_levels[0] = SliceMut<fuzz_::KnobGroup>::init_unsafe(group_data_0, 2);
+    group_levels[2] = SliceMut<fuzz_::KnobGroup>::init_unsafe(group_data_2, 1);
+
+    fuzz_::StateSnapshot const snapshot = {
+        .fuzz_input = input,
+        .current_knob_group = Slice<u8>::init_unsafe(current_group_buf,
+                                                     sizeof(current_group_buf)),
+        .current_knob_val =
+            Slice<u8>::init_unsafe(current_val_buf, sizeof(current_val_buf)),
+        .current_level = u32{2},
+        .groups_by_level = Slice<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+            group_levels, fuzz_::MAX_KNOB_LEVELS),
+    };
+
+    alignas(fuzz_::KnobGroup) u8 serialized_buf[SERIALIZED_SIZE];
     __builtin_memset(serialized_buf, 0, sizeof(serialized_buf));
     assert_with_trace(
         fuzz_::SerializeStateStatus::Ok ==
-            fuzz_::serialize_state(&err_bt, input,
+            fuzz_::serialize_state(&err_bt, snapshot,
                                    SliceMut<u8>::init_unsafe(
                                        serialized_buf, sizeof(serialized_buf))),
         &err_bt);
     assert(Slice<u8>::init_unsafe(serialized_buf, INPUT_SIZE)
                .memcmp_unsafe(input) == 0);
-    u64 serialized_hash = 0;
-    __builtin_memcpy(&serialized_hash, &serialized_buf[INPUT_SIZE],
-                     sizeof(serialized_hash));
-    assert(serialized_hash == input_hash);
+    assert(Slice<u8>::init_unsafe(
+               &serialized_buf[fuzz_::STATE_OFF_CURRENT_KNOB_GROUP],
+               fuzz_::MAX_KNOB_LEVELS)
+               .memcmp_unsafe(Slice<u8>::init_unsafe(
+                   current_group_buf, sizeof(current_group_buf))) == 0);
+    assert(Slice<u8>::init_unsafe(
+               &serialized_buf[fuzz_::STATE_OFF_CURRENT_KNOB_VAL],
+               fuzz_::MAX_KNOB_LEVELS)
+               .memcmp_unsafe(Slice<u8>::init_unsafe(
+                   current_val_buf, sizeof(current_val_buf))) == 0);
 
-    Slice<u8> deserialized_input = Slice<u8>::init_dangling();
-    assert_with_trace(
-        fuzz_::DeserializeStateStatus::Ok ==
-            fuzz_::deserialize_state(
-                &err_bt,
-                Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
-                &deserialized_input),
-        &err_bt);
-    assert(deserialized_input.len() == INPUT_SIZE);
-    assert(deserialized_input.memcmp_unsafe(input) == 0);
+    SliceMut<fuzz_::KnobGroup> deserialized_levels[fuzz_::MAX_KNOB_LEVELS];
+    for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
+        deserialized_levels[i] = SliceMut<fuzz_::KnobGroup>::init_dangling();
+    }
+    fuzz_::DeserializedState deserialized = {
+        .fuzz_input = Slice<u8>::init_dangling(),
+        .current_knob_group = Slice<u8>::init_dangling(),
+        .current_knob_val = Slice<u8>::init_dangling(),
+        .current_level = 0,
+    };
+    assert_with_trace(fuzz_::DeserializeStateStatus::Ok ==
+                          fuzz_::deserialize_state(
+                              &err_bt,
+                              SliceMut<u8>::init_unsafe(serialized_buf,
+                                                        sizeof(serialized_buf)),
+                              SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                  deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                              &deserialized),
+                      &err_bt);
+    assert(deserialized.fuzz_input.len() == INPUT_SIZE);
+    assert(deserialized.fuzz_input.memcmp_unsafe(input) == 0);
+    assert(deserialized.current_knob_group.memcmp_unsafe(Slice<u8>::init_unsafe(
+               current_group_buf, sizeof(current_group_buf))) == 0);
+    assert(deserialized.current_knob_val.memcmp_unsafe(Slice<u8>::init_unsafe(
+               current_val_buf, sizeof(current_val_buf))) == 0);
+    assert(deserialized.current_level == u32{2});
+    assert(deserialized_levels[0].len() == 2);
+    assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
+               Slice<u8>::init_unsafe((u8 const *)group_data_0,
+                                      sizeof(group_data_0))) == 0);
+    assert(deserialized_levels[1].len() == 0);
+    assert(deserialized_levels[2].len() == 1);
+    assert(deserialized_levels[2].as_const().cast_unsafe<u8>().memcmp_unsafe(
+               Slice<u8>::init_unsafe((u8 const *)group_data_2,
+                                      sizeof(group_data_2))) == 0);
 
     u8 small_buf[16];
     assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
            fuzz_::serialize_state(
-               &err_bt, input,
+               &err_bt, snapshot,
                SliceMut<u8>::init_unsafe(small_buf, sizeof(small_buf))));
 
-    u8 large_buf[fuzz_::STATE_SERIALIZED_SIZE + 1];
+    u8 large_buf[SERIALIZED_SIZE + 1];
     assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
            fuzz_::serialize_state(
-               &err_bt, input,
+               &err_bt, snapshot,
                SliceMut<u8>::init_unsafe(large_buf, sizeof(large_buf))));
 
+    fuzz_::StateSnapshot const short_snapshot = {
+        .fuzz_input = short_input,
+        .current_knob_group = snapshot.current_knob_group,
+        .current_knob_val = snapshot.current_knob_val,
+        .current_level = snapshot.current_level,
+        .groups_by_level = snapshot.groups_by_level,
+    };
     assert(fuzz_::SerializeStateStatus::InvalidInputSize ==
-           fuzz_::serialize_state(&err_bt, short_input,
+           fuzz_::serialize_state(&err_bt, short_snapshot,
                                   SliceMut<u8>::init_unsafe(
                                       serialized_buf, sizeof(serialized_buf))));
 
-    u8 bad_serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    alignas(fuzz_::KnobGroup) u8 bad_serialized_buf[SERIALIZED_SIZE];
     __builtin_memcpy(bad_serialized_buf, serialized_buf,
                      sizeof(bad_serialized_buf));
 
     assert(fuzz_::DeserializeStateStatus::InvalidSize ==
            fuzz_::deserialize_state(
                &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf) - 1),
-               &deserialized_input));
+               SliceMut<u8>::init_unsafe(bad_serialized_buf,
+                                         sizeof(bad_serialized_buf) - 1),
+               SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                   deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+               &deserialized));
 
     bad_serialized_buf[0] ^= 0xff;
     assert(fuzz_::DeserializeStateStatus::BadChecksum ==
            fuzz_::deserialize_state(
                &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf)),
-               &deserialized_input));
+               SliceMut<u8>::init_unsafe(bad_serialized_buf,
+                                         sizeof(bad_serialized_buf)),
+               SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                   deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+               &deserialized));
 
     __builtin_memcpy(bad_serialized_buf, serialized_buf,
                      sizeof(bad_serialized_buf));
@@ -639,31 +719,53 @@ int main() {
     assert(fuzz_::DeserializeStateStatus::BadChecksum ==
            fuzz_::deserialize_state(
                &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf)),
-               &deserialized_input));
+               SliceMut<u8>::init_unsafe(bad_serialized_buf,
+                                         sizeof(bad_serialized_buf)),
+               SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                   deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+               &deserialized));
 
-    Slice<u8> loaded_file_input = Slice<u8>::init_dangling();
-    assert(
-        fuzz_::LoadStateStatus::NotFound ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+    fuzz_::DeserializedState loaded_file = {
+        .fuzz_input = Slice<u8>::init_dangling(),
+        .current_knob_group = Slice<u8>::init_dangling(),
+        .current_knob_val = Slice<u8>::init_dangling(),
+        .current_level = 0,
+    };
+    assert(fuzz_::LoadStateStatus::NotFound ==
+           fuzz_::load_state(&err_bt, &tmp_alloc, state_path,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             &loaded_file));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     assert(fuzz_::StoreStateStatus::Ok ==
-           fuzz_::store_state(&err_bt, &store_rand, state_path, input));
+           fuzz_::store_state(&err_bt, &store_rand, state_path, snapshot));
 
-    assert(fuzz_::LoadStateStatus::Ok == fuzz_::load_state(&err_bt, &tmp_alloc,
-                                                           state_path,
-                                                           &loaded_file_input));
-    assert(loaded_file_input.len() == INPUT_SIZE);
-    assert(loaded_file_input.memcmp_unsafe(input) == 0);
+    assert(fuzz_::LoadStateStatus::Ok ==
+           fuzz_::load_state(&err_bt, &tmp_alloc, state_path,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             &loaded_file));
+    assert(loaded_file.fuzz_input.len() == INPUT_SIZE);
+    assert(loaded_file.fuzz_input.memcmp_unsafe(input) == 0);
+    assert(loaded_file.current_knob_group.memcmp_unsafe(Slice<u8>::init_unsafe(
+               current_group_buf, sizeof(current_group_buf))) == 0);
+    assert(loaded_file.current_knob_val.memcmp_unsafe(Slice<u8>::init_unsafe(
+               current_val_buf, sizeof(current_val_buf))) == 0);
+    assert(loaded_file.current_level == u32{2});
+    assert(deserialized_levels[0].len() == 2);
+    assert(deserialized_levels[0].as_const().cast_unsafe<u8>().memcmp_unsafe(
+               Slice<u8>::init_unsafe((u8 const *)group_data_0,
+                                      sizeof(group_data_0))) == 0);
+    assert(deserialized_levels[2].len() == 1);
     assert(tmp_alloc.offset() > tmp_initial_offset);
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
 
-    assert(fuzz_::StoreStateStatus::SerializeFail ==
-           fuzz_::store_state(&err_bt, &store_rand, state_path, short_input));
+    assert(
+        fuzz_::StoreStateStatus::SerializeFail ==
+        fuzz_::store_state(&err_bt, &store_rand, state_path, short_snapshot));
 
     assert_with_trace(
         io::WriteFileStatus::Ok ==
@@ -671,19 +773,24 @@ int main() {
                            Slice<u8>::init_unsafe(bad_serialized_buf,
                                                   sizeof(bad_serialized_buf))),
         &err_bt);
-    assert(
-        fuzz_::LoadStateStatus::Corrupt ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+    assert(fuzz_::LoadStateStatus::Corrupt ==
+           fuzz_::load_state(&err_bt, &tmp_alloc, state_path,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             &loaded_file));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     // Null pointer arguments.
-    assert(fuzz_::DeserializeStateStatus::Nullptr ==
-           fuzz_::deserialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
-               nullptr));
+    assert(
+        fuzz_::DeserializeStateStatus::Nullptr ==
+        fuzz_::deserialize_state(
+            &err_bt,
+            SliceMut<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
+            SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+            nullptr));
     assert(fuzz_::StoreStateStatus::Nullptr ==
-           fuzz_::store_state(&err_bt, nullptr, state_path, input));
+           fuzz_::store_state(&err_bt, nullptr, state_path, snapshot));
 
     u64 null_hash = 0;
     assert(fuzz_::HashFileStatus::Nullptr ==
@@ -693,36 +800,57 @@ int main() {
     assert(null_hash == U64_MAX);
 
     assert(fuzz_::LoadStateStatus::Nullptr ==
-           fuzz_::load_state(&err_bt, nullptr, state_path, &loaded_file_input));
+           fuzz_::load_state(&err_bt, nullptr, state_path,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             &loaded_file));
     assert(fuzz_::LoadStateStatus::Nullptr ==
-           fuzz_::load_state(&err_bt, &tmp_alloc, state_path, nullptr));
+           fuzz_::load_state(&err_bt, &tmp_alloc, state_path,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             nullptr));
 
     // Reading a directory as state fails with ReadFail and restores alloc.
-    assert(
-        fuzz_::LoadStateStatus::ReadFail ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, base_dir, &loaded_file_input));
+    assert(fuzz_::LoadStateStatus::ReadFail ==
+           fuzz_::load_state(&err_bt, &tmp_alloc, base_dir,
+                             SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                 deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                             &loaded_file));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     // serialize_state rejects overlapping input/output without modifying the
     // output buffer.
-    u8 overlap_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    alignas(fuzz_::KnobGroup) u8 overlap_buf[SERIALIZED_SIZE];
     __builtin_memset(overlap_buf, 0x5a, sizeof(overlap_buf));
+    fuzz_::StateSnapshot const overlap_snapshot = {
+        .fuzz_input = Slice<u8>::init_unsafe(overlap_buf, INPUT_SIZE),
+        .current_knob_group = snapshot.current_knob_group,
+        .current_knob_val = snapshot.current_knob_val,
+        .current_level = snapshot.current_level,
+        .groups_by_level = snapshot.groups_by_level,
+    };
     assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
            fuzz_::serialize_state(
-               &err_bt, Slice<u8>::init_unsafe(overlap_buf, INPUT_SIZE),
+               &err_bt, overlap_snapshot,
                SliceMut<u8>::init_unsafe(overlap_buf, sizeof(overlap_buf))));
     for (u64 i = 0; i < sizeof(overlap_buf); i++) {
         assert(overlap_buf[i] == (u8)0x5a);
     }
 
-    u8 shifted_overlap_buf[fuzz_::STATE_SERIALIZED_SIZE + 8];
+    alignas(fuzz_::KnobGroup) u8 shifted_overlap_buf[SERIALIZED_SIZE + 8];
     __builtin_memset(shifted_overlap_buf, 0x5a, sizeof(shifted_overlap_buf));
+    fuzz_::StateSnapshot const shifted_overlap_snapshot = {
+        .fuzz_input =
+            Slice<u8>::init_unsafe(&shifted_overlap_buf[8], INPUT_SIZE),
+        .current_knob_group = snapshot.current_knob_group,
+        .current_knob_val = snapshot.current_knob_val,
+        .current_level = snapshot.current_level,
+        .groups_by_level = snapshot.groups_by_level,
+    };
     assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
-           fuzz_::serialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(&shifted_overlap_buf[8], INPUT_SIZE),
-               SliceMut<u8>::init_unsafe(shifted_overlap_buf,
-                                         fuzz_::STATE_SERIALIZED_SIZE)));
+           fuzz_::serialize_state(&err_bt, shifted_overlap_snapshot,
+                                  SliceMut<u8>::init_unsafe(shifted_overlap_buf,
+                                                            SERIALIZED_SIZE)));
     for (u64 i = 0; i < sizeof(shifted_overlap_buf); i++) {
         assert(shifted_overlap_buf[i] == (u8)0x5a);
     }
@@ -764,16 +892,22 @@ int main() {
                           io::read_file(&err_bt, engine_state_path, 16,
                                         &tmp_alloc, &engine_state_contents),
                       &err_bt);
-    assert(engine_state_contents.len() == fuzz_::STATE_SERIALIZED_SIZE);
-    Slice<u8> engine_state_input = Slice<u8>::init_dangling();
-    assert_with_trace(
-        fuzz_::DeserializeStateStatus::Ok ==
-            fuzz_::deserialize_state(&err_bt, engine_state_contents.as_const(),
-                                     &engine_state_input),
-        &err_bt);
-    assert(engine_state_input.len() == INPUT_SIZE);
+    assert(engine_state_contents.len() ==
+           fuzz_::STATE_HEADER_SIZE + fuzz_::STATE_CHECKSUM_SIZE);
+    assert_with_trace(fuzz_::DeserializeStateStatus::Ok ==
+                          fuzz_::deserialize_state(
+                              &err_bt, engine_state_contents,
+                              SliceMut<SliceMut<fuzz_::KnobGroup>>::init_unsafe(
+                                  deserialized_levels, fuzz_::MAX_KNOB_LEVELS),
+                              &loaded_file),
+                      &err_bt);
+    assert(loaded_file.fuzz_input.len() == INPUT_SIZE);
     for (u64 i = 0; i < INPUT_SIZE; i++) {
-        assert(engine_state_input.read_unsafe(i) == (u8)0);
+        assert(loaded_file.fuzz_input.read_unsafe(i) == (u8)0);
+    }
+    assert(loaded_file.current_level == 0);
+    for (u64 i = 0; i < fuzz_::MAX_KNOB_LEVELS; i++) {
+        assert(deserialized_levels[i].len() == 0);
     }
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),

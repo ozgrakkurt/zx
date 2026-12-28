@@ -5,6 +5,7 @@ import :slice;
 import :arith;
 import :assert;
 import :rapidhash_v3;
+import :murmur2_64;
 import :fmt;
 import :backtrace;
 import :sys;
@@ -110,8 +111,64 @@ void save_crashing_input_();
 namespace fuzz_ {
 
 constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
+constexpr u64 MAX_KNOB_LEVELS = FUZZ_INPUT_SIZE;
+constexpr u64 MAX_KNOB_GROUPS_PER_LEVEL = U8_MAX;
+constexpr u64 MAX_POSSIBLE_KNOB_GROUPS =
+    MAX_KNOB_LEVELS * MAX_KNOB_GROUPS_PER_LEVEL;
 
-constexpr u64 STATE_SERIALIZED_SIZE = FUZZ_INPUT_SIZE + sizeof(u64);
+static_assert(MAX_POSSIBLE_KNOB_GROUPS <= U32_MAX);
+
+struct KnobGroup {
+    // The coverage hash of this group as returned by process_coverage().
+    u64 hash;
+    // Bit i is set if knob value i is in this group. Since valid knob values
+    // are in [0, 255), bit 255 is always clear.
+    u256 values_bitset;
+};
+
+// KnobGroup is stored in large per-level arrays and serialized with a fixed
+// stride, so it must not contain alignment padding. On x86_64 Clang's _BitInt
+// alignment is capped at 8 bytes, making KnobGroup exactly 40 bytes.
+static_assert(sizeof(u256) == 32);
+static_assert(alignof(u256) == 8);
+static_assert(sizeof(KnobGroup) == sizeof(u64) + sizeof(u256));
+static_assert(sizeof(KnobGroup) == 40);
+static_assert(alignof(KnobGroup) == 8);
+
+constexpr u64 KNOB_GROUP_SCRATCH_BUDGET =
+    MAX_KNOB_GROUPS_PER_LEVEL * sizeof(KnobGroup) + u64{64};
+
+constexpr u64 STATE_OFF_FUZZ_INPUT = 0;
+constexpr u64 STATE_OFF_CURRENT_KNOB_GROUP = FUZZ_INPUT_SIZE;
+constexpr u64 STATE_OFF_CURRENT_KNOB_VAL =
+    STATE_OFF_CURRENT_KNOB_GROUP + MAX_KNOB_LEVELS;
+constexpr u64 STATE_OFF_CURRENT_LEVEL =
+    STATE_OFF_CURRENT_KNOB_VAL + MAX_KNOB_LEVELS;
+constexpr u64 STATE_OFF_GROUP_COUNTS = STATE_OFF_CURRENT_LEVEL + sizeof(u64);
+constexpr u64 STATE_HEADER_SIZE = STATE_OFF_GROUP_COUNTS + MAX_KNOB_LEVELS;
+constexpr u64 STATE_CHECKSUM_SIZE = sizeof(u64);
+
+static_assert(STATE_HEADER_SIZE % alignof(KnobGroup) == 0);
+
+inline u64 state_serialized_size(u64 total_groups) {
+    return STATE_HEADER_SIZE + total_groups * sizeof(KnobGroup) +
+           STATE_CHECKSUM_SIZE;
+}
+
+struct StateSnapshot {
+    Slice<u8> fuzz_input;
+    Slice<u8> current_knob_group;
+    Slice<u8> current_knob_val;
+    u32 current_level;
+    Slice<SliceMut<KnobGroup>> groups_by_level;
+};
+
+struct DeserializedState {
+    Slice<u8> fuzz_input;
+    Slice<u8> current_knob_group;
+    Slice<u8> current_knob_val;
+    u32 current_level;
+};
 
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
@@ -121,31 +178,109 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     UnexpectedErr,
 };
 
-inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
-                                            Slice<u8> fuzz_input,
-                                            SliceMut<u8> out) {
-    if (fuzz_input.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+inline u64 state_checksum_append_(u64 hash, Slice<u8> bytes) {
+    assert(bytes.len() % sizeof(u64) == 0);
+    for (u64 off = 0; off < bytes.len(); off += sizeof(u64)) {
+        u64 const word = bytes.read_unaligned_unsafe<u64>(off);
+        hash = murmur2_64::hash_u64_with_seed(word, hash);
+    }
+    return hash;
+}
+
+inline SerializeStateStatus
+validate_state_snapshot_(Backtrace *_Nullable err_bt, StateSnapshot state,
+                         u64 *total_groups_out) {
+    if (state.fuzz_input.len() != FUZZ_INPUT_SIZE ||
+        state.current_knob_group.len() != MAX_KNOB_LEVELS ||
+        state.current_knob_val.len() != MAX_KNOB_LEVELS ||
+        state.groups_by_level.len() != MAX_KNOB_LEVELS) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidInputSize;
     }
 
-    if (out.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+    u64 total_groups = 0;
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        u64 const count = state.groups_by_level.read_unsafe(i).len();
+        if (count > MAX_KNOB_GROUPS_PER_LEVEL) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return SerializeStateStatus::InvalidInputSize;
+        }
+        total_groups = add_unsafe_u64(total_groups, count);
+    }
+
+    *total_groups_out = total_groups;
+    return SerializeStateStatus::Ok;
+}
+
+inline void write_state_header_(StateSnapshot state, SliceMut<u8> out) {
+    assert(out.len() == STATE_HEADER_SIZE);
+    out.slice_unsafe(STATE_OFF_FUZZ_INPUT, FUZZ_INPUT_SIZE)
+        .memcpy_from_unsafe(state.fuzz_input);
+    out.slice_unsafe(STATE_OFF_CURRENT_KNOB_GROUP, MAX_KNOB_LEVELS)
+        .memcpy_from_unsafe(state.current_knob_group);
+    out.slice_unsafe(STATE_OFF_CURRENT_KNOB_VAL, MAX_KNOB_LEVELS)
+        .memcpy_from_unsafe(state.current_knob_val);
+    out.write_unaligned_unsafe<u64>(STATE_OFF_CURRENT_LEVEL,
+                                    u64{state.current_level});
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        u8 const count = (u8)state.groups_by_level.read_unsafe(i).len();
+        out.write_unsafe(STATE_OFF_GROUP_COUNTS + i, count);
+    }
+}
+
+inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
+                                            StateSnapshot state,
+                                            SliceMut<u8> out) {
+    u64 total_groups = 0;
+    SerializeStateStatus const validate_status =
+        validate_state_snapshot_(err_bt, state, &total_groups);
+    if (validate_status != SerializeStateStatus::Ok) [[unlikely]] {
+        return validate_status;
+    }
+
+    u64 const expected_size = state_serialized_size(total_groups);
+    if (out.len() != expected_size) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidOutputSize;
     }
 
-    if (out.as_const().is_overlapping(fuzz_input)) [[unlikely]] {
+    if (out.as_const().is_overlapping(state.fuzz_input) ||
+        out.as_const().is_overlapping(state.current_knob_group) ||
+        out.as_const().is_overlapping(state.current_knob_val)) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InputOutputOverlap;
     }
 
-    // Safe to do the memcpy since we know there is no overlap
-    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        SliceMut<KnobGroup> const groups = state.groups_by_level.read_unsafe(i);
+        if (groups.len() == 0) {
+            continue;
+        }
+        Slice<u8> const bytes = groups.as_const().cast_unsafe<u8>();
+        if (out.as_const().is_overlapping(bytes)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return SerializeStateStatus::InputOutputOverlap;
+        }
+    }
 
-    u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
-    // Safe to do the memcpy since we know there is no overlap
-    out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
-        .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
+    write_state_header_(state, out.slice_unsafe(0, STATE_HEADER_SIZE));
+
+    u64 offset = STATE_HEADER_SIZE;
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        SliceMut<KnobGroup> const groups = state.groups_by_level.read_unsafe(i);
+        if (groups.len() == 0) {
+            continue;
+        }
+        Slice<u8> const bytes = groups.as_const().cast_unsafe<u8>();
+        out.slice_unsafe(offset, bytes.len()).memcpy_from_unsafe(bytes);
+        offset = add_unsafe_u64(offset, bytes.len());
+    }
+    assert(offset == sub_unsafe_u64(expected_size, STATE_CHECKSUM_SIZE));
+
+    u64 const checksum =
+        state_checksum_append_(0, out.as_const().slice_unsafe(0, offset));
+    out.slice_unsafe(offset, STATE_CHECKSUM_SIZE)
+        .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe<u64>(&checksum));
 
     return SerializeStateStatus::Ok;
 }
@@ -154,42 +289,85 @@ enum class [[nodiscard]] DeserializeStateStatus : u8_c {
     Ok = 0,
     Nullptr,
     InvalidSize,
+    InvalidData,
     BadChecksum,
     UnexpectedErr,
 };
 
 inline DeserializeStateStatus
-deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> data, Slice<u8> *out) {
+deserialize_state(Backtrace *_Nullable err_bt, SliceMut<u8> data,
+                  SliceMut<SliceMut<KnobGroup>> groups_by_level_out,
+                  DeserializedState *out) {
     if (out == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return DeserializeStateStatus::Nullptr;
     }
 
-    if (data.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+    if (groups_by_level_out.len() != MAX_KNOB_LEVELS) [[unlikely]] {
         Backtrace::collect(err_bt);
         return DeserializeStateStatus::InvalidSize;
     }
 
-    Slice<u8> fuzz_input;
-    if (data.slice(err_bt, 0, FUZZ_INPUT_SIZE, &fuzz_input) != SliceStatus::Ok)
-        [[unlikely]] {
+    if (data.len() < STATE_HEADER_SIZE + STATE_CHECKSUM_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
         return DeserializeStateStatus::InvalidSize;
     }
 
-    u64 checksum = 0;
-    if (SliceMut<u8>::init_from_ptr_unsafe(&checksum).memcpy_from(
-            err_bt, data.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))) !=
-        SliceMemcpyStatus::Ok) [[unlikely]] {
+    if (!__builtin_is_aligned(data.ptr(), alignof(KnobGroup))) [[unlikely]] {
+        Backtrace::collect(err_bt);
         return DeserializeStateStatus::UnexpectedErr;
     }
 
-    u64 const actual_checksum = rapidhash_v3::hash(fuzz_input, 0);
-    if (actual_checksum != checksum) [[unlikely]] {
+    u64 const level = data.read_unaligned_unsafe<u64>(STATE_OFF_CURRENT_LEVEL);
+    if (level > MAX_KNOB_LEVELS) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidData;
+    }
+
+    u64 total_groups = 0;
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        u64 const count = data.read_unsafe(STATE_OFF_GROUP_COUNTS + i);
+        total_groups = add_unsafe_u64(total_groups, count);
+    }
+
+    u64 const expected_size = state_serialized_size(total_groups);
+    if (data.len() != expected_size) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidSize;
+    }
+
+    u64 const payload_len = sub_unsafe_u64(expected_size, STATE_CHECKSUM_SIZE);
+    u64 const expected_checksum = data.read_unaligned_unsafe<u64>(payload_len);
+    u64 const actual_checksum =
+        state_checksum_append_(0, data.as_const().slice_unsafe(0, payload_len));
+    if (actual_checksum != expected_checksum) [[unlikely]] {
         Backtrace::collect(err_bt);
         return DeserializeStateStatus::BadChecksum;
     }
 
-    *out = fuzz_input;
+    out->fuzz_input =
+        data.as_const().slice_unsafe(STATE_OFF_FUZZ_INPUT, FUZZ_INPUT_SIZE);
+    out->current_knob_group = data.as_const().slice_unsafe(
+        STATE_OFF_CURRENT_KNOB_GROUP, MAX_KNOB_LEVELS);
+    out->current_knob_val = data.as_const().slice_unsafe(
+        STATE_OFF_CURRENT_KNOB_VAL, MAX_KNOB_LEVELS);
+    out->current_level = (u32)level;
+
+    u64 offset = STATE_HEADER_SIZE;
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        u64 const count = data.read_unsafe(STATE_OFF_GROUP_COUNTS + i);
+        if (count == 0) {
+            groups_by_level_out.write_unsafe(
+                i, SliceMut<KnobGroup>::init_dangling());
+            continue;
+        }
+        groups_by_level_out.write_unsafe(
+            i, SliceMut<KnobGroup>::init_unsafe(
+                   (KnobGroup *)(data.ptr() + offset), count));
+        offset =
+            add_unsafe_u64(offset, mul_unsafe_u64(count, sizeof(KnobGroup)));
+    }
+
     return DeserializeStateStatus::Ok;
 }
 
@@ -201,8 +379,10 @@ enum class [[nodiscard]] LoadStateStatus : u8_c {
     Corrupt,
 };
 
-inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
-                                  CString path, Slice<u8> *out) {
+inline LoadStateStatus
+load_state(Backtrace *_Nullable err_bt, Alloc *alloc, CString path,
+           SliceMut<SliceMut<KnobGroup>> groups_by_level_out,
+           DeserializedState *out) {
     if (alloc == nullptr || out == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return LoadStateStatus::Nullptr;
@@ -221,7 +401,7 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
     }
 
     DeserializeStateStatus const deserialize_status =
-        deserialize_state(err_bt, file_contents.as_const(), out);
+        deserialize_state(err_bt, file_contents, groups_by_level_out, out);
     if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
         assert_dev(AllocResizeStatus::Ok ==
                    alloc->resize(err_bt, initial_offset));
@@ -239,22 +419,42 @@ enum class [[nodiscard]] StoreStateStatus : u8_c {
     WriteFail,
 };
 
+// Closes the temp file descriptor and removes the temporary state file path.
+// Used to clean up resources when store_state() fails partway through.
+inline StoreStateStatus store_state_cleanup_(Backtrace *_Nullable err_bt,
+                                             i32 fd, CString temp_path) {
+    if (fd != -1) {
+        assert_dev(sys::CloseStatus::Ok == sys::close(err_bt, fd));
+    }
+    sys::UnlinkAtStatus const unlink_status =
+        sys::unlinkat(err_bt, sys::AT_FDCWD, temp_path.ptr(), 0);
+    assert_dev(sys::UnlinkAtStatus::Ok == unlink_status ||
+               sys::UnlinkAtStatus::ENoEnt == unlink_status);
+    return StoreStateStatus::WriteFail;
+}
+
 inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
                                     Xoshiro256 *rand, CString path,
-                                    Slice<u8> fuzz_input) {
+                                    StateSnapshot state) {
     if (rand == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return StoreStateStatus::Nullptr;
     }
 
-    u8 buf[STATE_SERIALIZED_SIZE];
-    __builtin_memset(buf, 0, sizeof(buf));
-
-    SerializeStateStatus const serialize_status = serialize_state(
-        err_bt, fuzz_input, SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
-    if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
+    u64 total_groups = 0;
+    SerializeStateStatus const validate_status =
+        validate_state_snapshot_(err_bt, state, &total_groups);
+    if (validate_status != SerializeStateStatus::Ok) [[unlikely]] {
         return StoreStateStatus::SerializeFail;
     }
+    (void)total_groups;
+
+    u8 header[STATE_HEADER_SIZE];
+    __builtin_memset(header, 0, sizeof(header));
+    SliceMut<u8> const header_mut =
+        SliceMut<u8>::init_unsafe(header, sizeof(header));
+    write_state_header_(state, header_mut);
+    Slice<u8> const header_slice = header_mut.as_const();
 
     u8 temp_path_buf[4096];
     __builtin_memset(temp_path_buf, 0, sizeof(temp_path_buf));
@@ -277,11 +477,46 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
         CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
     assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
 
-    io::WriteFileStatus const write_status = io::write_file(
-        err_bt, temp_path, Slice<u8>::init_unsafe(buf, sizeof(buf)));
-    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+    i32 fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, temp_path.ptr(),
+                  sys::O_WRONLY | sys::O_CREAT | sys::O_TRUNC, 0666, &fd);
+    if (open_status != sys::OpenStatus::Ok || fd == -1) [[unlikely]] {
+        return StoreStateStatus::WriteFail;
+    }
+
+    u64 checksum = state_checksum_append_(0, header_slice);
+    if (io::write_all(err_bt, fd, header_slice) != io::WriteAllStatus::Ok)
+        [[unlikely]] {
+        return store_state_cleanup_(err_bt, fd, temp_path);
+    }
+
+    for (u64 i = 0; i < MAX_KNOB_LEVELS; i++) {
+        SliceMut<KnobGroup> const groups = state.groups_by_level.read_unsafe(i);
+        if (groups.len() == 0) {
+            continue;
+        }
+        Slice<u8> const bytes = groups.as_const().cast_unsafe<u8>();
+        checksum = state_checksum_append_(checksum, bytes);
+        if (io::write_all(err_bt, fd, bytes) != io::WriteAllStatus::Ok)
+            [[unlikely]] {
+            return store_state_cleanup_(err_bt, fd, temp_path);
+        }
+    }
+
+    u8 checksum_buf[STATE_CHECKSUM_SIZE];
+    __builtin_memcpy(checksum_buf, &checksum, sizeof(checksum_buf));
+    Slice<u8> const checksum_slice =
+        Slice<u8>::init_unsafe(checksum_buf, sizeof(checksum_buf));
+    if (io::write_all(err_bt, fd, checksum_slice) != io::WriteAllStatus::Ok)
+        [[unlikely]] {
+        return store_state_cleanup_(err_bt, fd, temp_path);
+    }
+
+    sys::CloseStatus const close_status = sys::close(err_bt, fd);
+    if (close_status != sys::CloseStatus::Ok) [[unlikely]] {
         sys::UnlinkAtStatus const unlink_status =
-            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+            sys::unlinkat(err_bt, sys::AT_FDCWD, temp_path.ptr(), 0);
         assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
                    unlink_status == sys::UnlinkAtStatus::ENoEnt);
         return StoreStateStatus::WriteFail;
@@ -291,7 +526,7 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
         err_bt, sys::AT_FDCWD, temp_path.ptr(), sys::AT_FDCWD, path.ptr(), 0);
     if (rename_status != sys::RenameAt2Status::Ok) [[unlikely]] {
         sys::UnlinkAtStatus const unlink_status =
-            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+            sys::unlinkat(err_bt, sys::AT_FDCWD, temp_path.ptr(), 0);
         assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
                    unlink_status == sys::UnlinkAtStatus::ENoEnt);
         return StoreStateStatus::WriteFail;
