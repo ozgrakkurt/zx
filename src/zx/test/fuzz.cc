@@ -304,16 +304,36 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
 int main() {
     Backtrace err_bt = Backtrace::init();
 
-    // Input::next returns successive raw knob bytes and tracks how many were
-    // read.
-    u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)255};
-    fuzz::Input knob_input =
-        fuzz::Input::init_(Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)));
+    // Input::next returns successive knob bytes within the given limit,
+    // records each limit, and tracks how many knobs were read.
+    u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)254};
+    u8 limits_buf[4] = {};
+    fuzz::Input knob_input = fuzz::Input::init_(
+        Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)),
+        SliceMut<u8>::init_unsafe(limits_buf, sizeof(limits_buf)), false);
+    u8 const knob_limits[4] = {(u8)11, (u8)201, (u8)1, (u8)255};
     for (u64 i = 0; i < 4; i++) {
         assert(knob_input.n_read_() == i);
-        assert(knob_input.next() == knob_buf[i]);
+        assert(knob_input.next(knob_limits[i]) == knob_buf[i]);
         assert(knob_input.n_read_() == i + 1);
+        assert(knob_input.limits_().read_unsafe(i) == knob_limits[i]);
     }
+
+    // Previously saved crash inputs may contain knob values above the current
+    // limit; they are clamped to 0 while still recording the limit and offset.
+    u8 crash_knob_buf[2] = {(u8)200, (u8)255};
+    u8 crash_limits_buf[2] = {};
+    fuzz::Input crash_input = fuzz::Input::init_(
+        Slice<u8>::init_unsafe(crash_knob_buf, sizeof(crash_knob_buf)),
+        SliceMut<u8>::init_unsafe(crash_limits_buf,
+                                  sizeof(crash_limits_buf)),
+        true);
+    assert(crash_input.next(10) == 0);
+    assert(crash_input.n_read_() == 1);
+    assert(crash_input.limits_().read_unsafe(0) == 10);
+    assert(crash_input.next(255) == 0);
+    assert(crash_input.n_read_() == 2);
+    assert(crash_input.limits_().read_unsafe(1) == 255);
 
     constexpr u64 INPUT_SIZE = fuzz_::FUZZ_INPUT_SIZE;
 

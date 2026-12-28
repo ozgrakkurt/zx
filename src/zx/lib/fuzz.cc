@@ -386,6 +386,7 @@ struct KnobGroups {
 struct State {
     // Persistent state
     SliceMut<u8> fuzz_input;
+    SliceMut<u8> fuzz_input_limits;
     SliceMut<u8> current_knob_group;
     SliceMut<u8> current_knob_val;
     u32 current_level;
@@ -468,6 +469,13 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
                       err_bt);
     fuzz_input.memset(0);
 
+    SliceMut<u8> limits;
+    assert_with_trace(AllocStatus::Ok == alloc.alloc<u8>(err_bt,
+                                                         fuzz_::FUZZ_INPUT_SIZE,
+                                                         &limits),
+                      err_bt);
+    limits.memset(0);
+
     TimeInfo time_info;
     assert_with_trace(
         TimeInfo::InitStatus::Ok == TimeInfo::init(err_bt, &time_info), err_bt);
@@ -505,6 +513,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 
     return State{
         .fuzz_input = fuzz_input,
+        .fuzz_input_limits = limits,
         .timer = timer,
         .alloc = alloc,
         .tmp_alloc = tmp_alloc,
@@ -513,6 +522,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 }
 
 FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
+                                           SliceMut<u8> dummy_limits,
                                            Slice<Slice<u8>> crashing_inputs) {
     // Iterate the previous crashing inputs and run them one-by-one.
     //
@@ -524,7 +534,8 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 
         Slice<u8> input_bytes = crashing_inputs.read_unsafe(i);
         assert(input_bytes.len() == fuzz_::FUZZ_INPUT_SIZE);
-        fuzz::Input input = fuzz::Input::init_(input_bytes);
+        fuzz::Input input =
+            fuzz::Input::init_(input_bytes, dummy_limits, true);
         params.make_input(params.usr_ctx, &input);
         params.target(params.usr_ctx);
     }
@@ -571,11 +582,12 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     init_heartbeat_timeout(&err_bt);
 
-    re_run_crashing_inputs(params, crashing_inputs);
+    re_run_crashing_inputs(params, state.fuzz_input_limits, crashing_inputs);
     assert_with_trace(
         AllocResizeStatus::Ok ==
             state.tmp_alloc.resize(&err_bt, tmp_alloc_initial_offset),
         &err_bt);
+    state.fuzz_input_limits.memset(0);
 
     // Set this so the panic_handler can save crashing input past this point.
     // We don't set it before since any potential crashing isn't related to this
@@ -595,7 +607,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
     while (state.timer.elapsed() < env.time_limit_nanos) {
         __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 
-        fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const());
+        fuzz::Input input = fuzz::Input::init_(
+            state.fuzz_input.as_const(), state.fuzz_input_limits, false);
         lap_timer.lap();
         params.make_input(params.usr_ctx, &input);
         stats.make_input_ms = saturating_add_u64(stats.make_input_ms,
