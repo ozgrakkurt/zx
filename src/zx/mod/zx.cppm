@@ -16,6 +16,7 @@ export import :page_alloc;
 export import :slice;
 export import :xoshiro256;
 export import :rapidhash_v3;
+export import :murmur2_64;
 export import :perf_event;
 export import :time;
 export import :statx;

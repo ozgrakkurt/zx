@@ -714,6 +714,22 @@ inline u8 bit_width_u32(u32 a) { return u8{32} - (u8)__builtin_clzg(a, 32); }
 
 inline u8 bit_width_u64(u64 a) { return u8{64} - (u8)__builtin_clzg(a, 64); }
 
+inline u8 log2_u8(u8 a) {
+    return __builtin_elementwise_sub_sat(bit_width_u8(a), u8{1});
+}
+
+inline u8 log2_u16(u16 a) {
+    return __builtin_elementwise_sub_sat(bit_width_u16(a), u8{1});
+}
+
+inline u8 log2_u32(u32 a) {
+    return __builtin_elementwise_sub_sat(bit_width_u32(a), u8{1});
+}
+
+inline u8 log2_u64(u64 a) {
+    return __builtin_elementwise_sub_sat(bit_width_u64(a), u8{1});
+}
+
 inline u8 shl_u8(u8 a, u64 amount, bool *fail) {
     bool const oob = amount >= 8;
     *fail |= oob;

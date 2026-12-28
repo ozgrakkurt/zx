@@ -111,36 +111,40 @@ struct CoverageResult {
     // Indicates a new global coverage discovery. Means we hit something we
     // never hit before.
     bool discovery;
-}
+};
 
-static CoverageResult
-process_coverage() {
+FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
     bool discovery = false;
     u64 hash = 0;
     for (u64 i = 1; i < NUM_GUARDS; i++) {
         u32 const count = HIT_COUNTERS[i];
+
+        // We intentionally don't skip count == 0 cases here.
+        // It will make hash more accurate because we mix everything in.
+
         // Doing this implements log2 bucketing on number of hits.
         // So hitting an edge 200 or 220 times means the same thing, but hitting
         // it 200 or 100 times are different.
-        u32 const mask = bit_width_u32(count);
+        u32 const mask =
+            count == 0 ? u32{0} : shl_unsafe_u32(1, log2_u32(count));
 
-        if (mask == 0)
-            continue;
+        if (mask != 0) {
+            u32 const global = GLOBAL_HIT_COUNTERS[i];
+            discovery |= ((global & mask) == 0);
+            GLOBAL_HIT_COUNTERS[i] |= mask;
+        }
 
-        u32 const global = GLOBAL_HIT_COUNTERS[i];
-        discovery |= ((global & mask) == 0);
-        GLOBAL_HIT_COUNTERS[i] |= mask;
-        hash += mask;
+        hash = murmur2_64::hash_u64_with_seed(u64{mask}, hash);
 
         // clear the counter for the next run
         HIT_COUNTERS[i] = 0;
     }
 
     return CoverageResult{
-        .discovery = discovery,
         .hash = hash,
+        .discovery = discovery,
     };
 }
 
