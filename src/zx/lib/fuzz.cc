@@ -1,3 +1,54 @@
+// This file implements the fuzz engine that is used in this codebase.
+// It is similar to what you would expect from something like
+// honggfuzz/afl++/afl.
+//
+// The API difference with the standard engines is that standard engines just
+// give a byte buffer, but this one exposes an input interface similar to a
+// random number generator with a `u8 next(u8 limit)` method that returns a u8
+// and takes a u8 as the limit. It is guaranteed to return a number [0,limit)
+// and limit has to be greater than 0.
+//
+// The interface is defined in the module file for zx:fuzz, this file implements
+// the interface.
+//
+// The responsibility of the engine is to mutate the input and collect coverage
+// between the runs. Since the whole input space will likely be very large, we
+// want to be smart about how we explore that input space.
+//
+// We call each input byte a "kob". We call each index into the input buffer a
+// "level". So input[0] is level 0 and input[5] is level 5 and so on.
+//
+// We start at level 0 and try to go as low as we can. We also have access to
+// the number of knobs that the fuzz target read in the previous run so we don't
+// lose time modifying knobs that the input didn't read.
+//
+// When we start on a level, we want to first group the knob values into groups
+// that give roughly the same coverage. We interpret this as "the knob values in
+// a group are roughly equivalent". We randomize the deeper knob values before
+// calculating the grouping.
+//
+// Then we can go to the next level per-group by chosing a random value from
+// each group.
+//
+// Whenever we hit a globally interesting coverage point, we track back to the
+// previous levels and try the other values in the same group as the value we
+// used before we advanced to the next levels. This way we only use more time
+// when we are likely to find more interesting values.
+//
+// We ignore new discoveries while backtracking to avoid wasting too much time.
+// We will repeat the whole algorithm with different random seeds so we should
+// eventually explore more possibilities that way.
+//
+// After we are done backtracking all the way to level 0, we can just go back to
+// where we were before starting the backtrack and continue the algorithm.
+//
+// The knob groups are only meaningful with the same knob values on the entire
+// input except their own level. So when we reach a max depth and we want to go
+// back to modifying the previous knob, we will delete the groups on current
+// level, we will set the current knob to a random value and go back a level.
+// Then we can advance to the next group on that level and descend again if we
+// can.
+
 module zx;
 
 using namespace zx;
@@ -61,6 +112,16 @@ void fuzz::save_crashing_input_() {
 
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))
 
+// This is used to prevent compiler from reordering code.
+//
+// This is important because compiler does optimization before the trace guard
+// calls are generated, which means it might mess up our reads/writes to
+// globals.
+//
+// We have to use globals to communicate with sanitizer coverage trace
+// callbacks.
+FN_ATTR static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
+
 extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
                                                             u32_c *stop) {
     assert(HIT_COUNTERS == nullptr);
@@ -113,7 +174,10 @@ struct CoverageResult {
     bool discovery;
 };
 
-FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
+// Updates coverage state and reaps the results from it.
+//
+// Intended to be called after every fuzz target run.
+FN_ATTR static CoverageResult process_coverage() {
     assert(!ENABLE_COVERAGE);
 
     bool discovery = false;
@@ -121,28 +185,33 @@ FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
     for (u64 i = 1; i < NUM_GUARDS; i++) {
         u32 const count = HIT_COUNTERS[i];
 
-        // We intentionally don't skip count == 0 cases here.
-        // It will make hash more accurate because we mix everything in.
+        if (count == 0) {
+            continue;
+        }
 
         // Doing this implements log2 bucketing on number of hits.
         // So hitting an edge 200 or 220 times means the same thing, but hitting
         // it 200 or 100 times are different.
-        u32 const mask =
-            count == 0 ? u32{0} : shl_unsafe_u32(1, log2_u32(count));
-
-        if (mask != 0) {
-            u32 const global = GLOBAL_HIT_COUNTERS[i];
-            discovery |= ((global & mask) == 0);
-            GLOBAL_HIT_COUNTERS[i] |= mask;
-        }
-
-        // We could mix-in the mask or (count > 0) here.
-        // Using mask gives more sensitivity since it accounts for the number of hits,
-        // using count > 0 gives less sensitivity since it is just a HIT/NO_HIT boolean.
         //
-        // We choose less sensitivity option, since we want to group a run with another run that hits the
-        // same points but more/less times together.
-        hash = murmur2_64::hash_u64_with_seed(count > 0, hash);
+        // This is safe because we know count > 0.
+        u32 const mask = shl_unsafe_u32(1, log2_u32(count));
+
+        u32 const global = GLOBAL_HIT_COUNTERS[i];
+        discovery |= ((global & mask) == 0);
+        GLOBAL_HIT_COUNTERS[i] |= mask;
+
+        // We update hash using the index of hit counter slot. This means this
+        // hash isn't sensitive to different hit counts, it is only sensitive to
+        // HIT/NO_HIT condition.
+        //
+        // We don't just mix in a 0/1 value because that would ignore the 0
+        // counters in-between the non-zero ones. Mixing in the index makes the
+        // hash more reliable.
+        //
+        // We could mix the mask in here in some way but that seems like it
+        // would make the grouping of knob values more sensitive
+        //   than we would like.
+        hash = murmur2_64::hash_u64_with_seed(i, hash);
 
         // clear the counter for the next run
         HIT_COUNTERS[i] = 0;
@@ -154,8 +223,8 @@ FN_ATTR [[maybe_unused]] static CoverageResult process_coverage() {
     };
 }
 
-FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
-                                    void *ucontext) {
+FN_ATTR static void
+heartbeat_timeout_handler(i32_c signum, signal::SigInfo *info, void *ucontext) {
     (void)info;
 
     if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
@@ -178,7 +247,7 @@ FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
 
 FN_ATTR static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
     signal::SigAction act = signal::SigAction{
-        .sigaction = timeout_handler,
+        .sigaction = heartbeat_timeout_handler,
         .flags = signal::SA_SIGINFO,
         .mask = signal::SigSet::init(),
     };
@@ -301,8 +370,27 @@ FN_ATTR static Env load_env(Backtrace *_Nullable err_bt,
     };
 }
 
+struct KnobGroup {
+    // the coverage hash of this group as returned by process_coverage().
+    u64 hash;
+    // if bit[i] is set then knob = i is in this group.
+    u256 values_bitset;
+};
+
+struct KnobGroups {
+    SliceMut<KnobGroup> storage;
+    // Groups of level i ends at index level_ends[i].
+    SliceMut<u32> level_ends;
+}
+
 struct State {
+    // Persistent state
     SliceMut<u8> fuzz_input;
+    SliceMut<u8> current_knob_group;
+    SliceMut<u8> current_knob_val;
+    u32 current_level;
+    KnobGroups knob_groups;
+    // Runtime state
     Timer timer;
     Alloc alloc;
     Alloc tmp_alloc;
