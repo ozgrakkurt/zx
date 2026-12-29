@@ -980,6 +980,24 @@ int main(void) {
     zx::assert(32 == zx::bit_width_u32(zx::U32_MAX));
     zx::assert(64 == zx::bit_width_u64(zx::U64_MAX));
 
+    // log2
+    zx::assert(6 == zx::log2_u8(0b01111000));
+    zx::assert(6 == zx::log2_u16(0b01111000));
+    zx::assert(6 == zx::log2_u32(0b01111000));
+    zx::assert(6 == zx::log2_u64(0b01111000));
+    zx::assert(0 == zx::log2_u8(0));
+    zx::assert(0 == zx::log2_u16(0));
+    zx::assert(0 == zx::log2_u32(0));
+    zx::assert(0 == zx::log2_u64(0));
+    zx::assert(0 == zx::log2_u8(1));
+    zx::assert(1 == zx::log2_u8(2));
+    zx::assert(1 == zx::log2_u8(3));
+    zx::assert(2 == zx::log2_u8(4));
+    zx::assert(7 == zx::log2_u8(zx::U8_MAX));
+    zx::assert(15 == zx::log2_u16(zx::U16_MAX));
+    zx::assert(31 == zx::log2_u32(zx::U32_MAX));
+    zx::assert(63 == zx::log2_u64(zx::U64_MAX));
+
     // next_pow_two
     overflow = false;
     zx::assert(128 == zx::next_pow_two_u8(100, &overflow));
