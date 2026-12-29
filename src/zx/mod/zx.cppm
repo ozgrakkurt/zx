@@ -34,3 +34,4 @@ export import :perf_record;
 export import :fuzz;
 export import :hex;
 export import :checked_strlen;
+export import :hashtable;
