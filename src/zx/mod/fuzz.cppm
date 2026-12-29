@@ -21,27 +21,41 @@ namespace fuzz {
 
 struct Input {
     Slice<u8> m_knobs;
+    SliceMut<u8> m_limits;
     u64 m_offset;
 
     // Should only be used by the fuzz engine
-    static inline Input init_(Slice<u8> knobs) {
+    static inline Input init_(Slice<u8> knobs, SliceMut<u8> limits) {
+        assert(knobs.len() == limits.len());
         return Input{
             .m_knobs = knobs,
+            .m_limits = limits,
             .m_offset = 0,
         };
     }
 
     // Should only be used by the fuzz engine
+    inline Slice<u8> limits_() const { return this->m_limits.as_const(); }
+
+    // Should only be used by the fuzz engine
     inline u64 n_read_() const { return this->m_offset; }
 
     // Used by the fuzz target to get its input.
-    inline u8 next() {
+    inline u8 next(u8 limit) {
+        // Limit is exclusive so passing limit=0 is invalid.
+        assert(limit > 0);
+
         u64 const offset = this->m_offset;
+
         // Fuzz target read too much input, it should be re-designed so it
         // doesn't read so much.
         assert(offset < this->m_knobs.len());
+
+        u8 const out = this->m_knobs.read_unsafe(offset);
+        this->m_limits.write_unsafe(offset, limit);
+
         this->m_offset = add_unsafe_u64(offset, 1);
-        return this->m_knobs.read_unsafe(offset);
+        return mod_unsafe_u8(out, limit);
     }
 };
 
@@ -72,41 +86,204 @@ namespace fuzz_ {
 
 constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
 
-constexpr u64 STATE_SERIALIZED_SIZE = FUZZ_INPUT_SIZE + sizeof(u64);
+struct KnobGroup {
+    // Bit i is set if knob value i is in this group.
+    u256 values_bitset;
+    // If we are backtracking and we arrive at this group,
+    // we will try all values in this group, if one of the values causes a
+    // discovery then bit i in this bitmap will also be set.
+    //
+    // When we ascend back to the level of this group after exhausting all the
+    // lower levels, we will descend back again using a value from this bitset
+    // if there is one.
+    u256 backtrack_discovery_bitset;
+    // The coverage hash of the group as returned by process_coverage().
+    u64 hash;
+};
+// Check that Slice<KnobGroup> isn't wasting huge amount of memory because of
+// alignment.
+static_assert(sizeof(u256) == 32);
+// This is the crucial part, if this is 32 then we will waste space.
+static_assert(alignof(u256) == 8);
+static_assert(sizeof(KnobGroup) == sizeof(u64) + 2 * sizeof(u256));
+static_assert(sizeof(KnobGroup) == 72);
+static_assert(alignof(KnobGroup) == 8);
+
+struct PersistentState {
+    Slice<u8> fuzz_input;
+    // Current knob group that is selected at level i.
+    Slice<u8> current_knob_group;
+    // The top level is still FUZZ_INPUT_SIZE but the inner levels are of
+    // dynamic size.
+    //
+    // The format we use for this is 4096 * u8 values. One length per level.
+    // Then we have the actual KnobGroup structures serialized using memcpy all
+    // next to each other.
+    Slice<SliceMut<KnobGroup>> groups_by_level;
+    // Dynamically sized. Appended to the end of the file.
+    Slice<u32> global_hit_counters;
+    // We execute the fuzz target while grouping. These executions might make a
+    // new discovery. We collect the values that caused a discovery while
+    // grouping to this bitset.
+    //
+    // After grouping is done, we backtrack on these one by one. We may exit the
+    // fuzzing and store state between these runs so we need to persist this
+    // bitset in order to be able continue from where we left off.
+    u256 discovery_bitset;
+    // Number of time that the engine exhausted level 0 and did randomized
+    // reset. We persist this because it is interesting to keep tract of how
+    // many resets a fuzzer has gone through after being first started.
+    u64 n_resets;
+    // Current level the engine is exploring.
+    u32 current_level;
+};
 
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
-    InvalidInputSize,
-    InvalidOutputSize,
-    InputOutputOverlap,
+    Nullptr,
     UnexpectedErr,
+    OutOfMemory,
+    AllocFail,
+    InvalidState,
 };
 
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
-                                            Slice<u8> fuzz_input,
-                                            SliceMut<u8> out) {
-    if (fuzz_input.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+                                            Alloc *alloc,
+                                            PersistentState const *state,
+                                            SliceMut<u8> *out) {
+    if (out == nullptr || alloc == nullptr || state == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return SerializeStateStatus::InvalidInputSize;
+        return SerializeStateStatus::Nullptr;
     }
 
-    if (out.len() != STATE_SERIALIZED_SIZE) [[unlikely]] {
+    if (state->fuzz_input.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return SerializeStateStatus::InvalidOutputSize;
+        return SerializeStateStatus::InvalidState;
     }
 
-    if (out.as_const().is_overlapping(fuzz_input)) [[unlikely]] {
+    if (state->current_knob_group.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return SerializeStateStatus::InputOutputOverlap;
+        return SerializeStateStatus::InvalidState;
     }
 
-    // Safe to do the memcpy since we know there is no overlap
-    out.slice_unsafe(0, FUZZ_INPUT_SIZE).memcpy_from_unsafe(fuzz_input);
+    if (state->current_level >= FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InvalidState;
+    }
 
-    u64 const checksum = rapidhash_v3::hash(fuzz_input, 0);
-    // Safe to do the memcpy since we know there is no overlap
-    out.slice_unsafe(FUZZ_INPUT_SIZE, sizeof(checksum))
-        .memcpy_from_unsafe(Slice<u8>::init_from_ptr_unsafe(&checksum));
+    if (state->groups_by_level.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::InvalidState;
+    }
+
+    u8 n_groups_by_level[FUZZ_INPUT_SIZE];
+    u64 n_total_groups = 0;
+    for (u64 i = 0; i < state->groups_by_level.len(); i++) {
+        Slice<KnobGroup> const g =
+            state->groups_by_level.read_unsafe(i).as_const();
+
+        bool overflow = false;
+        u8 const n = u64_to_u8(g.len(), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return SerializeStateStatus::InvalidState;
+        }
+
+        n_groups_by_level[i] = n;
+        n_total_groups = add_unsafe_u64(n_total_groups, n);
+    }
+
+    bool overflow = false;
+
+    // Sizes of the fixed buffers + integer fields + checksum (u64)
+    constexpr u64 FIXED_SIZE = u64{FUZZ_INPUT_SIZE} * 3__wbu + sizeof(u256) +
+                               sizeof(u64) + sizeof(u32) + sizeof(u64);
+
+    u64 const global_hit_counters_size =
+        mul_u64(state->global_hit_counters.len(), sizeof(u32), &overflow);
+    u64 const groups_size =
+        mul_u64(n_total_groups, sizeof(KnobGroup), &overflow);
+    u64 const dyn_size = add_u64(global_hit_counters_size, groups_size, &overflow);
+    u64 const total_size = add_u64(dyn_size, FIXED_SIZE, &overflow);
+
+    if (overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    switch (alloc->alloc<u8>(err_bt, total_size, out)) {
+    case AllocStatus::Ok: {
+        break;
+    }
+    case AllocStatus::OutOfMemory: {
+        return SerializeStateStatus::OutOfMemory;
+        break;
+    }
+    default: {
+        return SerializeStateStatus::AllocFail;
+        break;
+    }
+    }
+
+    WriteCursor w = WriteCursor::init(*out);
+
+    if (WriteCursor::Status::Ok != w.write_buf(err_bt, state->fuzz_input))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (WriteCursor::Status::Ok !=
+        w.write_buf(err_bt, state->current_knob_group)) [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (WriteCursor::Status::Ok !=
+        w.write<u256>(err_bt, state->discovery_bitset)) [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (WriteCursor::Status::Ok != w.write<u64>(err_bt, state->n_resets))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (WriteCursor::Status::Ok != w.write<u32>(err_bt, state->current_level))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (WriteCursor::Status::Ok !=
+        w.write_buf(err_bt,
+                    Slice<u8>::init_unsafe(n_groups_by_level, FUZZ_INPUT_SIZE)))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    for (u64 i = 0; i < state->groups_by_level.len(); i++) {
+        Slice<u8> buf =
+            state->groups_by_level.read_unsafe(i).as_const().cast_static<u8>();
+        if (WriteCursor::Status::Ok != w.write_buf(err_bt, buf)) [[unlikely]] {
+            return SerializeStateStatus::UnexpectedErr;
+        }
+    }
+
+    if (WriteCursor::Status::Ok !=
+        w.write_buf(err_bt, state->global_hit_counters.cast_static<u8>()))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    u64 const checksum = rapidhash_v3::hash(w.written(), 0);
+
+    if (WriteCursor::Status::Ok != w.write<u64>(err_bt, checksum))
+        [[unlikely]] {
+        return SerializeStateStatus::UnexpectedErr;
+    }
+
+    if (w.offset() != total_size || !w.is_finished()) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SerializeStateStatus::UnexpectedErr;
+    }
 
     return SerializeStateStatus::Ok;
 }

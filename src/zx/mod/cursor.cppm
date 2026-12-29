@@ -89,6 +89,7 @@ struct WriteCursor {
         Ok = 0,
         IntegerOverflow,
         OutOfBounds,
+        Overlapping,
     };
 
     SliceMut<u8> m_buf;
@@ -130,6 +131,31 @@ struct WriteCursor {
         __builtin_memcpy(this->m_buf.offset_mut_unsafe(this->m_offset), &val,
                          sizeof(T));
         this->m_offset = end;
+        return Status::Ok;
+    }
+
+    inline Status write_buf(Backtrace *_Nullable err_bt, Slice<u8> buf) {
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, buf.len(), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        if (this->m_buf.as_const().is_overlapping(buf)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Overlapping;
+        }
+
+        this->m_buf.slice_unsafe(this->m_offset, buf.len())
+            .memcpy_from_unsafe(buf);
+        this->m_offset = end;
+
         return Status::Ok;
     }
 };
