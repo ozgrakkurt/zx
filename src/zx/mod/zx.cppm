@@ -35,3 +35,4 @@ export import :fuzz;
 export import :hex;
 export import :checked_strlen;
 export import :hashtable;
+export import :murmur2_64;
