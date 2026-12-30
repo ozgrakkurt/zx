@@ -58,6 +58,32 @@ struct Cursor {
         return Status::Ok;
     }
 
+    inline Status read_buf(Backtrace *_Nullable err_bt, u64 len,
+                           Slice<u8> *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Nullptr;
+        }
+
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, len, &overflow);
+
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        *out = this->m_buf.slice_unsafe(this->m_offset, len);
+
+        this->m_offset = end;
+        return Status::Ok;
+    }
+
     inline Status skip(Backtrace *_Nullable err_bt, u64 len) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, len, &overflow);

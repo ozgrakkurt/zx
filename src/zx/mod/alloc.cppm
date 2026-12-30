@@ -12,6 +12,7 @@ enum class [[nodiscard]] AllocStatus : u8_c {
     OutOfMemory,
     Nullptr,
     InvalidAlign,
+    Overlapping,
 };
 
 enum class [[nodiscard]] AllocResizeStatus : u8_c {
@@ -36,6 +37,8 @@ struct Alloc {
     inline u64 capacity_left() const {
         return sub_unsafe_u64(this->m_mem.len(), this->m_offset);
     }
+
+    inline u64 offset() const { return this->m_offset; }
 
     inline void reset() {
 #ifdef ZX_DEV
@@ -66,8 +69,6 @@ struct Alloc {
 
         return AllocResizeStatus::Ok;
     }
-
-    inline u64 offset() const { return this->m_offset; }
 
     // We refactor the majority of code into this function without a template
     // because we don't want the compiler to mindlessly copy paste the code that
@@ -186,23 +187,35 @@ struct Alloc {
     }
 
     template <typename T>
-    inline AllocStatus copy_from(Backtrace *_Nullable err_bt, Slice<T> data,
-                                 SliceMut<T> *out) {
+    inline AllocStatus aligned_copy_from(Backtrace *_Nullable err_bt, u16 align,
+                                         Slice<T> data, SliceMut<T> *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Nullptr;
         }
 
         SliceMut<T> mem;
-        AllocStatus const status = this->alloc(err_bt, data.len(), &mem);
+        AllocStatus const status =
+            this->aligned_alloc<T>(err_bt, align, data.len(), &mem);
         if (status != AllocStatus::Ok) {
             return status;
+        }
+
+        if (mem.is_overlapping(data)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return AllocStatus::Overlapping;
         }
 
         mem.memcpy_from_unsafe(data);
 
         *out = mem;
         return AllocStatus::Ok;
+    }
+
+    template <typename T>
+    inline AllocStatus copy_from(Backtrace *_Nullable err_bt, Slice<T> data,
+                                 SliceMut<T> *out) {
+        return this->aligned_copy_from(err_bt, alignof(T), data, out);
     }
 };
 
