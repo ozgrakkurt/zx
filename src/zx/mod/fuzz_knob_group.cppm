@@ -324,9 +324,49 @@ struct KnobGroups {
         return SerializeStatus::Ok;
     }
 
-    // static inline DeserializeStatus deserialize() {
+    enum class [[nodiscard]] DeserializeStatus: u8_c {
+        Ok = 0,
+        Nullptr,
+        InvalidInput,
+        OutOfMemory,
+        UnexpectedErr,
+    };
 
-    // }
+    static inline DeserializeStatus deserialize(Backtrace*_Nullable err_bt, Alloc* alloc, Cursor* input, KnobGrups* out) {
+        if (input == nullptr || out == nullptr || alloc == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return DeserializeStatus::Nullptr;
+        }
+
+        u32 n_levels;
+        if (Cursor::Status::Ok != input->read<u32>(err_bt, &n_levels)) [[unlikely]] {
+            return DeserializeStatus::InvalidInput;
+        }
+
+        if (n_levels == 0) {
+            *out = KnobGroup {
+                .m_n_levels = 0,
+                .m_ends = SliceMut<u32>::init_dangling(),
+                .m_storage = SliceMut<KnobGroup>::init_dangling(),  
+            };
+        }
+
+        bool overflow = false;
+        u64 const ends_size = mul_u64(n_levels, sizeof(u32), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return DeserializeStatus::InvalidInput;
+        }
+
+        Slice<u8> ends_bytes;
+        if (Cursor::Status::Ok != input.read_buf(err_bt, ends_size, &ends_bytes)) [[unlikely]] {
+            return DeserializeStatus::InvalidInput;
+        }
+        Slice<u8> ends;
+        
+
+        return DeserializeStatus::Ok;
+    }
 };
 
 } // namespace fuzz_
