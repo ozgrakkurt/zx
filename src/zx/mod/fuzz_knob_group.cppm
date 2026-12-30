@@ -5,6 +5,7 @@ import :slice;
 import :backtrace;
 import :assert;
 import :alloc;
+import :cursor;
 
 export namespace zx {
 
@@ -57,7 +58,7 @@ static_assert(alignof(KnobGroup) == 8);
 struct KnobGroups {
     SliceMut<KnobGroup> m_storage;
     SliceMut<u32> m_ends;
-    u32 m_n_ends;
+    u32 m_n_levels;
 
     enum class [[nodiscard]] InitStatus : u8_c {
         Ok = 0,
@@ -105,7 +106,7 @@ struct KnobGroups {
         *out = KnobGroups{
             .m_storage = storage,
             .m_ends = ends,
-            .m_n_ends = 0,
+            .m_n_levels = 0,
         };
         return InitStatus::Ok;
     }
@@ -118,15 +119,15 @@ struct KnobGroups {
 
     inline PushGroupStatus push_group(Backtrace *_Nullable err_bt,
                                       KnobGroup group) {
-        u32 const n_ends = this->m_n_ends;
+        u32 const n_levels = this->m_n_levels;
 
-        assert_dev(n_ends <= this->m_ends.len());
-        if (n_ends == this->m_ends.len()) [[unlikely]] {
+        assert_dev(n_levels <= this->m_ends.len());
+        if (n_levels == this->m_ends.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return PushGroupStatus::OutOfCapacity;
         }
 
-        u32 const end = this->m_ends.read_unsafe(n_ends);
+        u32 const end = this->m_ends.read_unsafe(n_levels);
 
         assert_dev(end <= this->m_storage.len());
         if (end == this->m_storage.len()) [[unlikely]] {
@@ -141,7 +142,7 @@ struct KnobGroups {
             return PushGroupStatus::IntegerOverflow;
         }
 
-        this->m_ends.write_unsafe(n_ends, new_end);
+        this->m_ends.write_unsafe(n_levels, new_end);
         this->m_storage.write_unsafe(end, group);
 
         return PushGroupStatus::Ok;
@@ -154,20 +155,20 @@ struct KnobGroups {
     };
 
     inline FinishLevelStatus finish_level(Backtrace *_Nullable err_bt) {
-        u32 const n_ends = this->m_n_ends;
+        u32 const n_levels = this->m_n_levels;
 
-        assert_dev(n_ends <= this->m_ends.len());
-        if (n_ends == this->m_ends.len()) [[unlikely]] {
+        assert_dev(n_levels <= this->m_ends.len());
+        if (n_levels == this->m_ends.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return FinishLevelStatus::EmptyLevel;
         }
 
         u32 prev_end = 0;
-        if (n_ends > 0) {
-            prev_end = this->m_ends.read_unsafe(n_ends - 1);
+        if (n_levels > 0) {
+            prev_end = this->m_ends.read_unsafe(n_levels - 1);
         }
 
-        u32 const end = this->m_ends.read_unsafe(n_ends);
+        u32 const end = this->m_ends.read_unsafe(n_levels);
 
         assert_dev(prev_end <= end);
 
@@ -177,17 +178,17 @@ struct KnobGroups {
         }
 
         bool overflow = false;
-        u32 const new_n_ends = add_u32(n_ends, 1, &overflow);
+        u32 const new_n_levels = add_u32(n_levels, 1, &overflow);
         if (overflow) [[unlikely]] {
             Backtrace::collect(err_bt);
             return FinishLevelStatus::IntegerOverflow;
         }
 
-        this->m_n_ends = new_n_ends;
+        this->m_n_levels = new_n_levels;
 
-        if (new_n_ends < this->m_ends.len()) {
-            this->m_ends.write_unsafe(new_n_ends,
-                                      this->m_ends.read_unsafe(n_ends));
+        if (new_n_levels < this->m_ends.len()) {
+            this->m_ends.write_unsafe(new_n_levels,
+                                      this->m_ends.read_unsafe(n_levels));
         }
 
         return FinishLevelStatus::Ok;
@@ -207,8 +208,8 @@ struct KnobGroups {
             return GetLevelStatus::Nullptr;
         }
 
-        u32 const n_ends = this->m_n_ends;
-        if (n_ends <= level_idx) [[unlikely]] {
+        u32 const n_levels = this->m_n_levels;
+        if (n_levels <= level_idx) [[unlikely]] {
             Backtrace::collect(err_bt);
             return GetLevelStatus::NotFound;
         }
@@ -225,6 +226,22 @@ struct KnobGroups {
         return GetLevelStatus::Ok;
     }
 
+    inline bool has_unfinalized_level() const {
+        u64 const n_levels = this->m_n_levels;
+
+        if (this->m_ends.len() == 0) {
+            return false;
+        }
+
+        if (n_levels == 0) {
+            return this->m_ends.read_unsafe(n_levels) > 0;
+        } else {
+            return n_levels < this->m_ends.len() &&
+                   this->m_ends.read_unsafe(n_levels) !=
+                       this->m_ends.read_unsafe(n_levels - 1);
+        }
+    }
+
     enum class [[nodiscard]] PopLevelStatus : u8_c {
         Ok = 0,
         Empty,
@@ -232,27 +249,84 @@ struct KnobGroups {
     };
 
     inline PopLevelStatus pop_level(Backtrace *_Nullable err_bt) {
-        u32 const n_ends = this->m_n_ends;
-        if (n_ends == 0) [[unlikely]] {
+        u32 const n_levels = this->m_n_levels;
+        if (n_levels == 0) [[unlikely]] {
             Backtrace::collect(err_bt);
             return PopLevelStatus::Empty;
         }
 
-        if (n_ends < this->m_ends.len() &&
-            this->m_ends.read_unsafe(n_ends) !=
-                this->m_ends.read_unsafe(n_ends - 1)) [[unlikely]] {
+        if (this->has_unfinalized_level()) [[unlikely]] {
             Backtrace::collect(err_bt);
             return PopLevelStatus::UnfinalizedLevel;
         }
 
         u32 before_end = 0;
-        if (n_ends > 1) {
-            before_end = this->m_ends.read_unsafe(n_ends - 2);
+        if (n_levels > 1) {
+            before_end = this->m_ends.read_unsafe(n_levels - 2);
         }
-        this->m_ends.write_unsafe(n_ends - 1, before_end);
-        this->m_n_ends = n_ends - 1;
+        this->m_ends.write_unsafe(n_levels - 1, before_end);
+        this->m_n_levels = n_levels - 1;
         return PopLevelStatus::Ok;
     }
+
+    enum class [[nodiscard]] SerializeStatus : u8_c {
+        Ok = 0,
+        Nullptr,
+        WriteFail,
+        UnfinalizedLevel,
+    };
+
+    inline SerializeStatus serialize(Backtrace *_Nullable err_bt,
+                                     WriteCursor *out) const {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return SerializeStatus::Nullptr;
+        }
+
+        if (this->has_unfinalized_level()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return SerializeStatus::UnfinalizedLevel;
+        }
+
+        u64 const initial_offset = out->offset();
+
+        if (WriteCursor::Status::Ok !=
+            out->write<u32>(err_bt, this->m_n_levels)) [[unlikely]] {
+            assert_dev(WriteCursor::Status::Ok ==
+                       out->seek(nullptr, initial_offset));
+            return SerializeStatus::WriteFail;
+        }
+
+        if (this->m_n_levels > 0) {
+            Slice<u8> ends = this->m_ends.slice_unsafe(0, this->m_n_levels)
+                                 .cast_static<u8>()
+                                 .as_const();
+            if (WriteCursor::Status::Ok != out->write_buf(err_bt, ends))
+                [[unlikely]] {
+                assert_dev(WriteCursor::Status::Ok ==
+                           out->seek(nullptr, initial_offset));
+                return SerializeStatus::WriteFail;
+            }
+
+            u32 const storage_end =
+                this->m_ends.read_unsafe(this->m_n_levels - 1);
+            Slice<u8> storage = this->m_storage.slice_unsafe(0, storage_end)
+                                    .cast_static<u8>()
+                                    .as_const();
+            if (WriteCursor::Status::Ok != out->write_buf(err_bt, storage))
+                [[unlikely]] {
+                assert_dev(WriteCursor::Status::Ok ==
+                           out->seek(nullptr, initial_offset));
+                return SerializeStatus::WriteFail;
+            }
+        }
+
+        return SerializeStatus::Ok;
+    }
+
+    // static inline DeserializeStatus deserialize() {
+
+    // }
 };
 
 } // namespace fuzz_
