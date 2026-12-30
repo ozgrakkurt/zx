@@ -324,7 +324,7 @@ struct KnobGroups {
         return SerializeStatus::Ok;
     }
 
-    enum class [[nodiscard]] DeserializeStatus: u8_c {
+    enum class [[nodiscard]] DeserializeStatus : u8_c {
         Ok = 0,
         Nullptr,
         InvalidInput,
@@ -332,39 +332,137 @@ struct KnobGroups {
         UnexpectedErr,
     };
 
-    static inline DeserializeStatus deserialize(Backtrace*_Nullable err_bt, Alloc* alloc, Cursor* input, KnobGrups* out) {
-        if (input == nullptr || out == nullptr || alloc == nullptr) [[unlikely]] {
+    static inline DeserializeStatus deserialize(Backtrace *_Nullable err_bt,
+                                                Alloc *alloc, Cursor *input,
+                                                KnobGroups *out) {
+        if (input == nullptr || out == nullptr || alloc == nullptr)
+            [[unlikely]] {
             Backtrace::collect(err_bt);
             return DeserializeStatus::Nullptr;
         }
 
-        u32 n_levels;
-        if (Cursor::Status::Ok != input->read<u32>(err_bt, &n_levels)) [[unlikely]] {
+        u64 const initial_offset = input->offset();
+
+        u32 n_levels = 0;
+        if (Cursor::Status::Ok != input->read<u32>(err_bt, &n_levels))
+            [[unlikely]] {
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
             return DeserializeStatus::InvalidInput;
         }
 
         if (n_levels == 0) {
-            *out = KnobGroup {
-                .m_n_levels = 0,
+            *out = KnobGroups{
+                .m_storage = SliceMut<KnobGroup>::init_dangling(),
                 .m_ends = SliceMut<u32>::init_dangling(),
-                .m_storage = SliceMut<KnobGroup>::init_dangling(),  
+                .m_n_levels = 0,
             };
+            return DeserializeStatus::Ok;
         }
 
         bool overflow = false;
-        u64 const ends_size = mul_u64(n_levels, sizeof(u32), &overflow);
+        u64 const ends_size = mul_u64((u64)n_levels, sizeof(u32), &overflow);
         if (overflow) [[unlikely]] {
             Backtrace::collect(err_bt);
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
             return DeserializeStatus::InvalidInput;
         }
 
         Slice<u8> ends_bytes;
-        if (Cursor::Status::Ok != input.read_buf(err_bt, ends_size, &ends_bytes)) [[unlikely]] {
+        if (Cursor::Status::Ok !=
+            input->read_buf(err_bt, ends_size, &ends_bytes)) [[unlikely]] {
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
             return DeserializeStatus::InvalidInput;
         }
-        Slice<u8> ends;
-        
 
+        Slice<u32> ends;
+        if (SliceCastStatus::Ok != ends_bytes.cast<u32>(err_bt, &ends))
+            [[unlikely]] {
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+
+        if (ends.read_unsafe(0) == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+        for (u64 i = 1; i < ends.len(); i++) {
+            if (ends.read_unsafe(i) <= ends.read_unsafe(i - 1)) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                assert_dev(Cursor::Status::Ok ==
+                           input->seek(nullptr, initial_offset));
+                return DeserializeStatus::InvalidInput;
+            }
+        }
+        u32 const n_groups = ends.read_last_unsafe();
+
+        u64 const groups_size =
+            mul_u64((u64)n_groups, sizeof(KnobGroup), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+
+        Slice<u8> groups_bytes;
+        if (Cursor::Status::Ok !=
+            input->read_buf(err_bt, groups_size, &groups_bytes)) [[unlikely]] {
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+
+        u64 const alloc_initial_offset = alloc->offset();
+
+        SliceMut<u32> ends_alloc;
+        AllocStatus alloc_status =
+            alloc->copy_from<u32>(err_bt, ends, &ends_alloc);
+        if (alloc_status != AllocStatus::Ok) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            if (alloc_status == AllocStatus::OutOfMemory) {
+                return DeserializeStatus::OutOfMemory;
+            }
+            return DeserializeStatus::UnexpectedErr;
+        }
+
+        SliceMut<u8> groups_raw_alloc;
+        alloc_status = alloc->aligned_copy_from<u8>(
+            err_bt, alignof(KnobGroup), groups_bytes, &groups_raw_alloc);
+        if (alloc_status != AllocStatus::Ok) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            if (alloc_status == AllocStatus::OutOfMemory) {
+                return DeserializeStatus::OutOfMemory;
+            }
+            return DeserializeStatus::UnexpectedErr;
+        }
+
+        SliceMut<KnobGroup> groups_alloc;
+        if (SliceCastStatus::Ok != groups_raw_alloc.cast<KnobGroup>(
+                                       err_bt, &groups_alloc)) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::UnexpectedErr;
+        }
+
+        *out = KnobGroups{
+            .m_storage = groups_alloc,
+            .m_ends = ends_alloc,
+            .m_n_levels = n_levels,
+        };
         return DeserializeStatus::Ok;
     }
 };
