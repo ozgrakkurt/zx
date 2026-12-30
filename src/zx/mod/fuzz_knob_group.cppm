@@ -377,52 +377,11 @@ struct KnobGroups {
             return DeserializeStatus::InvalidInput;
         }
 
-        Slice<u32> ends;
-        if (SliceCastStatus::Ok != ends_bytes.cast<u32>(err_bt, &ends))
-            [[unlikely]] {
-            assert_dev(Cursor::Status::Ok ==
-                       input->seek(nullptr, initial_offset));
-            return DeserializeStatus::InvalidInput;
-        }
-
-        if (ends.read_unsafe(0) == 0) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            assert_dev(Cursor::Status::Ok ==
-                       input->seek(nullptr, initial_offset));
-            return DeserializeStatus::InvalidInput;
-        }
-        for (u64 i = 1; i < ends.len(); i++) {
-            if (ends.read_unsafe(i) <= ends.read_unsafe(i - 1)) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                assert_dev(Cursor::Status::Ok ==
-                           input->seek(nullptr, initial_offset));
-                return DeserializeStatus::InvalidInput;
-            }
-        }
-        u32 const n_groups = ends.read_last_unsafe();
-
-        u64 const groups_size =
-            mul_u64((u64)n_groups, sizeof(KnobGroup), &overflow);
-        if (overflow) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            assert_dev(Cursor::Status::Ok ==
-                       input->seek(nullptr, initial_offset));
-            return DeserializeStatus::InvalidInput;
-        }
-
-        Slice<u8> groups_bytes;
-        if (Cursor::Status::Ok !=
-            input->read_buf(err_bt, groups_size, &groups_bytes)) [[unlikely]] {
-            assert_dev(Cursor::Status::Ok ==
-                       input->seek(nullptr, initial_offset));
-            return DeserializeStatus::InvalidInput;
-        }
-
         u64 const alloc_initial_offset = alloc->offset();
 
-        SliceMut<u32> ends_alloc;
-        AllocStatus alloc_status =
-            alloc->copy_from<u32>(err_bt, ends, &ends_alloc);
+        SliceMut<u8> ends_raw_alloc;
+        AllocStatus alloc_status = alloc->aligned_copy_from<u8>(
+            err_bt, alignof(u32), ends_bytes, &ends_raw_alloc);
         if (alloc_status != AllocStatus::Ok) [[unlikely]] {
             assert_dev(AllocResizeStatus::Ok ==
                        alloc->resize(nullptr, alloc_initial_offset));
@@ -432,6 +391,58 @@ struct KnobGroups {
                 return DeserializeStatus::OutOfMemory;
             }
             return DeserializeStatus::UnexpectedErr;
+        }
+
+        SliceMut<u32> ends_alloc;
+        if (SliceCastStatus::Ok !=
+            ends_raw_alloc.cast<u32>(err_bt, &ends_alloc)) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::UnexpectedErr;
+        }
+
+        if (ends_alloc.read_unsafe(0) == 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+        for (u64 i = 1; i < ends_alloc.len(); i++) {
+            if (ends_alloc.read_unsafe(i) <= ends_alloc.read_unsafe(i - 1))
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                assert_dev(AllocResizeStatus::Ok ==
+                           alloc->resize(nullptr, alloc_initial_offset));
+                assert_dev(Cursor::Status::Ok ==
+                           input->seek(nullptr, initial_offset));
+                return DeserializeStatus::InvalidInput;
+            }
+        }
+        u32 const n_groups = ends_alloc.read_last_unsafe();
+
+        u64 const groups_size =
+            mul_u64((u64)n_groups, sizeof(KnobGroup), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
+        }
+
+        Slice<u8> groups_bytes;
+        if (Cursor::Status::Ok !=
+            input->read_buf(err_bt, groups_size, &groups_bytes)) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, alloc_initial_offset));
+            assert_dev(Cursor::Status::Ok ==
+                       input->seek(nullptr, initial_offset));
+            return DeserializeStatus::InvalidInput;
         }
 
         SliceMut<u8> groups_raw_alloc;
