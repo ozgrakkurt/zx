@@ -408,6 +408,11 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> input, Alloc *alloc,
         return DeserializeStateStatus::InvalidInput;
     }
 
+    if (current_level >= FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return DeserializeStateStatus::InvalidInput;
+    }
+
     Slice<u8> n_groups_by_level;
     if (Cursor::Status::Ok !=
         reader.read_buf(err_bt, FUZZ_INPUT_SIZE, &n_groups_by_level))
@@ -441,7 +446,7 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> input, Alloc *alloc,
     }
 
     for (u64 i = 0; i < FUZZ_INPUT_SIZE; i++) {
-        group_alloc_offsets->write_unsafe(i, group_alloc.offset());
+        group_alloc_offsets->write_unsafe(i, group_alloc->offset());
 
         u8 const n = n_groups_by_level.read_unsafe(i);
         // safe obviously since this is u8 * some_small_size
@@ -483,7 +488,7 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> input, Alloc *alloc,
     }
 
     // read global_hit_map
-    SliceMut<u8> global_hit_map;
+    SliceMut<u32> global_hit_map;
     {
         bool overflow = false;
         u64 const global_hit_map_size =
@@ -564,37 +569,79 @@ deserialize_state(Backtrace *_Nullable err_bt, Slice<u8> input, Alloc *alloc,
 enum class [[nodiscard]] LoadStateStatus : u8_c {
     Ok = 0,
     Nullptr,
+    UnexpectedErr,
     NotFound,
     ReadFail,
     Corrupt,
+    AllocAlias,
+    OutOfMemory,
 };
 
-inline LoadStateStatus load_state(Backtrace *_Nullable err_bt, Alloc *alloc,
-                                  CString path, Slice<u8> *out) {
-    if (alloc == nullptr || out == nullptr) [[unlikely]] {
+struct LoadStateParams {
+    Alloc *alloc;
+    Alloc *tmp_alloc;
+    Alloc *group_alloc;
+    CString path;
+    PersistedState *out;
+    SliceMut<u64> *group_alloc_offsets;
+};
+
+inline LoadStateStatus load_state(Backtrace *_Nullable err_bt,
+                                  LoadStateParams params) {
+    if (params.alloc == nullptr || params.out == nullptr ||
+        params.group_alloc == nullptr ||
+        params.group_alloc_offsets == nullptr || params.tmp_alloc == nullptr)
+        [[unlikely]] {
         Backtrace::collect(err_bt);
         return LoadStateStatus::Nullptr;
     }
 
-    u64 const initial_offset = alloc->offset();
+    {
+        bool const alloc_alias = params.alloc == params.group_alloc ||
+                                 params.alloc == params.tmp_alloc ||
+                                 params.group_alloc == params.tmp_alloc;
+        if (alloc_alias) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return LoadStateStatus::AllocAlias;
+        }
+    }
+
+    u64 const tmp_alloc_initial_offset = params.tmp_alloc->offset();
 
     SliceMut<u8> file_contents;
-    io::ReadFileStatus const read_status =
-        io::read_file(err_bt, path, 16, alloc, &file_contents);
+    io::ReadFileStatus const read_status = io::read_file(
+        err_bt, params.path, 16, params.tmp_alloc, &file_contents);
     if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
         if (read_status == io::ReadFileStatus::NotFound) {
             return LoadStateStatus::NotFound;
+        }
+        if (read_status == io::ReadFileStatus::OutOfMemory) {
+            return LoadStateStatus::OutOfMemory;
         }
         return LoadStateStatus::ReadFail;
     }
 
-    DeserializeStateStatus const deserialize_status =
-        deserialize_state(err_bt, file_contents.as_const(), out);
+    DeserializeStateStatus const deserialize_status = deserialize_state(
+        err_bt, file_contents.as_const(), params.alloc, params.group_alloc,
+        params.out, params.group_alloc_offsets);
     if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
         assert_dev(AllocResizeStatus::Ok ==
-                   alloc->resize(err_bt, initial_offset));
+                   params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
+
+        if (DeserializeStateStatus::OutOfMemory == deserialize_status) {
+            return LoadStateStatus::OutOfMemory;
+        }
+
         return LoadStateStatus::Corrupt;
     }
+
+    // If we change this to returning error than returning that error would leak
+    // the allocations that deserialize_state did, so just use assert instead.
+    // It is obvious this should work.
+    assert_dev(AllocResizeStatus::Ok ==
+               params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
 
     return LoadStateStatus::Ok;
 }
@@ -680,11 +727,7 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, Alloc *alloc,
         return StoreStateStatus::WriteFail;
     }
 
-    if (AllocResizeStatus::Ok != alloc->resize(err_bt, alloc_initial_offset))
-        [[unlikely]] {
-        return StoreStateStatus::UnexpectedErr;
-    }
-
+    store_state_cleanup_(alloc, alloc_initial_offset);
     return StoreStateStatus::Ok;
 }
 

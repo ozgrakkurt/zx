@@ -201,7 +201,7 @@ struct Alloc {
             return status;
         }
 
-        if (mem.is_overlapping(data)) [[unlikely]] {
+        if (mem.as_const().is_overlapping(data)) [[unlikely]] {
             Backtrace::collect(err_bt);
             return AllocStatus::Overlapping;
         }
