@@ -15,6 +15,7 @@ import :hex;
 import :panic;
 import :xoshiro256;
 import :cursor;
+import :fuzz_knob_group;
 
 export namespace zx {
 
@@ -86,29 +87,6 @@ void save_crashing_input_();
 namespace fuzz_ {
 
 constexpr u64 FUZZ_INPUT_SIZE = u64{1} << 12;
-
-struct KnobGroup {
-    // Bit i is set if knob value i is in this group.
-    u256 values_bitset;
-    // If we are backtracking and we arrive at this group,
-    // we will try all values in this group, if one of the values causes a
-    // discovery then bit i in this bitmap will also be set.
-    //
-    // When we ascend back to the level of this group after exhausting all the
-    // lower levels, we will descend back again using a value from this bitset
-    // if there is one.
-    u256 backtrack_discovery_bitset;
-    // The coverage hash of the group as returned by process_coverage().
-    u64 hash;
-};
-// Check that Slice<KnobGroup> isn't wasting huge amount of memory because of
-// alignment.
-static_assert(sizeof(u256) == 32);
-// This is the crucial part, if this is 32 then we will waste space.
-static_assert(alignof(u256) == 8);
-static_assert(sizeof(KnobGroup) == sizeof(u64) + 2 * sizeof(u256));
-static_assert(sizeof(KnobGroup) == 72);
-static_assert(alignof(KnobGroup) == 8);
 
 struct PersistedState {
     SliceMut<u8> fuzz_input;
