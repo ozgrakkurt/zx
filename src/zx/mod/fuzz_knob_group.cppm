@@ -46,8 +46,8 @@ static_assert(alignof(KnobGroup) == 8);
 // Levels aren't allowed to be empty.
 //
 // Caller first pushes the groups that will be in current level by calling
-// push_group, then the caller can call push_level to finalize the current open
-// level.
+// push_group, then the caller can call finish_level to finalize the current
+// open level.
 //
 // get_level_mut can be used to get a mutable slice pointing to a finalized
 // level.
@@ -147,19 +147,19 @@ struct KnobGroups {
         return PushGroupStatus::Ok;
     }
 
-    enum class [[nodiscard]] PushLevelStatus : u8_c {
+    enum class [[nodiscard]] FinishLevelStatus : u8_c {
         Ok = 0,
         EmptyLevel,
         IntegerOverflow,
     };
 
-    inline PushLevelStatus push_level(Backtrace *_Nullable err_bt) {
+    inline FinishLevelfinish_tatus finish_level(Backtrace *_Nullable err_bt) {
         u32 const n_ends = this->m_n_ends;
 
         assert_dev(n_ends <= this->m_ends.len());
         if (n_ends == this->m_ends.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return PushLevelStatus::EmptyLevel;
+            return FinishLevelfinish_tatus::EmptyLevel;
         }
 
         u32 prev_end = 0;
@@ -173,14 +173,14 @@ struct KnobGroups {
 
         if (prev_end == end) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return PushLevelStatus::EmptyLevel;
+            return FinishLevelfinish_tatus::EmptyLevel;
         }
 
         bool overflow = false;
         u32 const new_n_ends = add_u32(n_ends, 1, &overflow);
         if (overflow) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return PushLevelStatus::IntegerOverflow;
+            return FinishLevelfinish_tatus::IntegerOverflow;
         }
 
         this->m_n_ends = new_n_ends;
@@ -190,7 +190,7 @@ struct KnobGroups {
                                       this->m_ends.read_unsafe(n_ends));
         }
 
-        return PushLevelStatus::Ok;
+        return FinishLevelfinish_tatus::Ok;
     }
 
     enum class [[nodiscard]] GetLevelStatus : u8_c {
