@@ -153,13 +153,13 @@ struct KnobGroups {
         IntegerOverflow,
     };
 
-    inline FinishLevelfinish_tatus finish_level(Backtrace *_Nullable err_bt) {
+    inline FinishLevelStatus finish_level(Backtrace *_Nullable err_bt) {
         u32 const n_ends = this->m_n_ends;
 
         assert_dev(n_ends <= this->m_ends.len());
         if (n_ends == this->m_ends.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return FinishLevelfinish_tatus::EmptyLevel;
+            return FinishLevelStatus::EmptyLevel;
         }
 
         u32 prev_end = 0;
@@ -173,14 +173,14 @@ struct KnobGroups {
 
         if (prev_end == end) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return FinishLevelfinish_tatus::EmptyLevel;
+            return FinishLevelStatus::EmptyLevel;
         }
 
         bool overflow = false;
         u32 const new_n_ends = add_u32(n_ends, 1, &overflow);
         if (overflow) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return FinishLevelfinish_tatus::IntegerOverflow;
+            return FinishLevelStatus::IntegerOverflow;
         }
 
         this->m_n_ends = new_n_ends;
@@ -190,7 +190,7 @@ struct KnobGroups {
                                       this->m_ends.read_unsafe(n_ends));
         }
 
-        return FinishLevelfinish_tatus::Ok;
+        return FinishLevelStatus::Ok;
     }
 
     enum class [[nodiscard]] GetLevelStatus : u8_c {
