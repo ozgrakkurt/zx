@@ -352,6 +352,74 @@ inline DeserializeStateStatus deserialize_state(Backtrace *_Nullable err_bt,
     return DeserializeStateStatus::Ok;
 }
 
+enum class [[nodiscard]] StoreStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    PathTooLong,
+    SerializeFail,
+    WriteFail,
+};
+
+inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
+                                    Xoshiro256 *rand, CString path,
+                                    PersistedState const *state,
+                                    SliceMut<u8> scratch) {
+    if (rand == nullptr || state == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::Nullptr;
+    }
+
+    WriteCursor cursor = WriteCursor::init(scratch);
+    SerializeStateStatus const serialize_status =
+        serialize_state(err_bt, state, &cursor);
+    if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
+        return StoreStateStatus::SerializeFail;
+    }
+
+    u8 temp_path_buf[4096];
+    __builtin_memset(temp_path_buf, 0, sizeof(temp_path_buf));
+    Fmt temp_path_fmt = Fmt::init(
+        SliceMut<u8>::init_unsafe(temp_path_buf, sizeof(temp_path_buf)));
+    bool path_overflow = false;
+    temp_path_fmt.push_str(path.as_slice(), &path_overflow);
+    temp_path_fmt.push_char('.', &path_overflow);
+    u64 const rand_val = rand->next();
+    temp_path_fmt.push_hex_bytes(
+        Slice<u8>::init_from_ptr_unsafe<u64>(&rand_val), &path_overflow);
+    temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
+    temp_path_fmt.push_char('\0', &path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return StoreStateStatus::PathTooLong;
+    }
+
+    CString const temp_path =
+        CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
+    assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
+
+    io::WriteFileStatus const write_status =
+        io::write_file(err_bt, temp_path, cursor.written());
+    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
+        return StoreStateStatus::WriteFail;
+    }
+
+    sys::RenameAt2Status const rename_status = sys::renameat2(
+        err_bt, sys::AT_FDCWD, temp_path.ptr(), sys::AT_FDCWD, path.ptr(), 0);
+    if (rename_status != sys::RenameAt2Status::Ok) [[unlikely]] {
+        sys::UnlinkAtStatus const unlink_status =
+            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
+        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
+                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
+        return StoreStateStatus::WriteFail;
+    }
+
+    return StoreStateStatus::Ok;
+}
+
 enum class [[nodiscard]] LoadStateStatus : u8_c {
     Ok = 0,
     Nullptr,
@@ -430,74 +498,6 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt,
                params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
 
     return LoadStateStatus::Ok;
-}
-
-enum class [[nodiscard]] StoreStateStatus : u8_c {
-    Ok = 0,
-    Nullptr,
-    PathTooLong,
-    SerializeFail,
-    WriteFail,
-};
-
-inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
-                                    Xoshiro256 *rand, CString path,
-                                    PersistedState const *state,
-                                    SliceMut<u8> scratch) {
-    if (rand == nullptr || state == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return StoreStateStatus::Nullptr;
-    }
-
-    WriteCursor cursor = WriteCursor::init(scratch);
-    SerializeStateStatus const serialize_status =
-        serialize_state(err_bt, state, &cursor);
-    if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
-        return StoreStateStatus::SerializeFail;
-    }
-
-    u8 temp_path_buf[4096];
-    __builtin_memset(temp_path_buf, 0, sizeof(temp_path_buf));
-    Fmt temp_path_fmt = Fmt::init(
-        SliceMut<u8>::init_unsafe(temp_path_buf, sizeof(temp_path_buf)));
-    bool path_overflow = false;
-    temp_path_fmt.push_str(path.as_slice(), &path_overflow);
-    temp_path_fmt.push_char('.', &path_overflow);
-    u64 const rand_val = rand->next();
-    temp_path_fmt.push_hex_bytes(
-        Slice<u8>::init_from_ptr_unsafe<u64>(&rand_val), &path_overflow);
-    temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
-    temp_path_fmt.push_char('\0', &path_overflow);
-    if (path_overflow) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return StoreStateStatus::PathTooLong;
-    }
-
-    CString const temp_path =
-        CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
-    assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
-
-    io::WriteFileStatus const write_status =
-        io::write_file(err_bt, temp_path, cursor.written());
-    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
-        sys::UnlinkAtStatus const unlink_status =
-            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
-        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
-                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
-        return StoreStateStatus::WriteFail;
-    }
-
-    sys::RenameAt2Status const rename_status = sys::renameat2(
-        err_bt, sys::AT_FDCWD, temp_path.ptr(), sys::AT_FDCWD, path.ptr(), 0);
-    if (rename_status != sys::RenameAt2Status::Ok) [[unlikely]] {
-        sys::UnlinkAtStatus const unlink_status =
-            sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
-        assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
-                   unlink_status == sys::UnlinkAtStatus::ENoEnt);
-        return StoreStateStatus::WriteFail;
-    }
-
-    return StoreStateStatus::Ok;
 }
 
 enum class [[nodiscard]] HashFileStatus : u8_c {
