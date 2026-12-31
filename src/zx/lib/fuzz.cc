@@ -473,7 +473,8 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
 
         assert(persisted.fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
         assert(persisted.current_knob_group.len() == fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.knob_groups.n_levels() == fuzz_::FUZZ_INPUT_SIZE);
+        assert(persisted.knob_groups.n_level_capacity() ==
+               fuzz_::FUZZ_INPUT_SIZE);
         assert(persisted.knob_groups.n_finalized_levels() ==
                persisted.current_level);
 

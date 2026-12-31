@@ -111,10 +111,9 @@ struct KnobGroups {
         return InitStatus::Ok;
     }
 
-    inline u32 n_levels() const {
-        // This is safe since we allocate m_ends using n_levels in the first
-        // place
-        //   and n_levels is a u32.
+    inline u32 n_level_capacity() const {
+        // This is safe since we allocate m_ends using num_levels in the first
+        // place and num_levels is a u32.
         return u64_to_u32_unsafe(this->m_ends.len());
     }
 

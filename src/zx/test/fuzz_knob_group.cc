@@ -90,7 +90,7 @@ static void test_levels(Backtrace *err_bt) {
     assert_with_trace(fuzz_::KnobGroups::InitStatus::Ok ==
                           fuzz_::KnobGroups::init(err_bt, &alloc, 8, 4, &kg),
                       err_bt);
-    assert(kg.n_levels() == 4);
+    assert(kg.n_level_capacity() == 4);
     assert(kg.n_finalized_levels() == 0);
 
     fuzz_::KnobGroup const g0 = make_group(10, 0b101, 0b110);
@@ -109,7 +109,7 @@ static void test_levels(Backtrace *err_bt) {
                           kg.finish_level(err_bt),
                       err_bt);
     assert(!kg.has_unfinalized_level());
-    assert(kg.n_levels() == 4);
+    assert(kg.n_level_capacity() == 4);
     assert(kg.n_finalized_levels() == 1);
 
     SliceMut<fuzz_::KnobGroup> level;
@@ -168,7 +168,7 @@ static void test_levels(Backtrace *err_bt) {
     // Pop level 3 and replace it.
     assert_with_trace(
         fuzz_::KnobGroups::PopLevelStatus::Ok == kg.pop_level(err_bt), err_bt);
-    assert(kg.n_levels() == 4);
+    assert(kg.n_level_capacity() == 4);
     assert(kg.n_finalized_levels() == 3);
     assert(fuzz_::KnobGroups::GetLevelStatus::NotFound ==
            kg.get_level_mut(err_bt, 3, &level));
@@ -269,7 +269,7 @@ static void test_reset(Backtrace *err_bt) {
     assert(kg.has_unfinalized_level() == false);
 
     kg.reset();
-    assert(kg.n_levels() == 3);
+    assert(kg.n_level_capacity() == 3);
     assert(kg.n_finalized_levels() == 0);
     assert(!kg.has_unfinalized_level());
     assert(kg.m_ends.read_unsafe(0) == 0);
@@ -378,7 +378,7 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     assert(reader.is_finished());
     assert(out.m_n_levels == 2);
     assert(out.n_finalized_levels() == 2);
-    assert(out.n_levels() == 3);
+    assert(out.n_level_capacity() == 3);
     assert(out.has_unfinalized_level() == false);
 
     SliceMut<fuzz_::KnobGroup> level;
@@ -543,7 +543,7 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
                 fuzz_::KnobGroups::deserialize(err_bt, &full_reader, &full),
             err_bt);
         assert(full_reader.is_finished());
-        assert(full.n_levels() == 2);
+        assert(full.n_level_capacity() == 2);
         assert(full.n_finalized_levels() == 2);
         assert(!full.has_unfinalized_level());
         assert(fuzz_::KnobGroups::PushGroupStatus::OutOfCapacity ==
