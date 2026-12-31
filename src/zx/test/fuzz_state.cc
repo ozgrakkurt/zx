@@ -163,7 +163,6 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     state.global_hit_map.write_unsafe(3, 44);
     state.discovery_bitset = ((u256)1 << 130) | (u256)7;
     state.n_resets = 0x123456789abcdef0;
-    state.current_level = 77;
 
     fuzz_::KnobGroup const g0a = make_group(101, 0b11, 0b1);
     fuzz_::KnobGroup const g0b = make_group(102, 0b100, 0b10);
@@ -178,6 +177,11 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
            state.knob_groups.push_group(err_bt, g1));
     assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
            state.knob_groups.finish_level(err_bt));
+
+    // The engine requires current_level to equal the number of finalized
+    // levels; serialize/deserialize themselves do not check this invariant.
+    state.current_level = state.knob_groups.n_finalized_levels();
+    assert(state.current_level == 2);
 
     alignas(64) u8 ser_buf[16384];
     __builtin_memset(ser_buf, 0, sizeof(ser_buf));
@@ -531,7 +535,15 @@ static void test_store_load(Backtrace *err_bt) {
     state.global_hit_map.write_unsafe(3, 444);
     state.discovery_bitset = ((u256)1 << 200) | (u256)123;
     state.n_resets = 9;
-    state.current_level = 12;
+
+    // Keep the engine invariant: current_level == number of finalized levels.
+    fuzz_::KnobGroup const g = make_group(7, 0b11, 0b1);
+    assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+           state.knob_groups.push_group(err_bt, g));
+    assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+           state.knob_groups.finish_level(err_bt));
+    state.current_level = state.knob_groups.n_finalized_levels();
+    assert(state.current_level == 1);
 
     // Nullptr arguments.
     assert(fuzz_::StoreStateStatus::Nullptr ==
