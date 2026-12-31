@@ -880,26 +880,26 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
     SliceMut<u8> const dir_scratch =
         SliceMut<u8>::init_unsafe(dir_scratch_buf, sizeof(dir_scratch_buf));
     io::DirIter dir_iter;
-    io::ReadDirEntriesStatus const dir_iter_init_status =
+    io::DirIterStatus const dir_iter_init_status =
         io::DirIter::init(err_bt, dir_fd, dir_scratch, &dir_iter);
-    if (io::ReadDirEntriesStatus::Ok != dir_iter_init_status) [[unlikely]] {
+    if (io::DirIterStatus::Ok != dir_iter_init_status) [[unlikely]] {
         load_crashing_inputs_cleanup_(dir_fd);
         return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
     while (true) {
         io::DirEntry entry;
-        io::ReadDirEntriesStatus const next_status =
+        io::DirIterStatus const next_status =
             dir_iter.next(err_bt, &entry);
-        if (io::ReadDirEntriesStatus::Finished == next_status) {
+        if (io::DirIterStatus::Finished == next_status) {
             break;
         }
-        if (io::ReadDirEntriesStatus::Ok != next_status) [[unlikely]] {
+        if (io::DirIterStatus::Ok != next_status) [[unlikely]] {
             load_crashing_inputs_cleanup_(dir_fd);
-            if (io::ReadDirEntriesStatus::BadEntry == next_status) {
+            if (io::DirIterStatus::BadEntry == next_status) {
                 return LoadCrashingInputsStatus::BadFile;
             }
-            if (io::ReadDirEntriesStatus::ReadFail == next_status) {
+            if (io::DirIterStatus::ReadFail == next_status) {
                 return LoadCrashingInputsStatus::ReadFail;
             }
             return LoadCrashingInputsStatus::UnexpectedErr;
