@@ -795,7 +795,13 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
                     &hash_decode_offset)) {
         return LoadCrashingInputsStatus::Ok;
     }
-    assert(hash_decode_offset == 8);
+
+    if (hash_decode_offset != 8) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        // We know that name_len == 16 at this point so this shouldn't happen
+        // normally.
+        return LoadCrashingInputsStatus::UnexpectedErr;
+    }
 
     if (dir_path.len() == 0 || dir_path.as_slice().read_last_unsafe() != '/' ||
         dir_path.as_slice().read_unsafe(0) != '/') [[unlikely]] {
