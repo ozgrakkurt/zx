@@ -7,6 +7,7 @@ import :slice;
 import :alloc;
 import :assert;
 import :statx;
+import :checked_strlen;
 
 export namespace zx {
 
@@ -374,6 +375,177 @@ inline ReadFileStatus read_file(Backtrace *_Nullable err_bt, CString path,
 
     *out = buf;
     return ReadFileStatus::Ok;
+}
+
+enum class [[nodiscard]] DirEntryType : u8_c {
+    Unknown = 0,
+    Regular,
+    Directory,
+    Symlink,
+    Other,
+};
+
+struct DirEntry {
+    u8 name[1024];
+    u32 name_len;
+    DirEntryType type;
+};
+
+enum class [[nodiscard]] ReadDirStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    NotFound,
+    OpenFail,
+    UnexpectedErr,
+};
+
+enum class [[nodiscard]] DirNextStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    End,
+    ReadFail,
+    BadEntry,
+};
+
+struct Dir {
+    static constexpr u64 BUF_LEN = 4096;
+
+    i32 m_fd;
+    u64 m_n_read;
+    u64 m_off;
+    alignas(alignof(sys::LinuxDirent64Header)) u8 m_buf[BUF_LEN];
+
+    inline DirNextStatus next(Backtrace *_Nullable err_bt, DirEntry *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return DirNextStatus::Nullptr;
+        }
+
+        while (true) {
+            if (this->m_off >= this->m_n_read) {
+                u64 n_read = 0;
+                sys::GetDents64Status const status = sys::getdents64(
+                    err_bt, this->m_fd, this->m_buf, BUF_LEN, &n_read);
+                if (sys::GetDents64Status::Ok != status) [[unlikely]] {
+                    return DirNextStatus::ReadFail;
+                }
+                if (n_read == 0) {
+                    this->m_n_read = 0;
+                    this->m_off = 0;
+                    return DirNextStatus::End;
+                }
+                if (n_read > BUF_LEN) [[unlikely]] {
+                    Backtrace::collect(err_bt);
+                    return DirNextStatus::BadEntry;
+                }
+                this->m_n_read = n_read;
+                this->m_off = 0;
+            }
+
+            sys::LinuxDirent64Header const *header =
+                (sys::LinuxDirent64Header const *)(this->m_buf + this->m_off);
+
+            u64 const reclen = header->d_reclen;
+            if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE ||
+                reclen > sub_unsafe_u64(this->m_n_read, this->m_off))
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return DirNextStatus::BadEntry;
+            }
+
+            u64 const name_offset =
+                add_unsafe_u64(this->m_off, sys::LINUX_DIRENT64_HEADER_SIZE);
+
+            u8 const *name = &this->m_buf[name_offset];
+
+            u64 const name_max =
+                sub_unsafe_u64(reclen, sys::LINUX_DIRENT64_HEADER_SIZE);
+            u64 name_len = 0;
+            if (CheckedStrlenStatus::Ok !=
+                checked_strlen(err_bt, name, name_max, &name_len))
+                [[unlikely]] {
+                return DirNextStatus::BadEntry;
+            }
+
+            this->m_off = add_unsafe_u64(this->m_off, reclen);
+
+            if ((name_len == 1 && name[0] == '.') ||
+                (name_len == 2 && name[0] == '.' && name[1] == '.')) {
+                continue;
+            }
+
+            DirEntryType type;
+            switch (header->d_type) {
+            case sys::DT_UNKNOWN: {
+                type = DirEntryType::Unknown;
+                break;
+            }
+            case sys::DT_REG: {
+                type = DirEntryType::Regular;
+                break;
+            }
+            case sys::DT_DIR: {
+                type = DirEntryType::Directory;
+                break;
+            }
+            case sys::DT_LNK: {
+                type = DirEntryType::Symlink;
+                break;
+            }
+            default: {
+                type = DirEntryType::Other;
+                break;
+            }
+            }
+
+            if (name_len > sizeof(out->name)) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return DirNextStatus::BadEntry;
+            }
+
+            __builtin_memcpy(out->name, name, name_len);
+            out->name_len = u64_to_u32_unsafe(name_len);
+            out->type = type;
+            return DirNextStatus::Ok;
+        }
+    }
+
+    inline sys::CloseStatus close(Backtrace *_Nullable err_bt) {
+        i32 const fd = this->m_fd;
+        this->m_fd = -1;
+        this->m_n_read = 0;
+        this->m_off = 0;
+        return sys::close(err_bt, fd);
+    }
+};
+
+inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt, CString path,
+                              Dir *out) {
+    if (out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadDirStatus::Nullptr;
+    }
+
+    out->m_fd = -1;
+    out->m_n_read = 0;
+    out->m_off = 0;
+
+    i32 fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(), sys::O_RDONLY | sys::O_DIRECTORY, 0, &fd);
+    if (sys::OpenStatus::ENoEnt == open_status) {
+        return ReadDirStatus::NotFound;
+    }
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        return ReadDirStatus::OpenFail;
+    }
+    if (fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ReadDirStatus::UnexpectedErr;
+    }
+
+    out->m_fd = fd;
+    return ReadDirStatus::Ok;
 }
 
 } // namespace io

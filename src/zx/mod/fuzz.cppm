@@ -696,7 +696,104 @@ enum class [[nodiscard]] LoadCrashingInputsStatus : u8_c {
     TooManyFiles,
     OutOfMemory,
     UnexpectedErr,
+    BadDirPath,
 };
+
+inline LoadCrashingInputsStatus
+load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
+                     CString dir_path, io::DirEntry const *entry,
+                     List<Slice<u8>> *crashing_inputs) {
+    if (crashing_inputs->is_full()) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::TooManyFiles;
+    }
+
+    if (entry->type != io::DirEntryType::Regular) {
+        return LoadCrashingInputsStatus::Ok;
+    }
+
+    u8 fmt_buf[4096];
+    __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
+    Fmt path_builder =
+        Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
+    bool path_overflow = false;
+
+    u64 const name_len = entry->name_len;
+
+    if (dir_path.len() == 0 || dir_path.as_slice().read_last_unsafe() != '/',
+        dir_path.as_slice().read_unsafe(0) != '/') [[unlikely]] {
+        return LoadCrashingInputsStatus::BadDirPath;
+    }
+
+    path_builder.push_str(dir_path.as_slice(), &path_overflow);
+    path_builder.push_str(Slice<u8>::init_unsafe(entry->name, name_len),
+                          &path_overflow);
+    path_builder.push_char('\0', &path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::PathTooLong;
+    }
+
+    CString const file_path =
+        CString::init_unsafe((char const *)path_builder.written().ptr());
+    if (file_path.len() != sub_unsafe_u64(path_builder.n_written(), 1))
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::UnexpectedErr;
+    }
+
+    u64 const alloc_initial_offset = alloc->offset();
+    SliceMut<u8> file_contents;
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, file_path, 1, alloc, &file_contents);
+    if (io::ReadFileStatus::Ok != read_status) [[unlikely]] {
+        if (read_status == io::ReadFileStatus::OutOfMemory) {
+            return LoadCrashingInputsStatus::OutOfMemory;
+        }
+        return LoadCrashingInputsStatus::ReadFail;
+    }
+
+    if (file_contents.len() != FUZZ_INPUT_SIZE) {
+        assert_dev(AllocResizeStatus::Ok == alloc->resize(nullptr, alloc_initial_offset));
+        return LoadCrashingInputsStatus::Ok;
+    }
+
+    // The saved filename is the lowercase hex encoding of the hash.
+    if (name_len != 16) {
+        assert_dev(AllocResizeStatus::Ok == alloc->resize(nullptr, alloc_initial_offset));
+        return LoadCrashingInputsStatus::Ok;
+    }
+
+    u64 decoded_hash = 0;
+    u64 hash_decode_offset = 0;
+    if (hex::DecodeStatus::Ok !=
+        hex::decode(nullptr, Slice<u8>::init_unsafe(entry->name, name_len),
+                    SliceMut<u8>::init_from_ptr_unsafe(&decoded_hash),
+                    &hash_decode_offset)) {
+        return LoadCrashingInputsStatus::Ok;
+    }
+    assert(hash_decode_offset == 8);
+
+    u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
+    if (hash != decoded_hash) {
+        return LoadCrashingInputsStatus::Ok;
+    }
+
+    ListPushStatus const push_status =
+        crashing_inputs->push(err_bt, file_contents.as_const());
+    if (ListPushStatus::Ok != push_status) [[unlikely]] {
+        return LoadCrashingInputsStatus::UnexpectedErr;
+    }
+
+    return LoadCrashingInputsStatus::Ok;
+}
+
+inline void load_crashing_inputs_cleanup_(i32 dir_fd) {
+    if (dir_fd != -1) {
+        sys::CloseStatus const status = sys::close(nullptr, dir_fd);
+        assert_dev(sys::CloseStatus::Ok == status);
+    }
+}
 
 inline LoadCrashingInputsStatus
 load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
@@ -745,36 +842,19 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
         return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
-    i32 dir_fd = -1;
-    sys::OpenStatus const open_status =
-        sys::open(err_bt, crash_dir_path.ptr(),
-                  sys::O_RDONLY | sys::O_DIRECTORY, 0, &dir_fd);
-    if (sys::OpenStatus::ENoEnt == open_status) {
+    io::Dir dir;
+    io::ReadDirStatus const read_dir_status =
+        io::read_dir(err_bt, crash_dir_path, &dir);
+    if (io::ReadDirStatus::NotFound == read_dir_status) {
         // Nothing has crashed yet.
         return LoadCrashingInputsStatus::Ok;
     }
-    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
-        return LoadCrashingInputsStatus::OpenFail;
+    if (io::ReadDirStatus::Ok != read_dir_status) [[unlikely]] {
+        if (io::ReadDirStatus::OpenFail == read_dir_status) {
+            return LoadCrashingInputsStatus::OpenFail;
+        }
+        return LoadCrashingInputsStatus::UnexpectedErr;
     }
-
-    u64 const alloc_initial_offset = alloc->offset();
-
-    auto fail_ = [&](LoadCrashingInputsStatus status) {
-        if (dir_fd != -1) {
-            sys::CloseStatus const close_status = sys::close(nullptr, dir_fd);
-            if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                status = LoadCrashingInputsStatus::UnexpectedErr;
-            }
-            dir_fd = -1;
-        }
-        if (AllocResizeStatus::Ok !=
-            alloc->resize(nullptr, alloc_initial_offset)) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            status = LoadCrashingInputsStatus::UnexpectedErr;
-        }
-        return status;
-    };
 
     constexpr u64 MAX_CRASHING_INPUTS = 1024;
 
@@ -782,151 +862,42 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
     AllocStatus const alloc_status =
         alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem);
     if (AllocStatus::Ok != alloc_status) [[unlikely]] {
+        load_crashing_inputs_cleanup_(dir.m_fd);
         if (alloc_status == AllocStatus::OutOfMemory) {
-            return fail_(LoadCrashingInputsStatus::OutOfMemory);
+            return LoadCrashingInputsStatus::OutOfMemory;
         }
-        return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+        return LoadCrashingInputsStatus::UnexpectedErr;
     }
     List<Slice<u8>> crashing_inputs = List<Slice<u8>>::init(list_mem);
 
-    constexpr u64 DIR_BUF_LEN = 4096;
-    alignas(alignof(sys::LinuxDirent64Header)) u8 dir_buf[DIR_BUF_LEN];
-
     while (true) {
-        u64 n_read = 0;
-        sys::GetDents64Status const getdents_status =
-            sys::getdents64(err_bt, dir_fd, dir_buf, DIR_BUF_LEN, &n_read);
-        if (sys::GetDents64Status::Ok != getdents_status) [[unlikely]] {
-            return fail_(LoadCrashingInputsStatus::ReadFail);
-        }
-        if (n_read == 0) {
+        io::DirEntry entry;
+        io::DirNextStatus const next_status = dir.next(err_bt, &entry);
+        if (io::DirNextStatus::End == next_status) {
             break;
         }
-        if (n_read > DIR_BUF_LEN) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return fail_(LoadCrashingInputsStatus::BadFile);
+        if (io::DirNextStatus::Ok != next_status) [[unlikely]] {
+            load_crashing_inputs_cleanup_(dir.m_fd);
+            if (next_status == io::DirNextStatus::BadEntry) {
+                return LoadCrashingInputsStatus::BadFile;
+            }
+            if (next_status == io::DirNextStatus::Nullptr) {
+                return LoadCrashingInputsStatus::UnexpectedErr;
+            }
+            return LoadCrashingInputsStatus::ReadFail;
         }
 
-        u64 off = 0;
-        while (off < n_read) {
-            if (crashing_inputs.n_written() == MAX_CRASHING_INPUTS)
-                [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::TooManyFiles);
-            }
-
-            sys::LinuxDirent64Header const *header =
-                (sys::LinuxDirent64Header const *)(dir_buf + off);
-
-            u64 const reclen = header->d_reclen;
-            if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE ||
-                reclen > sub_unsafe_u64(n_read, off)) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::BadFile);
-            }
-
-            u64 const name_offset =
-                add_unsafe_u64(off, sys::LINUX_DIRENT64_HEADER_SIZE);
-
-            u8 const *name = &dir_buf[name_offset];
-
-            u64 const name_max =
-                sub_unsafe_u64(reclen, sys::LINUX_DIRENT64_HEADER_SIZE);
-            u64 name_len = 0;
-            if (CheckedStrlenStatus::Ok !=
-                checked_strlen(err_bt, name, name_max, &name_len))
-                [[unlikely]] {
-                return fail_(LoadCrashingInputsStatus::BadFile);
-            }
-
-            off = add_unsafe_u64(off, reclen);
-
-            if (header->d_type != sys::DT_REG) {
-                continue;
-            }
-
-            u64 const crash_path_len =
-                sub_unsafe_u64(path_builder.n_written(), 1);
-            path_builder.resize(crash_path_len, &path_overflow);
-            if (path_overflow) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::PathTooLong);
-            }
-            u64 const path_offset = path_builder.n_written();
-
-            path_builder.push_str(Slice<u8>::init_unsafe(name, name_len),
-                                  &path_overflow);
-            path_builder.push_char('\0', &path_overflow);
-            if (path_overflow) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::PathTooLong);
-            }
-
-            CString const file_path = CString::init_unsafe(
-                (char const *)path_builder.written().ptr());
-            if (file_path.len() != sub_unsafe_u64(path_builder.n_written(), 1))
-                [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::UnexpectedErr);
-            }
-
-            SliceMut<u8> file_contents;
-            io::ReadFileStatus const read_status =
-                io::read_file(err_bt, file_path, 1, alloc, &file_contents);
-            if (io::ReadFileStatus::Ok != read_status) [[unlikely]] {
-                if (read_status == io::ReadFileStatus::OutOfMemory) {
-                    return fail_(LoadCrashingInputsStatus::OutOfMemory);
-                }
-                return fail_(LoadCrashingInputsStatus::ReadFail);
-            }
-
-            path_builder.resize(path_offset, &path_overflow);
-            if (path_overflow) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::PathTooLong);
-            }
-            path_builder.push_char('\0', &path_overflow);
-            if (path_overflow) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return fail_(LoadCrashingInputsStatus::PathTooLong);
-            }
-
-            if (file_contents.len() != FUZZ_INPUT_SIZE) {
-                continue;
-            }
-
-            // The saved filename is the lowercase hex encoding of the hash.
-            if (name_len != 16) {
-                continue;
-            }
-
-            u64 decoded_hash = 0;
-            u64 hash_decode_offset = 0;
-            if (hex::DecodeStatus::Ok !=
-                hex::decode(nullptr, Slice<u8>::init_unsafe(name, name_len),
-                            SliceMut<u8>::init_from_ptr_unsafe(&decoded_hash),
-                            &hash_decode_offset)) {
-                continue;
-            }
-            assert(hash_decode_offset == 8);
-
-            u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
-            if (hash != decoded_hash) {
-                continue;
-            }
-
-            ListPushStatus const push_status =
-                crashing_inputs.push(err_bt, file_contents.as_const());
-            if (ListPushStatus::Ok != push_status) [[unlikely]] {
-                return fail_(LoadCrashingInputsStatus::UnexpectedErr);
-            }
+        LoadCrashingInputsStatus const input_status = load_crashing_input_(
+            err_bt, alloc, crash_dir_path, &entry, &crashing_inputs);
+        if (LoadCrashingInputsStatus::Ok != input_status) [[unlikely]] {
+            load_crashing_inputs_cleanup_(dir.m_fd);
+            return input_status;
         }
     }
 
-    sys::CloseStatus const close_status = sys::close(err_bt, dir_fd);
-    dir_fd = -1;
+    sys::CloseStatus const close_status = dir.close(err_bt);
     if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
-        return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+        return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
     *out = crashing_inputs.written();
