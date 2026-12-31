@@ -712,18 +712,33 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
         return LoadCrashingInputsStatus::Ok;
     }
 
+    u64 const name_len = entry->name_len;
+
+    // The saved filename is the lowercase hex encoding of the hash.
+    if (name_len != 16) {
+        return LoadCrashingInputsStatus::Ok;
+    }
+
+    u64 decoded_hash = 0;
+    u64 hash_decode_offset = 0;
+    if (hex::DecodeStatus::Ok !=
+        hex::decode(nullptr, Slice<u8>::init_unsafe(entry->name, name_len),
+                    SliceMut<u8>::init_from_ptr_unsafe(&decoded_hash),
+                    &hash_decode_offset)) {
+        return LoadCrashingInputsStatus::Ok;
+    }
+    assert(hash_decode_offset == 8);
+
+    if (dir_path.len() == 0 || dir_path.as_slice().read_last_unsafe() != '/' ||
+        dir_path.as_slice().read_unsafe(0) != '/') [[unlikely]] {
+        return LoadCrashingInputsStatus::BadDirPath;
+    }
+
     u8 fmt_buf[4096];
     __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
     Fmt path_builder =
         Fmt::init(SliceMut<u8>::init_unsafe(fmt_buf, sizeof(fmt_buf)));
     bool path_overflow = false;
-
-    u64 const name_len = entry->name_len;
-
-    if (dir_path.len() == 0 || dir_path.as_slice().read_last_unsafe() != '/',
-        dir_path.as_slice().read_unsafe(0) != '/') [[unlikely]] {
-        return LoadCrashingInputsStatus::BadDirPath;
-    }
 
     path_builder.push_str(dir_path.as_slice(), &path_overflow);
     path_builder.push_str(Slice<u8>::init_unsafe(entry->name, name_len),
@@ -754,34 +769,23 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
     }
 
     if (file_contents.len() != FUZZ_INPUT_SIZE) {
-        assert_dev(AllocResizeStatus::Ok == alloc->resize(nullptr, alloc_initial_offset));
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(nullptr, alloc_initial_offset));
         return LoadCrashingInputsStatus::Ok;
     }
-
-    // The saved filename is the lowercase hex encoding of the hash.
-    if (name_len != 16) {
-        assert_dev(AllocResizeStatus::Ok == alloc->resize(nullptr, alloc_initial_offset));
-        return LoadCrashingInputsStatus::Ok;
-    }
-
-    u64 decoded_hash = 0;
-    u64 hash_decode_offset = 0;
-    if (hex::DecodeStatus::Ok !=
-        hex::decode(nullptr, Slice<u8>::init_unsafe(entry->name, name_len),
-                    SliceMut<u8>::init_from_ptr_unsafe(&decoded_hash),
-                    &hash_decode_offset)) {
-        return LoadCrashingInputsStatus::Ok;
-    }
-    assert(hash_decode_offset == 8);
 
     u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
     if (hash != decoded_hash) {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(nullptr, alloc_initial_offset));
         return LoadCrashingInputsStatus::Ok;
     }
 
     ListPushStatus const push_status =
         crashing_inputs->push(err_bt, file_contents.as_const());
     if (ListPushStatus::Ok != push_status) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(nullptr, alloc_initial_offset));
         return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
