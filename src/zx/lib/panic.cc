@@ -187,8 +187,8 @@ static Status print_stack_traces_(Backtrace *err_bt,
     }
 
     if (save_err_trace != nullptr) {
-        io::eprint_lossy(
-            "Warning: Failed to save fuzz crashing input.\nTrace:\n");
+        io::eprint_lossy("Warning: Failed to save fuzz crashing input to crash "
+                         "directory.\nTrace:\n");
         print_trace_with_line_info_(save_err_trace, &dbg);
     }
 
@@ -259,11 +259,11 @@ panic_handler(i32 const *_Nullable signum,
     }
 
     Backtrace save_err_trace = Backtrace::init();
-    fuzz_::SaveCrashingInputStatus const save_status =
+    fuzz::SaveCrashingInputStatus const save_status =
         fuzz::save_crashing_input_(&save_err_trace);
     Backtrace const *_Nullable save_err_trace_ptr =
-        save_status == fuzz_::SaveCrashingInputStatus::Ok ? nullptr
-                                                          : &save_err_trace;
+        save_status == fuzz::SaveCrashingInputStatus::Ok ? nullptr
+                                                         : &save_err_trace;
 
     i32 exit_code = 1;
     if (nullptr != signum) {
@@ -295,8 +295,8 @@ panic_handler(i32 const *_Nullable signum,
         print_raw_trace_(&trace);
 
         if (save_err_trace_ptr != nullptr) {
-            io::eprint_lossy(
-                "Warning: Failed to save fuzz crashing input.\nTrace::\n");
+            io::eprint_lossy("Warning: Failed to save fuzz crashing input to "
+                             "crash directory.\nTrace:\n");
             print_raw_trace_(save_err_trace_ptr);
         }
 

@@ -28,13 +28,13 @@ static bool ENABLE_COVERAGE = false;
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
-fuzz_::SaveCrashingInputStatus
+fuzz::SaveCrashingInputStatus
 fuzz::save_crashing_input_(Backtrace *_Nullable err_bt) {
     u8 const *fuzz_input_ptr = __atomic_load_n(&FUZZ_INPUT, __ATOMIC_ACQUIRE);
     u8 const *fuzz_path_ptr = __atomic_load_n(&FUZZ_PATH, __ATOMIC_ACQUIRE);
 
     if (fuzz_input_ptr == nullptr) {
-        return fuzz_::SaveCrashingInputStatus::Ok;
+        return fuzz::SaveCrashingInputStatus::Ok;
     }
 
     assert(fuzz_path_ptr != nullptr);
@@ -43,7 +43,13 @@ fuzz::save_crashing_input_(Backtrace *_Nullable err_bt) {
         Slice<u8>::init_unsafe(fuzz_input_ptr, fuzz_::FUZZ_INPUT_SIZE);
     CString const fuzz_path = CString::init_unsafe((char const *)fuzz_path_ptr);
 
-    return fuzz_::save_crashing_input_impl(err_bt, fuzz_path, fuzz_input);
+    if (fuzz_::SaveCrashingInputStatus::Ok !=
+        fuzz_::save_crashing_input_impl(err_bt, fuzz_path, fuzz_input))
+        [[unlikely]] {
+        return fuzz::SaveCrashingInputStatus::Fail;
+    }
+
+    return fuzz::SaveCrashingInputStatus::Ok;
 }
 
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))

@@ -19,10 +19,6 @@ import :fuzz_knob_group;
 
 export namespace zx {
 
-namespace fuzz_ {
-enum class [[nodiscard]] SaveCrashingInputStatus : u8_c;
-}
-
 namespace fuzz {
 
 struct Input {
@@ -83,10 +79,13 @@ struct Params {
 
 [[noreturn]] void entry(Params params);
 
-// Used by panic_handler to save the crashing fuzz input. On failure collects
-// the error trace into `err_bt`.
-fuzz_::SaveCrashingInputStatus
-save_crashing_input_(Backtrace *_Nullable err_bt);
+enum class [[nodiscard]] SaveCrashingInputStatus : u8_c {
+    Ok = 0,
+    Fail,
+};
+
+// Used by panic_handler to save the crashing fuzz input.
+SaveCrashingInputStatus save_crashing_input_(Backtrace *_Nullable err_bt);
 
 } // namespace fuzz
 
