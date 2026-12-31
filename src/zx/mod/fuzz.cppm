@@ -775,7 +775,8 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
         return LoadCrashingInputsStatus::TooManyFiles;
     }
 
-    if (entry->type != io::DirEntryType::Regular) {
+    if (entry->type != io::DirEntryType::Regular &&
+        entry->type != io::DirEntryType::Unknown) {
         return LoadCrashingInputsStatus::Ok;
     }
 
