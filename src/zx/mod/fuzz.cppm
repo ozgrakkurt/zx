@@ -394,7 +394,7 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
 
     CString const temp_path =
         CString::init_unsafe((char const *)temp_path_fmt.written().ptr());
-    assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
+    assert_dev(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
 
     io::WriteFileStatus const write_status =
         io::write_file(err_bt, temp_path, cursor.written());
@@ -600,10 +600,23 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
                       err_bt);
 }
 
-inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
-                                     Slice<u8> fuzz_path,
-                                     Slice<u8> fuzz_input) {
-    assert(fuzz_input.len() == FUZZ_INPUT_SIZE);
+enum class [[nodiscard]] SaveCrashingInputStatus : u8_c {
+    Ok = 0,
+    InvalidInput,
+    PathTooLong,
+    MkdirFail,
+    WriteFail,
+    UnexpectedErr,
+};
+
+inline SaveCrashingInputStatus
+save_crashing_input_impl(Backtrace *_Nullable err_bt, CString fuzz_path,
+                         Slice<u8> fuzz_input) {
+    if (fuzz_input.len() != FUZZ_INPUT_SIZE || fuzz_path.len() == 0 ||
+        fuzz_path.as_slice().read_unsafe(0) != '/') [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SaveCrashingInputStatus::InvalidInput;
+    }
 
     u8 fmt_buf[4096];
     __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
@@ -613,31 +626,36 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
 
     bool path_overflow = false;
 
-    path_builder.push_str(fuzz_path, &path_overflow);
+    path_builder.push_str(fuzz_path.as_slice(), &path_overflow);
 
-    assert(fuzz_path.len() > 0);
-    // Has to be an absolute path.
-    assert(fuzz_path.read_unsafe(0) == '/');
-    u8 const last = fuzz_path.read_last_unsafe();
+    u8 const last = fuzz_path.as_slice().read_last_unsafe();
     if (last != '/') {
         path_builder.push_char('/', &path_overflow);
     }
 
     path_builder.push_cstr_unsafe("crash", &path_overflow);
     path_builder.push_char('\0', &path_overflow);
-    assert(!path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SaveCrashingInputStatus::PathTooLong;
+    }
 
     CString const crash_dir =
         CString::init_unsafe((char const *)path_builder.written().ptr());
+    if (crash_dir.len() != sub_unsafe_u64(path_builder.n_written(), 1))
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SaveCrashingInputStatus::UnexpectedErr;
+    }
     sys::MkdirAtStatus const mkdir_status =
         sys::mkdirat(err_bt, sys::AT_FDCWD, crash_dir.ptr(), sys::S_IRWXU);
-    assert_with_trace(mkdir_status == sys::MkdirAtStatus::Ok ||
-                          mkdir_status == sys::MkdirAtStatus::EExist,
-                      err_bt);
+    if (mkdir_status != sys::MkdirAtStatus::Ok &&
+        mkdir_status != sys::MkdirAtStatus::EExist) [[unlikely]] {
+        return SaveCrashingInputStatus::MkdirFail;
+    }
 
     u64 const crash_dir_len = sub_unsafe_u64(path_builder.n_written(), 1);
     path_builder.resize(crash_dir_len, &path_overflow);
-    assert(!path_overflow);
     path_builder.push_char('/', &path_overflow);
 
     u64 const hash = rapidhash_v3::hash(fuzz_input, 0);
@@ -645,22 +663,56 @@ inline void save_crashing_input_impl(Backtrace *_Nullable err_bt,
                                 &path_overflow);
 
     path_builder.push_char('\0', &path_overflow);
-
-    assert(!path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SaveCrashingInputStatus::PathTooLong;
+    }
 
     CString const path =
         CString::init_unsafe((char const *)path_builder.written().ptr());
-    assert(add_unsafe_u64(path.len(), 1) == path_builder.n_written());
+    if (add_unsafe_u64(path.len(), 1) != path_builder.n_written())
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return SaveCrashingInputStatus::UnexpectedErr;
+    }
 
-    assert_with_trace(io::WriteFileStatus::Ok ==
-                          io::write_file(err_bt, path, fuzz_input),
-                      err_bt);
+    io::WriteFileStatus const write_status =
+        io::write_file(err_bt, path, fuzz_input);
+    if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
+        return SaveCrashingInputStatus::WriteFail;
+    }
+
+    return SaveCrashingInputStatus::Ok;
 }
 
-inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
-                                             Alloc *alloc,
-                                             Slice<u8> fuzz_path) {
-    assert(alloc != nullptr);
+enum class [[nodiscard]] LoadCrashingInputsStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidInput,
+    PathTooLong,
+    OpenFail,
+    ReadFail,
+    BadFile,
+    TooManyFiles,
+    OutOfMemory,
+    UnexpectedErr,
+};
+
+inline LoadCrashingInputsStatus
+load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
+                     CString fuzz_path, Slice<Slice<u8>> *out) {
+    if (alloc == nullptr || out == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::Nullptr;
+    }
+
+    *out = Slice<Slice<u8>>::init_dangling();
+
+    if (fuzz_path.len() == 0 || fuzz_path.as_slice().read_unsafe(0) != '/')
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::InvalidInput;
+    }
 
     u8 fmt_buf[4096];
     __builtin_memset(fmt_buf, 0, sizeof(fmt_buf));
@@ -670,23 +722,28 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
 
     bool path_overflow = false;
 
-    path_builder.push_str(fuzz_path, &path_overflow);
+    path_builder.push_str(fuzz_path.as_slice(), &path_overflow);
 
-    assert(fuzz_path.len() > 0);
-    // Has to be an absolute path.
-    assert(fuzz_path.read_unsafe(0) == '/');
-    u8 const last = fuzz_path.read_last_unsafe();
+    u8 const last = fuzz_path.as_slice().read_last_unsafe();
     if (last != '/') {
         path_builder.push_char('/', &path_overflow);
     }
 
     path_builder.push_cstr_unsafe("crash/", &path_overflow);
-    assert(!path_overflow);
-
-    Slice<u8> const crash_dir_path = path_builder.written();
-
     path_builder.push_char('\0', &path_overflow);
-    assert(!path_overflow);
+
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::PathTooLong;
+    }
+
+    CString const crash_dir_path =
+        CString::init_unsafe((char const *)path_builder.written().ptr());
+    if (crash_dir_path.len() != sub_unsafe_u64(path_builder.n_written(), 1))
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadCrashingInputsStatus::UnexpectedErr;
+    }
 
     i32 dir_fd = -1;
     sys::OpenStatus const open_status =
@@ -694,17 +751,42 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
                   sys::O_RDONLY | sys::O_DIRECTORY, 0, &dir_fd);
     if (sys::OpenStatus::ENoEnt == open_status) {
         // Nothing has crashed yet.
-        return Slice<Slice<u8>>::init_dangling();
+        return LoadCrashingInputsStatus::Ok;
     }
-    assert_with_trace(sys::OpenStatus::Ok == open_status, err_bt);
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        return LoadCrashingInputsStatus::OpenFail;
+    }
+
+    u64 const alloc_initial_offset = alloc->offset();
+
+    auto fail_ = [&](LoadCrashingInputsStatus status) {
+        if (dir_fd != -1) {
+            sys::CloseStatus const close_status = sys::close(nullptr, dir_fd);
+            if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                status = LoadCrashingInputsStatus::UnexpectedErr;
+            }
+            dir_fd = -1;
+        }
+        if (AllocResizeStatus::Ok !=
+            alloc->resize(nullptr, alloc_initial_offset)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            status = LoadCrashingInputsStatus::UnexpectedErr;
+        }
+        return status;
+    };
 
     constexpr u64 MAX_CRASHING_INPUTS = 1024;
 
     SliceMut<Slice<u8>> list_mem;
-    assert_with_trace(
-        AllocStatus::Ok ==
-            alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem),
-        err_bt);
+    AllocStatus const alloc_status =
+        alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem);
+    if (AllocStatus::Ok != alloc_status) [[unlikely]] {
+        if (alloc_status == AllocStatus::OutOfMemory) {
+            return fail_(LoadCrashingInputsStatus::OutOfMemory);
+        }
+        return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+    }
     List<Slice<u8>> crashing_inputs = List<Slice<u8>>::init(list_mem);
 
     constexpr u64 DIR_BUF_LEN = 4096;
@@ -712,46 +794,50 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
 
     while (true) {
         u64 n_read = 0;
-        assert_with_trace(
-            sys::GetDents64Status::Ok ==
-                sys::getdents64(err_bt, dir_fd, dir_buf, DIR_BUF_LEN, &n_read),
-            err_bt);
+        sys::GetDents64Status const getdents_status =
+            sys::getdents64(err_bt, dir_fd, dir_buf, DIR_BUF_LEN, &n_read);
+        if (sys::GetDents64Status::Ok != getdents_status) [[unlikely]] {
+            return fail_(LoadCrashingInputsStatus::ReadFail);
+        }
         if (n_read == 0) {
             break;
         }
-
-        assert(n_read <= DIR_BUF_LEN);
+        if (n_read > DIR_BUF_LEN) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return fail_(LoadCrashingInputsStatus::BadFile);
+        }
 
         u64 off = 0;
         while (off < n_read) {
             if (crashing_inputs.n_written() == MAX_CRASHING_INPUTS)
                 [[unlikely]] {
-                io::eprint_lossy("The persistent fuzz directory has too many "
-                                 "files. Run `zxbs clean`.\n");
-                panic();
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::TooManyFiles);
             }
 
-            assert(off < DIR_BUF_LEN);
             sys::LinuxDirent64Header const *header =
                 (sys::LinuxDirent64Header const *)(dir_buf + off);
 
             u64 const reclen = header->d_reclen;
-            assert(reclen >= sys::LINUX_DIRENT64_HEADER_SIZE);
-            assert(reclen <= sub_unsafe_u64(n_read, off));
+            if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE ||
+                reclen > sub_unsafe_u64(n_read, off)) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::BadFile);
+            }
 
-            u64 name_offset =
+            u64 const name_offset =
                 add_unsafe_u64(off, sys::LINUX_DIRENT64_HEADER_SIZE);
 
-            assert(name_offset < DIR_BUF_LEN);
             u8 const *name = &dir_buf[name_offset];
 
             u64 const name_max =
                 sub_unsafe_u64(reclen, sys::LINUX_DIRENT64_HEADER_SIZE);
             u64 name_len = 0;
-            assert_with_trace(
-                CheckedStrlenStatus::Ok ==
-                    checked_strlen(err_bt, name, name_max, &name_len),
-                err_bt);
+            if (CheckedStrlenStatus::Ok !=
+                checked_strlen(err_bt, name, name_max, &name_len))
+                [[unlikely]] {
+                return fail_(LoadCrashingInputsStatus::BadFile);
+            }
 
             off = add_unsafe_u64(off, reclen);
 
@@ -762,27 +848,48 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
             u64 const crash_path_len =
                 sub_unsafe_u64(path_builder.n_written(), 1);
             path_builder.resize(crash_path_len, &path_overflow);
-            assert(!path_overflow);
+            if (path_overflow) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::PathTooLong);
+            }
             u64 const path_offset = path_builder.n_written();
 
             path_builder.push_str(Slice<u8>::init_unsafe(name, name_len),
                                   &path_overflow);
             path_builder.push_char('\0', &path_overflow);
-            assert(!path_overflow);
+            if (path_overflow) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::PathTooLong);
+            }
 
             CString const file_path = CString::init_unsafe(
                 (char const *)path_builder.written().ptr());
+            if (file_path.len() != sub_unsafe_u64(path_builder.n_written(), 1))
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+            }
 
             SliceMut<u8> file_contents;
-            assert_with_trace(
-                io::ReadFileStatus::Ok ==
-                    io::read_file(err_bt, file_path, 1, alloc, &file_contents),
-                err_bt);
+            io::ReadFileStatus const read_status =
+                io::read_file(err_bt, file_path, 1, alloc, &file_contents);
+            if (io::ReadFileStatus::Ok != read_status) [[unlikely]] {
+                if (read_status == io::ReadFileStatus::OutOfMemory) {
+                    return fail_(LoadCrashingInputsStatus::OutOfMemory);
+                }
+                return fail_(LoadCrashingInputsStatus::ReadFail);
+            }
 
             path_builder.resize(path_offset, &path_overflow);
-            assert(!path_overflow);
+            if (path_overflow) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::PathTooLong);
+            }
             path_builder.push_char('\0', &path_overflow);
-            assert(!path_overflow);
+            if (path_overflow) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return fail_(LoadCrashingInputsStatus::PathTooLong);
+            }
 
             if (file_contents.len() != FUZZ_INPUT_SIZE) {
                 continue;
@@ -808,17 +915,22 @@ inline Slice<Slice<u8>> load_crashing_inputs(Backtrace *_Nullable err_bt,
                 continue;
             }
 
-            assert_with_trace(
-                ListPushStatus::Ok ==
-                    crashing_inputs.push(err_bt, file_contents.as_const()),
-                err_bt);
+            ListPushStatus const push_status =
+                crashing_inputs.push(err_bt, file_contents.as_const());
+            if (ListPushStatus::Ok != push_status) [[unlikely]] {
+                return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+            }
         }
     }
 
-    assert_with_trace(sys::CloseStatus::Ok == sys::close(err_bt, dir_fd),
-                      err_bt);
+    sys::CloseStatus const close_status = sys::close(err_bt, dir_fd);
+    dir_fd = -1;
+    if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
+        return fail_(LoadCrashingInputsStatus::UnexpectedErr);
+    }
 
-    return crashing_inputs.written();
+    *out = crashing_inputs.written();
+    return LoadCrashingInputsStatus::Ok;
 }
 
 } // namespace fuzz_
