@@ -45,6 +45,37 @@ static CString join_path(u8 *buf, u64 buf_len, Slice<u8> dir, Slice<u8> name) {
     return CString::init_unsafe((char const *)fmt.written().ptr());
 }
 
+struct TestPersistedStateBacking {
+    u8 fuzz_input[fuzz_::FUZZ_INPUT_SIZE];
+    u8 current_knob_group[fuzz_::FUZZ_INPUT_SIZE];
+    fuzz_::KnobGroup knob_storage[1];
+    u32 knob_ends[1];
+    u32 global_hit_map[1];
+};
+
+static fuzz_::PersistedState
+make_test_persisted_state(TestPersistedStateBacking *backing) {
+    __builtin_memset(backing, 0, sizeof(*backing));
+    fuzz_::KnobGroups const knob_groups = {
+        .m_storage =
+            SliceMut<fuzz_::KnobGroup>::init_unsafe(backing->knob_storage, 1),
+        .m_ends = SliceMut<u32>::init_unsafe(backing->knob_ends, 1),
+        .m_n_levels = 0,
+    };
+    return fuzz_::PersistedState{
+        .fuzz_input = SliceMut<u8>::init_unsafe(backing->fuzz_input,
+                                                sizeof(backing->fuzz_input)),
+        .current_knob_group = SliceMut<u8>::init_unsafe(
+            backing->current_knob_group, sizeof(backing->current_knob_group)),
+        .knob_groups = knob_groups,
+        .global_hit_map =
+            SliceMut<u32>::init_unsafe(backing->global_hit_map, 1),
+        .discovery_bitset = 0,
+        .n_resets = 0,
+        .current_level = 0,
+    };
+}
+
 static CString make_engine_dir(Backtrace *err_bt, u8 *buf, u64 buf_len) {
     Xoshiro256 rand;
     assert_with_trace(Xoshiro256::InitFromSysStatus::Ok ==
@@ -304,14 +335,17 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
 int main() {
     Backtrace err_bt = Backtrace::init();
 
-    // Input::next returns successive raw knob bytes and tracks how many were
+    // Input::next returns successive knob bytes and tracks how many were
     // read.
-    u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)255};
-    fuzz::Input knob_input =
-        fuzz::Input::init_(Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)));
+    u8 knob_buf[4] = {(u8)10, (u8)200, (u8)0, (u8)254};
+    u8 knob_limits[4] = {0, 0, 0, 0};
+    fuzz::Input knob_input = fuzz::Input::init_(
+        Slice<u8>::init_unsafe(knob_buf, sizeof(knob_buf)),
+        SliceMut<u8>::init_unsafe(knob_limits, sizeof(knob_limits)));
     for (u64 i = 0; i < 4; i++) {
         assert(knob_input.n_read_() == i);
-        assert(knob_input.next() == knob_buf[i]);
+        assert(knob_input.next(255) == knob_buf[i]);
+        assert(knob_limits[i] == 255);
         assert(knob_input.n_read_() == i + 1);
     }
 
@@ -422,15 +456,24 @@ int main() {
     mkdir_or_panic(base_dir);
 
     // Missing crash directory means no crashing inputs.
-    Slice<Slice<u8>> loaded =
-        fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
+    Slice<Slice<u8>> loaded = Slice<Slice<u8>>::init_dangling();
+    assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
+                          fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc,
+                                                      fuzz_path_cstr, &loaded),
+                      &err_bt);
     assert(loaded.len() == 0);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     // Saving creates the missing crash directory.
-    fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, input);
+    assert_with_trace(
+        fuzz_::SaveCrashingInputStatus::Ok ==
+            fuzz_::save_crashing_input_impl(&err_bt, fuzz_path_cstr, input),
+        &err_bt);
     // Saving the same input twice overwrites the same file.
-    fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, input);
+    assert_with_trace(
+        fuzz_::SaveCrashingInputStatus::Ok ==
+            fuzz_::save_crashing_input_impl(&err_bt, fuzz_path_cstr, input),
+        &err_bt);
 
     SliceMut<u8> saved_contents;
     assert_with_trace(
@@ -440,7 +483,10 @@ int main() {
     assert(saved_contents.len() == INPUT_SIZE);
     assert(saved_contents.as_const().memcmp_unsafe(input) == 0);
 
-    loaded = fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
+    assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
+                          fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc,
+                                                      fuzz_path_cstr, &loaded),
+                      &err_bt);
     assert(loaded.len() == 1);
     assert(loaded.read_unsafe(0).len() == INPUT_SIZE);
     assert(loaded.read_unsafe(0).memcmp_unsafe(input) == 0);
@@ -464,7 +510,10 @@ int main() {
                           io::write_file(&err_bt, short_name_path, input),
                       &err_bt);
 
-    loaded = fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc, fuzz_path);
+    assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
+                          fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc,
+                                                      fuzz_path_cstr, &loaded),
+                      &err_bt);
     assert(loaded.len() == 1);
     assert(loaded.read_unsafe(0).len() == INPUT_SIZE);
     assert(loaded.read_unsafe(0).memcmp_unsafe(input) == 0);
@@ -551,119 +600,121 @@ int main() {
     assert(file_hash == short_hash);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
-    u8 serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    constexpr u64 SERIALIZED_BUF_CAP = 16384;
+    u8 serialized_buf[SERIALIZED_BUF_CAP];
     __builtin_memset(serialized_buf, 0, sizeof(serialized_buf));
+    TestPersistedStateBacking ser_backing;
+    fuzz_::PersistedState ser_state = make_test_persisted_state(&ser_backing);
+    ser_state.fuzz_input.memcpy_from_unsafe(input);
+    WriteCursor ser_cursor = WriteCursor::init(
+        SliceMut<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)));
     assert_with_trace(
         fuzz_::SerializeStateStatus::Ok ==
-            fuzz_::serialize_state(&err_bt, input,
-                                   SliceMut<u8>::init_unsafe(
-                                       serialized_buf, sizeof(serialized_buf))),
+            fuzz_::serialize_state(&err_bt, &ser_state, &ser_cursor),
         &err_bt);
+    u64 const serialized_len = ser_cursor.offset();
+    assert(serialized_len > INPUT_SIZE);
     assert(Slice<u8>::init_unsafe(serialized_buf, INPUT_SIZE)
                .memcmp_unsafe(input) == 0);
-    u64 serialized_hash = 0;
-    __builtin_memcpy(&serialized_hash, &serialized_buf[INPUT_SIZE],
-                     sizeof(serialized_hash));
-    assert(serialized_hash == input_hash);
 
-    Slice<u8> deserialized_input = Slice<u8>::init_dangling();
+    TestPersistedStateBacking deser_backing;
+    fuzz_::PersistedState deser_state =
+        make_test_persisted_state(&deser_backing);
+    Cursor deser_cursor =
+        Cursor::init(Slice<u8>::init_unsafe(serialized_buf, serialized_len));
     assert_with_trace(
         fuzz_::DeserializeStateStatus::Ok ==
-            fuzz_::deserialize_state(
-                &err_bt,
-                Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
-                &deserialized_input),
+            fuzz_::deserialize_state(&err_bt, &deser_cursor, &deser_state),
         &err_bt);
-    assert(deserialized_input.len() == INPUT_SIZE);
-    assert(deserialized_input.memcmp_unsafe(input) == 0);
+    assert(deser_cursor.is_finished());
+    assert(deser_state.fuzz_input.as_const().len() == INPUT_SIZE);
+    assert(deser_state.fuzz_input.as_const().memcmp_unsafe(input) == 0);
 
     u8 small_buf[16];
-    assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
-           fuzz_::serialize_state(
-               &err_bt, input,
-               SliceMut<u8>::init_unsafe(small_buf, sizeof(small_buf))));
+    WriteCursor small_cursor = WriteCursor::init(
+        SliceMut<u8>::init_unsafe(small_buf, sizeof(small_buf)));
+    assert(fuzz_::SerializeStateStatus::WriteFail ==
+           fuzz_::serialize_state(&err_bt, &ser_state, &small_cursor));
 
-    u8 large_buf[fuzz_::STATE_SERIALIZED_SIZE + 1];
-    assert(fuzz_::SerializeStateStatus::InvalidOutputSize ==
-           fuzz_::serialize_state(
-               &err_bt, input,
-               SliceMut<u8>::init_unsafe(large_buf, sizeof(large_buf))));
+    TestPersistedStateBacking short_backing;
+    fuzz_::PersistedState short_state =
+        make_test_persisted_state(&short_backing);
+    short_state.fuzz_input =
+        SliceMut<u8>::init_unsafe(short_buf, sizeof(short_buf));
+    WriteCursor short_cursor = WriteCursor::init(
+        SliceMut<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)));
+    assert(fuzz_::SerializeStateStatus::InvalidState ==
+           fuzz_::serialize_state(&err_bt, &short_state, &short_cursor));
 
-    assert(fuzz_::SerializeStateStatus::InvalidInputSize ==
-           fuzz_::serialize_state(&err_bt, short_input,
-                                  SliceMut<u8>::init_unsafe(
-                                      serialized_buf, sizeof(serialized_buf))));
+    u8 bad_serialized_buf[SERIALIZED_BUF_CAP];
+    __builtin_memcpy(bad_serialized_buf, serialized_buf, serialized_len);
 
-    u8 bad_serialized_buf[fuzz_::STATE_SERIALIZED_SIZE];
-    __builtin_memcpy(bad_serialized_buf, serialized_buf,
-                     sizeof(bad_serialized_buf));
+    Cursor truncated_cursor = Cursor::init(
+        Slice<u8>::init_unsafe(bad_serialized_buf, serialized_len - 1));
+    assert(fuzz_::DeserializeStateStatus::InvalidInput ==
+           fuzz_::deserialize_state(&err_bt, &truncated_cursor, &deser_state));
 
-    assert(fuzz_::DeserializeStateStatus::InvalidSize ==
-           fuzz_::deserialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf) - 1),
-               &deserialized_input));
+    bad_serialized_buf[serialized_len - 1] ^= 0xff;
+    Cursor bad_checksum_cursor = Cursor::init(
+        Slice<u8>::init_unsafe(bad_serialized_buf, serialized_len));
+    assert(
+        fuzz_::DeserializeStateStatus::InvalidChecksum ==
+        fuzz_::deserialize_state(&err_bt, &bad_checksum_cursor, &deser_state));
 
-    bad_serialized_buf[0] ^= 0xff;
-    assert(fuzz_::DeserializeStateStatus::BadChecksum ==
-           fuzz_::deserialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf)),
-               &deserialized_input));
-
-    __builtin_memcpy(bad_serialized_buf, serialized_buf,
-                     sizeof(bad_serialized_buf));
+    __builtin_memcpy(bad_serialized_buf, serialized_buf, serialized_len);
     bad_serialized_buf[INPUT_SIZE] ^= 1;
-    assert(fuzz_::DeserializeStateStatus::BadChecksum ==
-           fuzz_::deserialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(bad_serialized_buf,
-                                      sizeof(bad_serialized_buf)),
-               &deserialized_input));
+    Cursor bad_data_cursor = Cursor::init(
+        Slice<u8>::init_unsafe(bad_serialized_buf, serialized_len));
+    assert(fuzz_::DeserializeStateStatus::InvalidChecksum ==
+           fuzz_::deserialize_state(&err_bt, &bad_data_cursor, &deser_state));
 
-    Slice<u8> loaded_file_input = Slice<u8>::init_dangling();
+    TestPersistedStateBacking loaded_backing;
+    fuzz_::PersistedState loaded_state =
+        make_test_persisted_state(&loaded_backing);
+    SliceMut<u8> const state_scratch = tmp_alloc.m_mem.slice_unsafe(
+        tmp_alloc.offset(), tmp_alloc.capacity_left());
     assert(
         fuzz_::LoadStateStatus::NotFound ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+        fuzz_::load_state(&err_bt, state_scratch, state_path, &loaded_state));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     assert(fuzz_::StoreStateStatus::Ok ==
-           fuzz_::store_state(&err_bt, &store_rand, state_path, input));
+           fuzz_::store_state(&err_bt, state_scratch, &store_rand, state_path,
+                              &ser_state));
 
-    assert(fuzz_::LoadStateStatus::Ok == fuzz_::load_state(&err_bt, &tmp_alloc,
-                                                           state_path,
-                                                           &loaded_file_input));
-    assert(loaded_file_input.len() == INPUT_SIZE);
-    assert(loaded_file_input.memcmp_unsafe(input) == 0);
-    assert(tmp_alloc.offset() > tmp_initial_offset);
-    assert_with_trace(AllocResizeStatus::Ok ==
-                          tmp_alloc.resize(&err_bt, tmp_initial_offset),
-                      &err_bt);
+    assert(
+        fuzz_::LoadStateStatus::Ok ==
+        fuzz_::load_state(&err_bt, state_scratch, state_path, &loaded_state));
+    assert(loaded_state.fuzz_input.as_const().len() == INPUT_SIZE);
+    assert(loaded_state.fuzz_input.as_const().memcmp_unsafe(input) == 0);
+    assert(tmp_alloc.offset() == tmp_initial_offset);
 
     assert(fuzz_::StoreStateStatus::SerializeFail ==
-           fuzz_::store_state(&err_bt, &store_rand, state_path, short_input));
+           fuzz_::store_state(&err_bt, state_scratch, &store_rand, state_path,
+                              &short_state));
 
     assert_with_trace(
         io::WriteFileStatus::Ok ==
-            io::write_file(&err_bt, state_path,
-                           Slice<u8>::init_unsafe(bad_serialized_buf,
-                                                  sizeof(bad_serialized_buf))),
+            io::write_file(
+                &err_bt, state_path,
+                Slice<u8>::init_unsafe(bad_serialized_buf, serialized_len)),
         &err_bt);
     assert(
-        fuzz_::LoadStateStatus::Corrupt ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, state_path, &loaded_file_input));
+        fuzz_::LoadStateStatus::BadFile ==
+        fuzz_::load_state(&err_bt, state_scratch, state_path, &loaded_state));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     // Null pointer arguments.
     assert(fuzz_::DeserializeStateStatus::Nullptr ==
-           fuzz_::deserialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf)),
-               nullptr));
+           fuzz_::deserialize_state(&err_bt, nullptr, &deser_state));
+    assert(fuzz_::SerializeStateStatus::Nullptr ==
+           fuzz_::serialize_state(&err_bt, nullptr, &ser_cursor));
     assert(fuzz_::StoreStateStatus::Nullptr ==
-           fuzz_::store_state(&err_bt, nullptr, state_path, input));
+           fuzz_::store_state(&err_bt, state_scratch, nullptr, state_path,
+                              &ser_state));
+    assert(fuzz_::StoreStateStatus::Nullptr ==
+           fuzz_::store_state(&err_bt, state_scratch, &store_rand, state_path,
+                              nullptr));
 
     u64 null_hash = 0;
     assert(fuzz_::HashFileStatus::Nullptr ==
@@ -673,38 +724,28 @@ int main() {
     assert(null_hash == U64_MAX);
 
     assert(fuzz_::LoadStateStatus::Nullptr ==
-           fuzz_::load_state(&err_bt, nullptr, state_path, &loaded_file_input));
-    assert(fuzz_::LoadStateStatus::Nullptr ==
-           fuzz_::load_state(&err_bt, &tmp_alloc, state_path, nullptr));
+           fuzz_::load_state(&err_bt, state_scratch, state_path, nullptr));
 
     // Reading a directory as state fails with ReadFail and restores alloc.
-    assert(
-        fuzz_::LoadStateStatus::ReadFail ==
-        fuzz_::load_state(&err_bt, &tmp_alloc, base_dir, &loaded_file_input));
+    assert(fuzz_::LoadStateStatus::ReadFail ==
+           fuzz_::load_state(&err_bt, state_scratch, base_dir, &loaded_state));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     // serialize_state rejects overlapping input/output without modifying the
     // output buffer.
-    u8 overlap_buf[fuzz_::STATE_SERIALIZED_SIZE];
+    u8 overlap_buf[SERIALIZED_BUF_CAP];
     __builtin_memset(overlap_buf, 0x5a, sizeof(overlap_buf));
-    assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
-           fuzz_::serialize_state(
-               &err_bt, Slice<u8>::init_unsafe(overlap_buf, INPUT_SIZE),
-               SliceMut<u8>::init_unsafe(overlap_buf, sizeof(overlap_buf))));
+    TestPersistedStateBacking overlap_backing;
+    fuzz_::PersistedState overlap_state =
+        make_test_persisted_state(&overlap_backing);
+    overlap_state.fuzz_input =
+        SliceMut<u8>::init_unsafe(overlap_buf, INPUT_SIZE);
+    WriteCursor overlap_cursor = WriteCursor::init(
+        SliceMut<u8>::init_unsafe(overlap_buf, sizeof(overlap_buf)));
+    assert(fuzz_::SerializeStateStatus::WriteFail ==
+           fuzz_::serialize_state(&err_bt, &overlap_state, &overlap_cursor));
     for (u64 i = 0; i < sizeof(overlap_buf); i++) {
         assert(overlap_buf[i] == (u8)0x5a);
-    }
-
-    u8 shifted_overlap_buf[fuzz_::STATE_SERIALIZED_SIZE + 8];
-    __builtin_memset(shifted_overlap_buf, 0x5a, sizeof(shifted_overlap_buf));
-    assert(fuzz_::SerializeStateStatus::InputOutputOverlap ==
-           fuzz_::serialize_state(
-               &err_bt,
-               Slice<u8>::init_unsafe(&shifted_overlap_buf[8], INPUT_SIZE),
-               SliceMut<u8>::init_unsafe(shifted_overlap_buf,
-                                         fuzz_::STATE_SERIALIZED_SIZE)));
-    for (u64 i = 0; i < sizeof(shifted_overlap_buf); i++) {
-        assert(shifted_overlap_buf[i] == (u8)0x5a);
     }
 
     // Exercise the engine state path computation and persistence across two
@@ -744,16 +785,19 @@ int main() {
                           io::read_file(&err_bt, engine_state_path, 16,
                                         &tmp_alloc, &engine_state_contents),
                       &err_bt);
-    assert(engine_state_contents.len() == fuzz_::STATE_SERIALIZED_SIZE);
-    Slice<u8> engine_state_input = Slice<u8>::init_dangling();
+    assert(engine_state_contents.len() == serialized_len);
+    TestPersistedStateBacking engine_backing;
+    fuzz_::PersistedState engine_state =
+        make_test_persisted_state(&engine_backing);
+    Cursor engine_cursor = Cursor::init(engine_state_contents.as_const());
     assert_with_trace(
         fuzz_::DeserializeStateStatus::Ok ==
-            fuzz_::deserialize_state(&err_bt, engine_state_contents.as_const(),
-                                     &engine_state_input),
+            fuzz_::deserialize_state(&err_bt, &engine_cursor, &engine_state),
         &err_bt);
-    assert(engine_state_input.len() == INPUT_SIZE);
+    assert(engine_cursor.is_finished());
+    assert(engine_state.fuzz_input.as_const().len() == INPUT_SIZE);
     for (u64 i = 0; i < INPUT_SIZE; i++) {
-        assert(engine_state_input.read_unsafe(i) == (u8)0);
+        assert(engine_state.fuzz_input.as_const().read_unsafe(i) == (u8)0);
     }
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
@@ -761,12 +805,11 @@ int main() {
 
     // The second run sees the valid nonzero state and writes it back
     // unchanged, even with a trailing slash in ZX_FUZZ_PATH.
-    assert_with_trace(
-        io::WriteFileStatus::Ok ==
-            io::write_file(
-                &err_bt, engine_state_path,
-                Slice<u8>::init_unsafe(serialized_buf, sizeof(serialized_buf))),
-        &err_bt);
+    assert_with_trace(io::WriteFileStatus::Ok ==
+                          io::write_file(&err_bt, engine_state_path,
+                                         Slice<u8>::init_unsafe(
+                                             serialized_buf, serialized_len)),
+                      &err_bt);
     run_fuzz_entry_child(engine_dir, true, 0);
 
     u8 engine_state_name_after[16];
@@ -780,10 +823,9 @@ int main() {
                           io::read_file(&err_bt, engine_state_path, 16,
                                         &tmp_alloc, &engine_state_contents),
                       &err_bt);
-    assert(engine_state_contents.len() == sizeof(serialized_buf));
-    assert(
-        engine_state_contents.as_const().memcmp_unsafe(Slice<u8>::init_unsafe(
-            serialized_buf, sizeof(serialized_buf))) == 0);
+    assert(engine_state_contents.len() == serialized_len);
+    assert(engine_state_contents.as_const().memcmp_unsafe(
+               Slice<u8>::init_unsafe(serialized_buf, serialized_len)) == 0);
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
@@ -792,9 +834,9 @@ int main() {
     // be produced normally.
     assert_with_trace(
         io::WriteFileStatus::Ok ==
-            io::write_file(&err_bt, engine_state_path,
-                           Slice<u8>::init_unsafe(bad_serialized_buf,
-                                                  sizeof(bad_serialized_buf))),
+            io::write_file(
+                &err_bt, engine_state_path,
+                Slice<u8>::init_unsafe(bad_serialized_buf, serialized_len)),
         &err_bt);
     run_fuzz_entry_child(engine_dir, false, 1);
 
