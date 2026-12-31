@@ -575,6 +575,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     fuzz_::Stats stats;
     __builtin_memset(&stats, 0, sizeof(stats));
+    stats.resets = state.persisted.n_resets;
 
     Timer lap_timer = Timer::init(state.timer.info());
 
@@ -588,15 +589,14 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                                                state.fuzz_input_limits);
         lap_timer.lap();
         params.make_input(params.usr_ctx, &input);
-        stats.make_input_ms = saturating_add_u64(stats.make_input_ms,
-                                                 lap_timer.lap() / 1'000'000);
+        stats.make_input_ns =
+            saturating_add_u64(stats.make_input_ns, lap_timer.lap());
 
         __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
         params.target(params.usr_ctx);
         __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
 
-        stats.target_ms =
-            saturating_add_u64(stats.target_ms, lap_timer.lap() / 1'000'000);
+        stats.target_ns = saturating_add_u64(stats.target_ns, lap_timer.lap());
 
         assert(input.n_read_() > 0);
 

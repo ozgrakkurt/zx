@@ -525,8 +525,16 @@ int main() {
     fuzz_::Stats const stats = {
         .num_iters = u64{123456},
         .max_knob_depth = u64{42},
-        .make_input_ms = u64{7},
-        .target_ms = u64{89},
+        .make_input_ns = u64{7'900'000},
+        .target_ns = u64{89'500'000},
+        .process_coverage_ns = u64{11'200'000},
+        .grouping_ns = u64{12'900'000},
+        .backtracking_ns = u64{13'100'000},
+        .exploration_ns = u64{14'800'000},
+        .grouping_iters = u64{101},
+        .backtracking_iters = u64{202},
+        .exploration_iters = u64{303},
+        .resets = u64{4},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{2'000'000'000});
 
@@ -534,8 +542,16 @@ int main() {
                                        "Iterations per second = 61728\n"
                                        "Total time (ms) = 2000\n"
                                        "Max knob depth = 42\n"
+                                       "Resets = 4\n"
                                        "Make input time (ms) = 7\n"
-                                       "Target time (ms) = 89\n";
+                                       "Target time (ms) = 89\n"
+                                       "Process coverage time (ms) = 11\n"
+                                       "Grouping time (ms) = 12\n"
+                                       "Grouping iterations = 101\n"
+                                       "Backtracking time (ms) = 13\n"
+                                       "Backtracking iterations = 202\n"
+                                       "Exploration time (ms) = 14\n"
+                                       "Exploration iterations = 303\n";
     Slice<u8> const expected_stats = Slice<u8>::init_unsafe(
         (u8 const *)expected_stats_text, sizeof(expected_stats_text) - 1);
 
@@ -553,8 +569,16 @@ int main() {
     fuzz_::Stats const zero_stats = {
         .num_iters = u64{0},
         .max_knob_depth = u64{0},
-        .make_input_ms = u64{0},
-        .target_ms = u64{0},
+        .make_input_ns = u64{0},
+        .target_ns = u64{0},
+        .process_coverage_ns = u64{0},
+        .grouping_ns = u64{0},
+        .backtracking_ns = u64{0},
+        .exploration_ns = u64{0},
+        .grouping_iters = u64{0},
+        .backtracking_iters = u64{0},
+        .exploration_iters = u64{0},
+        .resets = u64{0},
     };
     fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0});
 
@@ -562,8 +586,16 @@ int main() {
                                             "Iterations per second = 0\n"
                                             "Total time (ms) = 0\n"
                                             "Max knob depth = 0\n"
+                                            "Resets = 0\n"
                                             "Make input time (ms) = 0\n"
-                                            "Target time (ms) = 0\n";
+                                            "Target time (ms) = 0\n"
+                                            "Process coverage time (ms) = 0\n"
+                                            "Grouping time (ms) = 0\n"
+                                            "Grouping iterations = 0\n"
+                                            "Backtracking time (ms) = 0\n"
+                                            "Backtracking iterations = 0\n"
+                                            "Exploration time (ms) = 0\n"
+                                            "Exploration iterations = 0\n";
     Slice<u8> const expected_zero_stats =
         Slice<u8>::init_unsafe((u8 const *)expected_zero_stats_text,
                                sizeof(expected_zero_stats_text) - 1);
