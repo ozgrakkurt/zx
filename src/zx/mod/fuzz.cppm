@@ -115,6 +115,7 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
     Nullptr,
     UnexpectedErr,
+    WriteFail,
     OutOfMemory,
     AllocFail,
     InvalidState,
@@ -126,10 +127,9 @@ inline void serialize_state_cleanup_(Alloc *alloc, u64 alloc_initial_offset) {
 }
 
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
-                                            Alloc *alloc,
                                             PersistedState const *state,
-                                            SliceMut<u8> *out) {
-    if (out == nullptr || alloc == nullptr || state == nullptr) [[unlikely]] {
+                                            WriteCursor *out) {
+    if (out == nullptr || state == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::Nullptr;
     }
@@ -149,132 +149,71 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return SerializeStateStatus::InvalidState;
     }
 
-    if (state->groups_by_level.len() != FUZZ_INPUT_SIZE) [[unlikely]] {
+    if (state->knob_groups.has_unfinalized_level()) [[unlikely]] {
         Backtrace::collect(err_bt);
         return SerializeStateStatus::InvalidState;
     }
 
-    u8 n_groups_by_level[FUZZ_INPUT_SIZE];
-    u64 n_total_groups = 0;
-    for (u64 i = 0; i < state->groups_by_level.len(); i++) {
-        Slice<KnobGroup> const g =
-            state->groups_by_level.read_unsafe(i).as_const();
-
-        bool overflow = false;
-        u8 const n = u64_to_u8(g.len(), &overflow);
-        if (overflow) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return SerializeStateStatus::InvalidState;
-        }
-
-        n_groups_by_level[i] = n;
-        n_total_groups = add_unsafe_u64(n_total_groups, n);
-    }
-
     bool overflow = false;
-
-    // Sizes of the fixed buffers + integer fields + checksum (u64)
-    constexpr u64 FIXED_SIZE = u64{FUZZ_INPUT_SIZE} * 3__wbu + sizeof(u256) +
-                               sizeof(u64) + sizeof(u32) + sizeof(u64);
-
-    u64 const global_hit_map_size =
-        mul_u64(state->global_hit_map.len(), sizeof(u32), &overflow);
-    u64 const groups_size =
-        mul_u64(n_total_groups, sizeof(KnobGroup), &overflow);
-    u64 const dyn_size = add_u64(global_hit_map_size, groups_size, &overflow);
-    u64 const total_size = add_u64(dyn_size, FIXED_SIZE, &overflow);
-
+    u32 const global_hit_map_len =
+        u64_to_u32(state->global_hit_map.len(), &overflow);
     if (overflow) [[unlikely]] {
         Backtrace::collect(err_bt);
-        return SerializeStateStatus::UnexpectedErr;
+        return SerializeStateStatus::InvalidState;
     }
 
-    u64 const alloc_initial_offset = alloc->offset();
-
-    switch (alloc->alloc<u8>(err_bt, total_size, out)) {
-    case AllocStatus::Ok: {
-        break;
-    }
-    case AllocStatus::OutOfMemory: {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::OutOfMemory;
-        break;
-    }
-    default: {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::AllocFail;
-        break;
-    }
-    }
-
-    WriteCursor w = WriteCursor::init(*out);
+    u64 const initial_offset = out->offset();
 
     if (WriteCursor::Status::Ok !=
-        w.write_buf(err_bt, state->fuzz_input.as_const())) [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
+        out->write_buf(err_bt, state->fuzz_input.as_const())) [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
     }
 
     if (WriteCursor::Status::Ok !=
-        w.write_buf(err_bt, state->current_knob_group.as_const()))
+        out->write_buf(err_bt, state->current_knob_group.as_const()))
         [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
+        return SerializeStateStatus::WriteFail;
+    }
+
+    KnobGroups::SerializeStatus const knob_groups_status =
+        state->knob_groups.serialize(err_bt, out);
+    if (KnobGroups::SerializeStatus::Ok != knob_groups_status) [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
+    }
+
+    if (WriteCursor::Status::Ok != out->write<u32>(err_bt, global_hit_map_len))
+        [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
     }
 
     if (WriteCursor::Status::Ok !=
-        w.write<u256>(err_bt, state->discovery_bitset)) [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
-    }
-
-    if (WriteCursor::Status::Ok != w.write<u64>(err_bt, state->n_resets))
+        out->write_buf(err_bt,
+                       state->global_hit_map.as_const().cast_static<u8>()))
         [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
-    }
-
-    if (WriteCursor::Status::Ok != w.write<u32>(err_bt, state->current_level))
-        [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
+        return SerializeStateStatus::WriteFail;
     }
 
     if (WriteCursor::Status::Ok !=
-        w.write_buf(err_bt,
-                    Slice<u8>::init_unsafe(n_groups_by_level, FUZZ_INPUT_SIZE)))
-        [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
+        out->write<u256>(err_bt, state->discovery_bitset)) [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
     }
 
-    for (u64 i = 0; i < state->groups_by_level.len(); i++) {
-        Slice<u8> buf =
-            state->groups_by_level.read_unsafe(i).as_const().cast_static<u8>();
-        if (WriteCursor::Status::Ok != w.write_buf(err_bt, buf)) [[unlikely]] {
-            serialize_state_cleanup_(alloc, alloc_initial_offset);
-            return SerializeStateStatus::UnexpectedErr;
-        }
+    if (WriteCursor::Status::Ok != out->write<u64>(err_bt, state->n_resets))
+        [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
     }
 
     if (WriteCursor::Status::Ok !=
-        w.write_buf(err_bt, state->global_hit_map.as_const().cast_static<u8>()))
-        [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
+        out->write<u32>(err_bt, state->current_level)) [[unlikely]] {
+        return SerializeStateStatus::WriteFail;
     }
 
-    u64 const checksum = rapidhash_v3::hash(w.written(), 0);
+    Slice<u8> const written = out->buf().as_const().slice_unsafe(
+        initial_offset, sub_unsafe_u64(out->offset(), initial_offset));
+    u64 const checksum = rapidhash_v3::hash(written, 0);
 
-    if (WriteCursor::Status::Ok != w.write<u64>(err_bt, checksum))
+    if (WriteCursor::Status::Ok != out->write<u64>(err_bt, checksum))
         [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        return SerializeStateStatus::UnexpectedErr;
-    }
-
-    if (w.offset() != total_size || !w.is_finished()) [[unlikely]] {
-        serialize_state_cleanup_(alloc, alloc_initial_offset);
-        Backtrace::collect(err_bt);
         return SerializeStateStatus::UnexpectedErr;
     }
 
