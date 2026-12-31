@@ -523,8 +523,16 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
 struct Stats {
     u64 num_iters;
     u64 max_knob_depth;
-    u64 make_input_ms;
-    u64 target_ms;
+    u64 make_input_ns;
+    u64 target_ns;
+    u64 process_coverage_ns;
+    u64 grouping_ns;
+    u64 backtracking_ns;
+    u64 exploration_ns;
+    u64 grouping_iters;
+    u64 backtracking_iters;
+    u64 exploration_iters;
+    u64 resets;
 };
 
 inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
@@ -586,12 +594,45 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_u64(stats->max_knob_depth, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
+    stats_fmt.push_cstr_unsafe("Resets = ", &stats_overflow);
+    stats_fmt.push_u64(stats->resets, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
     stats_fmt.push_cstr_unsafe("Make input time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->make_input_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->make_input_ns / 1'000'000, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Target time (ms) = ", &stats_overflow);
-    stats_fmt.push_u64(stats->target_ms, &stats_overflow);
+    stats_fmt.push_u64(stats->target_ns / 1'000'000, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Process coverage time (ms) = ",
+                               &stats_overflow);
+    stats_fmt.push_u64(stats->process_coverage_ns / 1'000'000, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Grouping time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->grouping_ns / 1'000'000, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Grouping iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->grouping_iters, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Backtracking time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->backtracking_ns / 1'000'000, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Backtracking iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->backtracking_iters, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Exploration time (ms) = ", &stats_overflow);
+    stats_fmt.push_u64(stats->exploration_ns / 1'000'000, &stats_overflow);
+    stats_fmt.push_char('\n', &stats_overflow);
+
+    stats_fmt.push_cstr_unsafe("Exploration iterations = ", &stats_overflow);
+    stats_fmt.push_u64(stats->exploration_iters, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
     assert(!stats_overflow);
 
