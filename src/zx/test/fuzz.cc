@@ -48,8 +48,8 @@ static CString join_path(u8 *buf, u64 buf_len, Slice<u8> dir, Slice<u8> name) {
 struct TestPersistedStateBacking {
     u8 fuzz_input[fuzz_::FUZZ_INPUT_SIZE];
     u8 current_knob_group[fuzz_::FUZZ_INPUT_SIZE];
-    fuzz_::KnobGroup knob_storage[1];
-    u32 knob_ends[1];
+    fuzz_::KnobGroup knob_storage[4];
+    u32 knob_ends[4];
     u32 global_hit_map[1];
 };
 
@@ -58,8 +58,8 @@ make_test_persisted_state(TestPersistedStateBacking *backing) {
     __builtin_memset(backing, 0, sizeof(*backing));
     fuzz_::KnobGroups const knob_groups = {
         .m_storage =
-            SliceMut<fuzz_::KnobGroup>::init_unsafe(backing->knob_storage, 1),
-        .m_ends = SliceMut<u32>::init_unsafe(backing->knob_ends, 1),
+            SliceMut<fuzz_::KnobGroup>::init_unsafe(backing->knob_storage, 4),
+        .m_ends = SliceMut<u32>::init_unsafe(backing->knob_ends, 4),
         .m_n_levels = 0,
     };
     return fuzz_::PersistedState{
@@ -281,10 +281,19 @@ static void unused_make_input(void *, fuzz::Input *) { panic(); }
 
 static void unused_target(void *) { panic(); }
 
-static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
-                                 i32 expected_exit_code) {
+static void consume_one_make_input(void *, fuzz::Input *input) {
+    (void)input->next(1);
+}
+
+static void exit_42_target(void *) { sys::exit_group(42); }
+
+static void panic_target(void *) { panic(); }
+
+static void run_fuzz_entry_child_custom(
+    CString fuzz_path, bool trailing_slash, i8_c *secs_env,
+    i32 expected_exit_code, void *usr_ctx,
+    void (*make_input)(void *, fuzz::Input *), void (*target)(void *)) {
     i8_c fuzz_env[] = "ZX_FUZZ=1";
-    i8_c secs_env[] = "ZX_FUZZ_SECS=0";
 
     u8 fuzz_path_env_buf[512];
     __builtin_memset(fuzz_path_env_buf, 0, sizeof(fuzz_path_env_buf));
@@ -317,9 +326,9 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
             .argc = 0,
             .argv = nullptr,
             .envp = envp,
-            .usr_ctx = nullptr,
-            .make_input = unused_make_input,
-            .target = unused_target,
+            .usr_ctx = usr_ctx,
+            .make_input = make_input,
+            .target = target,
         };
         fuzz::entry(params);
         sys::exit_group(99);
@@ -330,6 +339,14 @@ static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
     assert((i64_c)wait_res == pid);
     assert((status & 0x7f) == 0);
     assert(((status >> 8) & 0xff) == expected_exit_code);
+}
+
+static void run_fuzz_entry_child(CString fuzz_path, bool trailing_slash,
+                                 i32 expected_exit_code) {
+    i8_c secs_env[] = "ZX_FUZZ_SECS=0";
+    run_fuzz_entry_child_custom(fuzz_path, trailing_slash, secs_env,
+                                expected_exit_code, nullptr, unused_make_input,
+                                unused_target);
 }
 
 int main() {
@@ -859,6 +876,165 @@ int main() {
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
+
+    // A populated persisted state (finalized knob levels, nonzero
+    // current_level, discovery bitset and resets) round-trips through the
+    // engine's load_state/on_exit path unchanged.
+    {
+        u8 populated_ser_buf[SERIALIZED_BUF_CAP];
+        __builtin_memset(populated_ser_buf, 0, sizeof(populated_ser_buf));
+        TestPersistedStateBacking populated_backing;
+        fuzz_::PersistedState populated =
+            make_test_persisted_state(&populated_backing);
+        for (u64 i = 0; i < INPUT_SIZE; i++) {
+            populated.fuzz_input.write_unsafe(i, (u8)(i * 3 + 1));
+            populated.current_knob_group.write_unsafe(i, (u8)(i * 5 + 2));
+        }
+        populated.global_hit_map.write_unsafe(0, 0xdeadbeef);
+        populated.discovery_bitset = ((u256)1 << 130) | (u256)7;
+        populated.n_resets = 7;
+        fuzz_::KnobGroup const g0 = {
+            .values_bitset = (u256)0b11,
+            .backtrack_discovery_bitset = (u256)1,
+            .hash = 11,
+        };
+        fuzz_::KnobGroup const g1 = {
+            .values_bitset = (u256)0b101,
+            .backtrack_discovery_bitset = (u256)2,
+            .hash = 12,
+        };
+        assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+               populated.knob_groups.push_group(&err_bt, g0));
+        assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+               populated.knob_groups.finish_level(&err_bt));
+        assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+               populated.knob_groups.push_group(&err_bt, g1));
+        assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+               populated.knob_groups.finish_level(&err_bt));
+        populated.current_level = 2;
+
+        WriteCursor populated_wc = WriteCursor::init(SliceMut<u8>::init_unsafe(
+            populated_ser_buf, sizeof(populated_ser_buf)));
+        assert_with_trace(
+            fuzz_::SerializeStateStatus::Ok ==
+                fuzz_::serialize_state(&err_bt, &populated, &populated_wc),
+            &err_bt);
+        u64 const populated_len = populated_wc.offset();
+        assert(populated_len > serialized_len);
+
+        assert_with_trace(
+            io::WriteFileStatus::Ok ==
+                io::write_file(
+                    &err_bt, engine_state_path,
+                    Slice<u8>::init_unsafe(populated_ser_buf, populated_len)),
+            &err_bt);
+        run_fuzz_entry_child(engine_dir, false, 0);
+
+        assert_with_trace(io::ReadFileStatus::Ok ==
+                              io::read_file(&err_bt, engine_state_path, 16,
+                                            &tmp_alloc, &engine_state_contents),
+                          &err_bt);
+        assert(engine_state_contents.len() == populated_len);
+        assert(engine_state_contents.as_const().memcmp_unsafe(
+                   Slice<u8>::init_unsafe(populated_ser_buf, populated_len)) ==
+               0);
+        assert_with_trace(AllocResizeStatus::Ok ==
+                              tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                          &err_bt);
+    }
+
+    // Crashing inputs are re-run through the engine before the main loop.
+    {
+        u8 rerun_dir_buf[128];
+        CString const rerun_dir =
+            make_engine_dir(&err_bt, rerun_dir_buf, sizeof(rerun_dir_buf));
+        remove_dir_and_files_if_exists(rerun_dir);
+        mkdir_or_panic(rerun_dir);
+        assert_with_trace(
+            fuzz_::SaveCrashingInputStatus::Ok ==
+                fuzz_::save_crashing_input_impl(&err_bt, rerun_dir, input),
+            &err_bt);
+        i8_c secs_zero[] = "ZX_FUZZ_SECS=0";
+        run_fuzz_entry_child_custom(rerun_dir, false, secs_zero, 42, nullptr,
+                                    consume_one_make_input, exit_42_target);
+        remove_dir_and_files_if_exists(rerun_dir);
+    }
+
+    // A panic inside the fuzz target saves the current fuzz input through
+    // save_crashing_input_ and exits.
+    {
+        u8 panic_dir_buf[128];
+        CString const panic_dir =
+            make_engine_dir(&err_bt, panic_dir_buf, sizeof(panic_dir_buf));
+        remove_dir_and_files_if_exists(panic_dir);
+        mkdir_or_panic(panic_dir);
+        i8_c secs_one[] = "ZX_FUZZ_SECS=1";
+        run_fuzz_entry_child_custom(panic_dir, false, secs_one, 1, nullptr,
+                                    consume_one_make_input, panic_target);
+
+        Slice<Slice<u8>> panic_loaded = Slice<Slice<u8>>::init_dangling();
+        assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
+                              fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc,
+                                                          panic_dir,
+                                                          &panic_loaded),
+                          &err_bt);
+        assert(panic_loaded.len() == 1);
+        assert(panic_loaded.read_unsafe(0).len() == INPUT_SIZE);
+        u8 zero_input[INPUT_SIZE];
+        __builtin_memset(zero_input, 0, sizeof(zero_input));
+        assert(panic_loaded.read_unsafe(0).memcmp_unsafe(Slice<u8>::init_unsafe(
+                   zero_input, sizeof(zero_input))) == 0);
+        assert_with_trace(AllocResizeStatus::Ok ==
+                              tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                          &err_bt);
+        remove_dir_and_files_if_exists(panic_dir);
+    }
+
+    // A failed crash-save (the hash path is a directory) still exits cleanly
+    // and goes through the panic warning path.
+    {
+        u8 panic_fail_dir_buf[128];
+        CString const panic_fail_dir = make_engine_dir(
+            &err_bt, panic_fail_dir_buf, sizeof(panic_fail_dir_buf));
+        remove_dir_and_files_if_exists(panic_fail_dir);
+        mkdir_or_panic(panic_fail_dir);
+
+        u8 panic_fail_crash_buf[256];
+        CString const panic_fail_crash =
+            make_path(panic_fail_crash_buf, sizeof(panic_fail_crash_buf),
+                      panic_fail_dir.as_slice(), "/crash");
+        mkdir_or_panic(panic_fail_crash);
+        u8 panic_fail_crash_slash_buf[258];
+        CString const panic_fail_crash_slash = make_path(
+            panic_fail_crash_slash_buf, sizeof(panic_fail_crash_slash_buf),
+            panic_fail_dir.as_slice(), "/crash/");
+
+        u8 zero_input[INPUT_SIZE];
+        __builtin_memset(zero_input, 0, sizeof(zero_input));
+        u64 const zero_hash = rapidhash_v3::hash(
+            Slice<u8>::init_unsafe(zero_input, sizeof(zero_input)), 0);
+        u8 hash_dir_buf[512];
+        CString const hash_dir =
+            make_crash_file_path(hash_dir_buf, sizeof(hash_dir_buf),
+                                 panic_fail_crash_slash.as_slice(), zero_hash);
+        mkdir_or_panic(hash_dir);
+
+        i8_c secs_one[] = "ZX_FUZZ_SECS=1";
+        run_fuzz_entry_child_custom(panic_fail_dir, false, secs_one, 1, nullptr,
+                                    consume_one_make_input, panic_target);
+
+        Slice<Slice<u8>> panic_loaded = Slice<Slice<u8>>::init_dangling();
+        assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
+                              fuzz_::load_crashing_inputs(&err_bt, &tmp_alloc,
+                                                          panic_fail_dir,
+                                                          &panic_loaded),
+                          &err_bt);
+        assert(panic_loaded.len() == 0);
+        assert_with_trace(AllocResizeStatus::Ok ==
+                              tmp_alloc.resize(&err_bt, tmp_initial_offset),
+                          &err_bt);
+        remove_dir_and_files_if_exists(panic_fail_dir);
+    }
 
     // A broken state file is a hard error; atomic writes mean it should never
     // be produced normally.

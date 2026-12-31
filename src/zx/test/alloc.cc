@@ -173,6 +173,7 @@ static void do_test_aligned_copy_from(Backtrace *err_bt) {
         SliceMut<u8> small_out = SliceMut<u8>::init_dangling();
         assert(AllocStatus::OutOfMemory ==
                small.aligned_copy_from<u8>(err_bt, 16, src, &small_out));
+        assert(small.offset() == 0);
     }
 
     // Overlapping source and destination is rejected.
@@ -187,6 +188,7 @@ static void do_test_aligned_copy_from(Backtrace *err_bt) {
         assert(AllocStatus::Overlapping ==
                overlap_alloc.aligned_copy_from<u8>(err_bt, 16, overlapping_src,
                                                    &overlap_out));
+        assert(overlap_alloc.offset() == 0);
     }
     {
         alignas(64) u8 overlap_mem[256];
@@ -199,6 +201,7 @@ static void do_test_aligned_copy_from(Backtrace *err_bt) {
         assert(
             AllocStatus::Overlapping ==
             overlap_alloc.copy_from<u8>(err_bt, overlapping_src, &overlap_out));
+        assert(overlap_alloc.offset() == 0);
     }
 }
 

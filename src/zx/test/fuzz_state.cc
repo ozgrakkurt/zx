@@ -135,6 +135,19 @@ static void test_input() {
     assert(input.next(200) == 128);
     assert(input.limits_().read_unsafe(5) == 200);
     assert(input.n_read_() == 6);
+
+    u8 knobs2[3] = {255, 254, 0};
+    u8 limits2[3];
+    __builtin_memset(limits2, 0xaa, sizeof(limits2));
+    fuzz::Input input2 =
+        fuzz::Input::init_(Slice<u8>::init_unsafe(knobs2, sizeof(knobs2)),
+                           SliceMut<u8>::init_unsafe(limits2, sizeof(limits2)));
+    assert(input2.next(1) == 0);
+    assert(input2.limits_().read_unsafe(0) == 1);
+    assert(input2.next(10) == 4);
+    assert(input2.limits_().read_unsafe(1) == 10);
+    assert(input2.next(3) == 0);
+    assert(input2.limits_().read_unsafe(2) == 3);
 }
 
 static void test_serialize_deserialize(Backtrace *err_bt) {
@@ -299,23 +312,50 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
                fuzz_::deserialize_state(err_bt, &c, &bad_out));
     }
 
-    // Truncated input at several boundaries.
+    // Truncated input at several boundaries, including each field transition.
     {
-        StateBacking trunc_backing;
-        fuzz_::PersistedState trunc_out = make_state(&trunc_backing);
-
-        Cursor c = Cursor::init(Slice<u8>::init_unsafe(ser_buf, 10));
-        assert(fuzz_::DeserializeStateStatus::InvalidInput ==
-               fuzz_::deserialize_state(err_bt, &c, &trunc_out));
-
-        c = Cursor::init(
-            Slice<u8>::init_unsafe(ser_buf, fuzz_::FUZZ_INPUT_SIZE + 10));
-        assert(fuzz_::DeserializeStateStatus::InvalidInput ==
-               fuzz_::deserialize_state(err_bt, &c, &trunc_out));
-
-        c = Cursor::init(Slice<u8>::init_unsafe(ser_buf, serialized_len - 1));
-        assert(fuzz_::DeserializeStateStatus::InvalidInput ==
-               fuzz_::deserialize_state(err_bt, &c, &trunc_out));
+        u64 const S = fuzz_::FUZZ_INPUT_SIZE;
+        u64 const knob_groups_size =
+            sizeof(u32) + 2 * sizeof(u32) + 3 * sizeof(fuzz_::KnobGroup);
+        u64 const after_knob_groups = 2 * S + knob_groups_size;
+        u64 const hit_map_len = 4;
+        u64 const after_hit_map =
+            after_knob_groups + sizeof(u32) + hit_map_len * sizeof(u32);
+        u64 const after_bitset = after_hit_map + sizeof(u256);
+        u64 const after_resets = after_bitset + sizeof(u64);
+        u64 const after_level = after_resets + sizeof(u32);
+        assert(after_level + sizeof(u64) == serialized_len);
+        u64 const offsets[] = {
+            0,
+            1,
+            S - 1,
+            S,
+            S + 1,
+            2 * S - 1,
+            2 * S,
+            2 * S + sizeof(u32),
+            2 * S + sizeof(u32) + 2 * sizeof(u32),
+            after_knob_groups - 1,
+            after_knob_groups,
+            after_knob_groups + sizeof(u32),
+            after_hit_map - 1,
+            after_hit_map,
+            after_bitset - 1,
+            after_bitset,
+            after_resets - 1,
+            after_resets,
+            after_level - 1,
+            after_level,
+            serialized_len - 1,
+        };
+        for (u64 i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+            StateBacking trunc_backing;
+            fuzz_::PersistedState trunc_out = make_state(&trunc_backing);
+            Cursor c =
+                Cursor::init(Slice<u8>::init_unsafe(ser_buf, offsets[i]));
+            assert(fuzz_::DeserializeStateStatus::InvalidInput ==
+                   fuzz_::deserialize_state(err_bt, &c, &trunc_out));
+        }
     }
 
     // Global hit map length mismatch.
@@ -896,6 +936,19 @@ static void test_save_load_crashing_inputs(Backtrace *err_bt) {
         __builtin_memset(&entry, 0, sizeof(entry));
         set_entry_name(&entry, input);
 
+        // Non-regular entries are skipped without touching the list or alloc.
+        {
+            io::DirEntry dir_entry = entry;
+            dir_entry.type = io::DirEntryType::Directory;
+            u64 const before_dir = alloc.offset();
+            u64 const list_before = list.n_written();
+            assert(fuzz_::LoadCrashingInputsStatus::Ok ==
+                   fuzz_::load_crashing_input_(err_bt, &alloc, crash_dir_slash,
+                                               &dir_entry, &list));
+            assert(alloc.offset() == before_dir);
+            assert(list.n_written() == list_before);
+        }
+
         // Directory path missing leading slash or trailing slash.
         assert(fuzz_::LoadCrashingInputsStatus::BadDirPath ==
                fuzz_::load_crashing_input_(err_bt, &alloc,
@@ -943,6 +996,55 @@ static void test_save_load_crashing_inputs(Backtrace *err_bt) {
                                            &list));
 
         assert(alloc.offset() >= alloc_before);
+    }
+
+    // More than the supported number of crash files fails with TooManyFiles
+    // through the public load_crashing_inputs path.
+    {
+        u8 *many_arena = nullptr;
+        constexpr u64 MANY_ARENA_CAP = u64{8} << 20;
+        assert_with_trace(sys::MMapStatus::Ok ==
+                              sys::mmap(err_bt, nullptr, MANY_ARENA_CAP,
+                                        sys::PROT_READ | sys::PROT_WRITE,
+                                        sys::MAP_PRIVATE | sys::MAP_ANONYMOUS,
+                                        -1, 0, &many_arena),
+                          err_bt);
+        Alloc many_alloc =
+            Alloc::init(SliceMut<u8>::init_unsafe(many_arena, MANY_ARENA_CAP));
+
+        // crash_dir already has the saved input; add 1024 more valid ones.
+        for (u64 i = 0; i < 1024; i++) {
+            u8 variant[fuzz_::FUZZ_INPUT_SIZE];
+            __builtin_memset(variant, 0, sizeof(variant));
+            __builtin_memcpy(variant, &i, sizeof(i));
+            u64 const variant_hash = rapidhash_v3::hash(
+                Slice<u8>::init_unsafe(variant, sizeof(variant)), 0);
+            u8 name_buf[16];
+            Fmt name_fmt = Fmt::init(
+                SliceMut<u8>::init_unsafe(name_buf, sizeof(name_buf)));
+            bool name_overflow = false;
+            name_fmt.push_hex_bytes(
+                Slice<u8>::init_from_ptr_unsafe<u64>(&variant_hash),
+                &name_overflow);
+            assert(!name_overflow);
+            u8 variant_path_buf[512];
+            CString const variant_path =
+                join_path_slice(variant_path_buf, sizeof(variant_path_buf),
+                                crash_dir_slash, name_fmt.written());
+            assert_with_trace(io::WriteFileStatus::Ok ==
+                                  io::write_file(err_bt, variant_path,
+                                                 Slice<u8>::init_unsafe(
+                                                     variant, sizeof(variant))),
+                              err_bt);
+        }
+
+        Slice<Slice<u8>> many_loaded = Slice<Slice<u8>>::init_dangling();
+        assert(fuzz_::LoadCrashingInputsStatus::TooManyFiles ==
+               fuzz_::load_crashing_inputs(err_bt, &many_alloc, root,
+                                           &many_loaded));
+        assert_with_trace(sys::MMapStatus::Ok ==
+                              sys::munmap(err_bt, many_arena, MANY_ARENA_CAP),
+                          err_bt);
     }
 
     // Cleanup crash dir and saved crash files.

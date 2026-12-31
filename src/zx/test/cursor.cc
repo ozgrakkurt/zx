@@ -163,9 +163,21 @@ void test_cursor(Backtrace *err_bt) {
     assert_with_trace(Cursor::Status::Ok == cur.skip(err_bt, 5), err_bt);
     assert(cur.offset() == 22);
 
+    // OutOfBounds on skip leaves the cursor unchanged.
+    assert(Cursor::Status::OutOfBounds == cur.skip(err_bt, 100));
+    assert(cur.offset() == 22);
+
     // OutOfBounds on read
     u64 dummy;
     assert(Cursor::Status::OutOfBounds == cur.read(err_bt, &dummy));
+
+    // IntegerOverflow on read.
+    Cursor cur_read_overflow = Cursor::init(written);
+    cur_read_overflow.m_offset = ~u64{0} - 2;
+    u32 dummy32 = 0;
+    assert(Cursor::Status::IntegerOverflow ==
+           cur_read_overflow.read(err_bt, &dummy32));
+    assert(cur_read_overflow.offset() == ~u64{0} - 2);
 
     // seek
     assert_with_trace(Cursor::Status::Ok == cur.seek(err_bt, 10), err_bt);

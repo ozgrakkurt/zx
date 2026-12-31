@@ -244,6 +244,7 @@ static void test_bad_entries(Backtrace *err_bt) {
     {
         io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
         assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
     }
 
     // reclen not aligned to LinuxDirent64Header alignment.
@@ -254,6 +255,7 @@ static void test_bad_entries(Backtrace *err_bt) {
     {
         io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
         assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
     }
 
     // Name is not NUL-terminated within the record.
@@ -265,6 +267,31 @@ static void test_bad_entries(Backtrace *err_bt) {
     {
         io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
         assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
+    }
+
+    // Empty name.
+    __builtin_memset(raw, 0, sizeof(raw));
+    header = (sys::LinuxDirent64Header *)raw;
+    header->d_reclen = 24;
+    header->d_type = sys::DT_REG;
+    raw[sys::LINUX_DIRENT64_HEADER_SIZE] = 0;
+    {
+        io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
+        assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
+    }
+
+    // Truncated record: header claims a larger reclen than the buffer holds.
+    __builtin_memset(raw, 0, sizeof(raw));
+    header = (sys::LinuxDirent64Header *)raw;
+    header->d_reclen = 24;
+    header->d_type = sys::DT_REG;
+    {
+        io::DirIter iter =
+            make_crafted_iter(raw, sys::LINUX_DIRENT64_HEADER_SIZE + 4);
+        assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
     }
 
     // Name longer than DIR_ENTRY_NAME_LIMIT.
@@ -277,6 +304,26 @@ static void test_bad_entries(Backtrace *err_bt) {
     {
         io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
         assert(io::DirIterStatus::BadEntry == iter.next(err_bt, &entry));
+        assert(io::DirIterStatus::AlreadyFailed == iter.next(err_bt, &entry));
+    }
+
+    // A name exactly at DIR_ENTRY_NAME_LIMIT is accepted.
+    __builtin_memset(raw, 0, sizeof(raw));
+    header = (sys::LinuxDirent64Header *)raw;
+    header->d_reclen = 280;
+    header->d_type = sys::DT_REG;
+    __builtin_memset(raw + sys::LINUX_DIRENT64_HEADER_SIZE, 'a',
+                     io::DIR_ENTRY_NAME_LIMIT);
+    raw[sys::LINUX_DIRENT64_HEADER_SIZE + io::DIR_ENTRY_NAME_LIMIT] = 0;
+    {
+        io::DirIter iter = make_crafted_iter(raw, sizeof(raw));
+        assert_with_trace(io::DirIterStatus::Ok == iter.next(err_bt, &entry),
+                          err_bt);
+        assert(entry.name_len == io::DIR_ENTRY_NAME_LIMIT);
+        assert(entry.type == io::DirEntryType::Regular);
+        for (u64 i = 0; i < io::DIR_ENTRY_NAME_LIMIT; i++) {
+            assert(entry.name[i] == (u8)'a');
+        }
     }
 
     // "." and ".." are skipped while following entries are returned.

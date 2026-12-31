@@ -90,6 +90,8 @@ static void test_levels(Backtrace *err_bt) {
     assert_with_trace(fuzz_::KnobGroups::InitStatus::Ok ==
                           fuzz_::KnobGroups::init(err_bt, &alloc, 8, 4, &kg),
                       err_bt);
+    assert(kg.n_levels() == 4);
+    assert(kg.n_finalized_levels() == 0);
 
     fuzz_::KnobGroup const g0 = make_group(10, 0b101, 0b110);
     fuzz_::KnobGroup const g1a = make_group(20, 0b1, 0b10);
@@ -107,6 +109,8 @@ static void test_levels(Backtrace *err_bt) {
                           kg.finish_level(err_bt),
                       err_bt);
     assert(!kg.has_unfinalized_level());
+    assert(kg.n_levels() == 4);
+    assert(kg.n_finalized_levels() == 1);
 
     SliceMut<fuzz_::KnobGroup> level;
     assert(fuzz_::KnobGroups::GetLevelStatus::Nullptr ==
@@ -131,6 +135,7 @@ static void test_levels(Backtrace *err_bt) {
                           kg.finish_level(err_bt),
                       err_bt);
     assert(!kg.has_unfinalized_level());
+    assert(kg.n_finalized_levels() == 2);
     assert_with_trace(fuzz_::KnobGroups::GetLevelStatus::Ok ==
                           kg.get_level_mut(err_bt, 1, &level),
                       err_bt);
@@ -163,6 +168,8 @@ static void test_levels(Backtrace *err_bt) {
     // Pop level 3 and replace it.
     assert_with_trace(
         fuzz_::KnobGroups::PopLevelStatus::Ok == kg.pop_level(err_bt), err_bt);
+    assert(kg.n_levels() == 4);
+    assert(kg.n_finalized_levels() == 3);
     assert(fuzz_::KnobGroups::GetLevelStatus::NotFound ==
            kg.get_level_mut(err_bt, 3, &level));
     assert_with_trace(fuzz_::KnobGroups::GetLevelStatus::Ok ==
@@ -234,6 +241,56 @@ static void test_pop_and_capacity(Backtrace *err_bt) {
                       err_bt);
     assert(fuzz_::KnobGroups::PushGroupStatus::OutOfCapacity ==
            full.push_group(err_bt, make_group(3, 3, 3)));
+}
+
+static void test_reset(Backtrace *err_bt) {
+    alignas(64) u8 mem[4096];
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, sizeof(mem)));
+    fuzz_::KnobGroups kg;
+    assert_with_trace(fuzz_::KnobGroups::InitStatus::Ok ==
+                          fuzz_::KnobGroups::init(err_bt, &alloc, 4, 3, &kg),
+                      err_bt);
+
+    fuzz_::KnobGroup const g0 = make_group(1, 0b11, 0b1);
+    fuzz_::KnobGroup const g1 = make_group(2, 0b101, 0b10);
+    assert_with_trace(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+                          kg.push_group(err_bt, g0),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+                          kg.finish_level(err_bt),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+                          kg.push_group(err_bt, g1),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+                          kg.finish_level(err_bt),
+                      err_bt);
+    assert(kg.n_finalized_levels() == 2);
+    assert(kg.has_unfinalized_level() == false);
+
+    kg.reset();
+    assert(kg.n_levels() == 3);
+    assert(kg.n_finalized_levels() == 0);
+    assert(!kg.has_unfinalized_level());
+    assert(kg.m_ends.read_unsafe(0) == 0);
+
+    // New groups start from level 0 again.
+    fuzz_::KnobGroup const g2 = make_group(3, 0b111, 0b11);
+    assert_with_trace(fuzz_::KnobGroups::PushGroupStatus::Ok ==
+                          kg.push_group(err_bt, g2),
+                      err_bt);
+    assert(kg.has_unfinalized_level());
+    assert_with_trace(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
+                          kg.finish_level(err_bt),
+                      err_bt);
+    assert(kg.n_finalized_levels() == 1);
+
+    SliceMut<fuzz_::KnobGroup> level;
+    assert_with_trace(fuzz_::KnobGroups::GetLevelStatus::Ok ==
+                          kg.get_level_mut(err_bt, 0, &level),
+                      err_bt);
+    assert(level.len() == 1);
+    assert(groups_equal(level.read_unsafe(0), g2));
 }
 
 static void test_serialize_deserialize(Backtrace *err_bt) {
@@ -320,6 +377,8 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
                       err_bt);
     assert(reader.is_finished());
     assert(out.m_n_levels == 2);
+    assert(out.n_finalized_levels() == 2);
+    assert(out.n_levels() == 3);
     assert(out.has_unfinalized_level() == false);
 
     SliceMut<fuzz_::KnobGroup> level;
@@ -372,6 +431,7 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
         err_bt);
     assert(empty_reader.is_finished());
     assert(out.m_n_levels == 0);
+    assert(out.n_finalized_levels() == 0);
     assert(!out.has_unfinalized_level());
     assert(out.m_ends.read_unsafe(0) == 0);
 
@@ -465,6 +525,77 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     assert(
         fuzz_::KnobGroups::DeserializeStatus::UnexpectedErr ==
         fuzz_::KnobGroups::deserialize(err_bt, &overlap_reader, &overlap_out));
+
+    // Deserializing exactly into a container with no spare levels succeeds,
+    // but further pushes fail because all levels are already finalized.
+    {
+        alignas(64) u8 full_mem[4096];
+        Alloc full_alloc =
+            Alloc::init(SliceMut<u8>::init_unsafe(full_mem, sizeof(full_mem)));
+        fuzz_::KnobGroups full;
+        assert_with_trace(
+            fuzz_::KnobGroups::InitStatus::Ok ==
+                fuzz_::KnobGroups::init(err_bt, &full_alloc, 4, 2, &full),
+            err_bt);
+        Cursor full_reader = Cursor::init(serialized);
+        assert_with_trace(
+            fuzz_::KnobGroups::DeserializeStatus::Ok ==
+                fuzz_::KnobGroups::deserialize(err_bt, &full_reader, &full),
+            err_bt);
+        assert(full_reader.is_finished());
+        assert(full.n_levels() == 2);
+        assert(full.n_finalized_levels() == 2);
+        assert(!full.has_unfinalized_level());
+        assert(fuzz_::KnobGroups::PushGroupStatus::OutOfCapacity ==
+               full.push_group(err_bt, g2));
+        SliceMut<fuzz_::KnobGroup> full_level;
+        assert_with_trace(fuzz_::KnobGroups::GetLevelStatus::Ok ==
+                              full.get_level_mut(err_bt, 1, &full_level),
+                          err_bt);
+        assert(full_level.len() == 1);
+        assert(groups_equal(full_level.read_unsafe(0), g1));
+    }
+
+    // Overlapping input and m_ends destination yields UnexpectedErr.
+    {
+        alignas(64) u8 ends_overlap_buf[4096];
+        __builtin_memset(ends_overlap_buf, 0, sizeof(ends_overlap_buf));
+        fuzz_::KnobGroup storage[4];
+        // Point m_ends at the serialized ends array so the ends copy overlaps.
+        u32 *ends = (u32 *)(ends_overlap_buf + sizeof(u32));
+        fuzz_::KnobGroups ends_overlap_out = {
+            .m_storage = SliceMut<fuzz_::KnobGroup>::init_unsafe(storage, 4),
+            .m_ends = SliceMut<u32>::init_unsafe(ends, 1),
+            .m_n_levels = 0,
+        };
+        WriteCursor ends_wc = WriteCursor::init(SliceMut<u8>::init_unsafe(
+            ends_overlap_buf, sizeof(ends_overlap_buf)));
+        assert_with_trace(fuzz_::KnobGroups::SerializeStatus::Ok ==
+                              tiny.serialize(err_bt, &ends_wc),
+                          err_bt);
+        Cursor ends_reader = Cursor::init(
+            Slice<u8>::init_unsafe(ends_overlap_buf, ends_wc.offset()));
+        assert(fuzz_::KnobGroups::DeserializeStatus::UnexpectedErr ==
+               fuzz_::KnobGroups::deserialize(err_bt, &ends_reader,
+                                              &ends_overlap_out));
+    }
+
+    // Empty input fails immediately.
+    {
+        alignas(64) u8 empty_input_mem[512];
+        Alloc empty_input_alloc = Alloc::init(SliceMut<u8>::init_unsafe(
+            empty_input_mem, sizeof(empty_input_mem)));
+        fuzz_::KnobGroups empty_input_out;
+        assert_with_trace(fuzz_::KnobGroups::InitStatus::Ok ==
+                              fuzz_::KnobGroups::init(err_bt,
+                                                      &empty_input_alloc, 1, 1,
+                                                      &empty_input_out),
+                          err_bt);
+        Cursor zero_reader = Cursor::init(Slice<u8>::init_dangling());
+        assert(fuzz_::KnobGroups::DeserializeStatus::InvalidInput ==
+               fuzz_::KnobGroups::deserialize(err_bt, &zero_reader,
+                                              &empty_input_out));
+    }
 }
 
 int main() {
@@ -473,6 +604,7 @@ int main() {
     test_init(&err_bt);
     test_levels(&err_bt);
     test_pop_and_capacity(&err_bt);
+    test_reset(&err_bt);
     test_serialize_deserialize(&err_bt);
     return 0;
 }
