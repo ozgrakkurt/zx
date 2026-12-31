@@ -836,6 +836,8 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
     io::ReadFileStatus const read_status =
         io::read_file(err_bt, file_path, 1, alloc, &file_contents);
     if (io::ReadFileStatus::Ok != read_status) [[unlikely]] {
+        assert_dev(AllocResizeStatus::Ok ==
+                   alloc->resize(nullptr, alloc_initial_offset));
         if (read_status == io::ReadFileStatus::OutOfMemory) {
             return LoadCrashingInputsStatus::OutOfMemory;
         }
