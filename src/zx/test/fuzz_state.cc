@@ -276,7 +276,7 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     {
         WriteCursor short_wc = WriteCursor::init(
             SliceMut<u8>::init_unsafe(ser_buf, serialized_len - 8));
-        assert(fuzz_::SerializeStateStatus::UnexpectedErr ==
+        assert(fuzz_::SerializeStateStatus::WriteFail ==
                fuzz_::serialize_state(err_bt, &state, &short_wc));
     }
 
