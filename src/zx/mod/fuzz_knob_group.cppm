@@ -320,7 +320,6 @@ struct KnobGroups {
         Ok = 0,
         Nullptr,
         InvalidInput,
-        OutOfMemory,
         UnexpectedErr,
     };
 

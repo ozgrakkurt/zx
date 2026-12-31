@@ -115,7 +115,6 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
     Nullptr,
     WriteFail,
-    AllocFail,
     InvalidState,
 };
 
