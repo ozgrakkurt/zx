@@ -534,9 +534,8 @@ int main() {
         .grouping_iters = u64{101},
         .backtracking_iters = u64{202},
         .exploration_iters = u64{303},
-        .resets = u64{4},
     };
-    fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{2'000'000'000});
+    fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{4}, u64{2'000'000'000});
 
     char const expected_stats_text[] = "Total iterations = 123456\n"
                                        "Iterations per second = 61728\n"
@@ -578,9 +577,8 @@ int main() {
         .grouping_iters = u64{0},
         .backtracking_iters = u64{0},
         .exploration_iters = u64{0},
-        .resets = u64{0},
     };
-    fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0});
+    fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0}, u64{0});
 
     char const expected_zero_stats_text[] = "Total iterations = 0\n"
                                             "Iterations per second = 0\n"

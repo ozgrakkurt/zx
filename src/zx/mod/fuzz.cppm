@@ -530,11 +530,10 @@ struct Stats {
     u64 grouping_iters;
     u64 backtracking_iters;
     u64 exploration_iters;
-    u64 resets;
 };
 
 inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
-                        Stats const *stats, u64 elapsed_nanos) {
+                        Stats const *stats, u64 n_resets, u64 elapsed_nanos) {
     assert(stats != nullptr);
 
     u8 path_buf[4096];
@@ -593,7 +592,7 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Resets = ", &stats_overflow);
-    stats_fmt.push_u64(stats->resets, &stats_overflow);
+    stats_fmt.push_u64(n_resets, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
 
     stats_fmt.push_cstr_unsafe("Make input time (ms) = ", &stats_overflow);

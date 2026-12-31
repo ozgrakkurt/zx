@@ -527,7 +527,7 @@ FN_ATTR static void on_exit(Env const env, State const *state,
     deinit_heartbeat_timeout(&err_bt);
 
     fuzz_::write_stats(&err_bt, env.fuzz_path.as_slice(), stats,
-                       state->timer.elapsed());
+                       state->persisted.n_resets, state->timer.elapsed());
 
     SliceMut<u8> const store_scratch = state->tmp_alloc.m_mem.slice_unsafe(
         state->tmp_alloc.offset(), state->tmp_alloc.capacity_left());
@@ -580,7 +580,6 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     fuzz_::Stats stats;
     __builtin_memset(&stats, 0, sizeof(stats));
-    stats.resets = state.persisted.n_resets;
 
     Timer lap_timer = Timer::init(state.timer.info());
 
