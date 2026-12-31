@@ -470,19 +470,11 @@ struct DirIter {
         return DirIterStatus::Ok;
     }
 
-    inline DirIterStatus next(Backtrace *_Nullable err_bt, DirEntry *out) {
+    inline DirIterStatus next_impl_(Backtrace *_Nullable err_bt,
+                                    DirEntry *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
-            this->m_is_failed = true;
             return DirIterStatus::Nullptr;
-        }
-
-        if (this->m_is_failed) {
-            return DirIterStatus::AlreadyFailed;
-        }
-
-        if (this->m_is_finished) {
-            return DirIterStatus::Finished;
         }
 
         while (true) {
@@ -493,17 +485,14 @@ struct DirIter {
                     sys::getdents64(err_bt, this->m_fd, this->m_buf.ptr(),
                                     this->m_buf.len(), &n_read_bytes);
                 if (sys::GetDents64Status::Ok != getdents_status) [[unlikely]] {
-                    this->m_is_failed = true;
                     return DirIterStatus::ReadFail;
                 }
                 if (n_read_bytes == 0) {
                     this->m_cursor = Cursor::init(Slice<u8>::init_dangling());
-                    this->m_is_finished = true;
                     return DirIterStatus::Finished;
                 }
                 if (n_read_bytes > this->m_buf.len()) [[unlikely]] {
                     Backtrace::collect(err_bt);
-                    this->m_is_failed = true;
                     return DirIterStatus::UnexpectedErr;
                 }
 
@@ -511,7 +500,6 @@ struct DirIter {
                 if (SliceStatus::Ok !=
                     this->m_buf.as_const().slice(err_bt, 0, n_read_bytes, &raw))
                     [[unlikely]] {
-                    this->m_is_failed = true;
                     return DirIterStatus::BadEntry;
                 }
                 this->m_cursor = Cursor::init(raw);
@@ -522,7 +510,6 @@ struct DirIter {
                 (u8 *)&header, sys::LINUX_DIRENT64_HEADER_SIZE);
             if (Cursor::Status::Ok !=
                 this->m_cursor.read_buf_into(err_bt, header_buf)) [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
@@ -531,14 +518,12 @@ struct DirIter {
 
             if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE) [[unlikely]] {
                 Backtrace::collect(err_bt);
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
             if (!__builtin_is_aligned(
                     reclen, alignof(sys::LinuxDirent64Header))) [[unlikely]] {
                 Backtrace::collect(err_bt);
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
@@ -548,7 +533,6 @@ struct DirIter {
             if (Cursor::Status::Ok !=
                 this->m_cursor.read_buf(err_bt, name_max, &name_slice))
                 [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
@@ -556,7 +540,6 @@ struct DirIter {
             if (CheckedStrlenStatus::Ok !=
                 checked_strlen(err_bt, name_slice.ptr(), name_slice.len(),
                                &name_len)) [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
@@ -568,7 +551,6 @@ struct DirIter {
             u8 first_char = 0;
             if (SliceStatus::Ok != name_slice.read(err_bt, 0, &first_char))
                 [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
             if (first_char == '.') {
@@ -579,7 +561,6 @@ struct DirIter {
                     u8 second_char = 0;
                     if (SliceStatus::Ok !=
                         name_slice.read(err_bt, 1, &second_char)) [[unlikely]] {
-                        this->m_is_failed = true;
                         return DirIterStatus::BadEntry;
                     }
                     if (second_char == '.') {
@@ -590,7 +571,6 @@ struct DirIter {
 
             if (name_len > DIR_ENTRY_NAME_LIMIT) [[unlikely]] {
                 Backtrace::collect(err_bt);
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
@@ -608,18 +588,38 @@ struct DirIter {
             Slice<u8> name_src;
             if (SliceStatus::Ok !=
                 name_slice.slice(err_bt, 0, name_len, &name_src)) [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::BadEntry;
             }
 
             if (SliceMemcpyStatus::Ok !=
                 entry_name_dst.memcpy_from(err_bt, name_src)) [[unlikely]] {
-                this->m_is_failed = true;
                 return DirIterStatus::UnexpectedErr;
             }
 
             return DirIterStatus::Ok;
         }
+    }
+
+    inline DirIterStatus next(Backtrace *_Nullable err_bt, DirEntry *out) {
+        if (this->m_is_failed) [[unlikely]] {
+            return DirIterStatus::AlreadyFailed;
+        }
+
+        if (this->m_is_finished) [[unlikely]] {
+            return DirIterStatus::Finished;
+        }
+
+        DirIterStatus const status = this->next_impl_(err_bt, out);
+
+        if (DirIterStatus::Ok != status) [[unlikely]] {
+            if (DirIterStatus::Finished == status) {
+                this->m_is_finished = true;
+            } else {
+                this->m_is_failed = true;
+            }
+        }
+
+        return status;
     }
 };
 

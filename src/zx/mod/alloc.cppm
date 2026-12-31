@@ -194,14 +194,20 @@ struct Alloc {
             return AllocStatus::Nullptr;
         }
 
+        u64 const initial_offset = this->m_offset;
+
         SliceMut<T> mem;
         AllocStatus const status =
             this->aligned_alloc<T>(err_bt, align, data.len(), &mem);
-        if (status != AllocStatus::Ok) {
+        if (status != AllocStatus::Ok) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       this->resize(nullptr, initial_offset));
             return status;
         }
 
         if (mem.as_const().is_overlapping(data)) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       this->resize(nullptr, initial_offset));
             Backtrace::collect(err_bt);
             return AllocStatus::Overlapping;
         }
