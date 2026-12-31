@@ -532,9 +532,27 @@ struct Stats {
     u64 exploration_iters;
 };
 
-inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
-                        Stats const *stats, u64 n_resets, u64 elapsed_nanos) {
-    assert(stats != nullptr);
+enum class [[nodiscard]] WriteStatsStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidInput,
+    PathTooLong,
+    WriteFail,
+    UnexpectedErr,
+};
+
+inline WriteStatsStatus write_stats(Backtrace *_Nullable err_bt,
+                                    Slice<u8> fuzz_path, Stats const *stats,
+                                    u64 n_resets, u64 elapsed_nanos) {
+    if (stats == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteStatsStatus::Nullptr;
+    }
+
+    if (fuzz_path.len() == 0 || fuzz_path.read_unsafe(0) != '/') [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteStatsStatus::InvalidInput;
+    }
 
     u8 path_buf[4096];
     __builtin_memset(path_buf, 0, sizeof(path_buf));
@@ -544,20 +562,24 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
 
     path_builder.push_str(fuzz_path, &path_overflow);
 
-    assert(fuzz_path.len() > 0);
-    // Has to be an absolute path.
-    assert(fuzz_path.read_unsafe(0) == '/');
     if (fuzz_path.read_last_unsafe() != '/') {
         path_builder.push_char('/', &path_overflow);
     }
 
     path_builder.push_cstr_unsafe("stats", &path_overflow);
     path_builder.push_char('\0', &path_overflow);
-    assert(!path_overflow);
+    if (path_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteStatsStatus::PathTooLong;
+    }
 
     CString const path =
         CString::init_unsafe((char const *)path_builder.written().ptr());
-    assert(path.len() == sub_unsafe_u64(path_builder.n_written(), 1));
+    if (path.len() != sub_unsafe_u64(path_builder.n_written(), 1))
+        [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteStatsStatus::UnexpectedErr;
+    }
 
     u64 iterations_per_second = 0;
     if (elapsed_nanos > 0) {
@@ -631,11 +653,18 @@ inline void write_stats(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path,
     stats_fmt.push_cstr_unsafe("Exploration iterations = ", &stats_overflow);
     stats_fmt.push_u64(stats->exploration_iters, &stats_overflow);
     stats_fmt.push_char('\n', &stats_overflow);
-    assert(!stats_overflow);
+    if (stats_overflow) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return WriteStatsStatus::UnexpectedErr;
+    }
 
-    assert_with_trace(io::WriteFileStatus::Ok ==
-                          io::write_file(err_bt, path, stats_fmt.written()),
-                      err_bt);
+    io::WriteFileStatus const write_status =
+        io::write_file(err_bt, path, stats_fmt.written());
+    if (io::WriteFileStatus::Ok != write_status) [[unlikely]] {
+        return WriteStatsStatus::WriteFail;
+    }
+
+    return WriteStatsStatus::Ok;
 }
 
 enum class [[nodiscard]] SaveCrashingInputStatus : u8_c {

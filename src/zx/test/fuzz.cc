@@ -552,7 +552,10 @@ int main() {
         .backtracking_iters = u64{202},
         .exploration_iters = u64{303},
     };
-    fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{4}, u64{2'000'000'000});
+    assert_with_trace(fuzz_::WriteStatsStatus::Ok ==
+                          fuzz_::write_stats(&err_bt, fuzz_path, &stats, u64{4},
+                                             u64{2'000'000'000}),
+                      &err_bt);
 
     char const expected_stats_text[] = "Total iterations = 123456\n"
                                        "Iterations per second = 61728\n"
@@ -595,7 +598,10 @@ int main() {
         .backtracking_iters = u64{0},
         .exploration_iters = u64{0},
     };
-    fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0}, u64{0});
+    assert_with_trace(
+        fuzz_::WriteStatsStatus::Ok ==
+            fuzz_::write_stats(&err_bt, fuzz_path, &zero_stats, u64{0}, u64{0}),
+        &err_bt);
 
     char const expected_zero_stats_text[] = "Total iterations = 0\n"
                                             "Iterations per second = 0\n"
@@ -624,6 +630,36 @@ int main() {
     assert_with_trace(AllocResizeStatus::Ok ==
                           tmp_alloc.resize(&err_bt, tmp_initial_offset),
                       &err_bt);
+
+    // write_stats is fallible and reports failures instead of panicking.
+    assert(fuzz_::WriteStatsStatus::Nullptr ==
+           fuzz_::write_stats(&err_bt, fuzz_path, nullptr, u64{0}, u64{0}));
+    assert(fuzz_::WriteStatsStatus::InvalidInput ==
+           fuzz_::write_stats(&err_bt, Slice<u8>::init_dangling(), &stats,
+                              u64{0}, u64{0}));
+    assert(fuzz_::WriteStatsStatus::InvalidInput ==
+           fuzz_::write_stats(&err_bt,
+                              CString::init_unsafe("relative").as_slice(),
+                              &stats, u64{0}, u64{0}));
+    {
+        u8 long_buf[5000];
+        __builtin_memset(long_buf, 'a', sizeof(long_buf));
+        long_buf[0] = '/';
+        long_buf[sizeof(long_buf) - 1] = 0;
+        CString const long_path = CString::init_unsafe((char const *)long_buf);
+        assert(fuzz_::WriteStatsStatus::PathTooLong ==
+               fuzz_::write_stats(&err_bt, long_path.as_slice(), &stats, u64{0},
+                                  u64{0}));
+    }
+    {
+        u8 missing_dir_buf[128];
+        CString const missing_dir =
+            make_path(missing_dir_buf, sizeof(missing_dir_buf), fuzz_path,
+                      "/missing_stats_dir");
+        assert(fuzz_::WriteStatsStatus::WriteFail ==
+               fuzz_::write_stats(&err_bt, missing_dir.as_slice(), &stats,
+                                  u64{0}, u64{0}));
+    }
 
     // hash_file hashes arbitrary paths and restores the allocator offset.
     u64 file_hash = 0;

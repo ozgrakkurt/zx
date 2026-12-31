@@ -547,8 +547,11 @@ FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
 
     deinit_heartbeat_timeout(err_bt);
 
-    fuzz_::write_stats(err_bt, env.fuzz_path.as_slice(), stats,
-                       state->persisted.n_resets, state->timer.elapsed());
+    assert_with_trace(fuzz_::WriteStatsStatus::Ok ==
+                          fuzz_::write_stats(err_bt, env.fuzz_path.as_slice(),
+                                             stats, state->persisted.n_resets,
+                                             state->timer.elapsed()),
+                      err_bt);
 
     u64 const alloc_offset = state->alloc.offset();
     SliceMut<u8> scratch_buf;
