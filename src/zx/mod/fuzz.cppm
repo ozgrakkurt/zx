@@ -92,14 +92,8 @@ struct PersistedState {
     SliceMut<u8> fuzz_input;
     // Current knob group that is selected at level i.
     SliceMut<u8> current_knob_group;
-    // The top level is still FUZZ_INPUT_SIZE but the inner levels are of
-    // dynamic size.
-    //
-    // The format we use for this is 4096 * u8 values. One length per level.
-    // Then we have the actual KnobGroup structures serialized using memcpy all
-    // next to each other.
-    SliceMut<SliceMut<KnobGroup>> groups_by_level;
-    // Dynamically sized. Appended to the end of the file.
+    KnobGroups knob_groups;
+    // Dynamically sized. Serialized as <u32 length> + <content>.
     SliceMut<u32> global_hit_map;
     // We execute the fuzz target while grouping. These executions might make a
     // new discovery. We collect the values that caused a discovery while
