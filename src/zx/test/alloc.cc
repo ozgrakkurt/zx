@@ -122,6 +122,86 @@ static void do_test_resize(Backtrace *err_bt, SliceMut<u8> mem) {
     }
 }
 
+static void do_test_aligned_copy_from(Backtrace *err_bt) {
+    alignas(64) u8 mem[256];
+    __builtin_memset(mem, 0, sizeof(mem));
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, sizeof(mem)));
+
+    u8 src_buf[32];
+    for (u64 i = 0; i < sizeof(src_buf); i++) {
+        src_buf[i] = (u8)(i + 7);
+    }
+    Slice<u8> const src = Slice<u8>::init_unsafe(src_buf, sizeof(src_buf));
+
+    assert(AllocStatus::Nullptr ==
+           alloc.aligned_copy_from<u8>(err_bt, 16, src, nullptr));
+    assert(AllocStatus::Nullptr == alloc.copy_from<u8>(err_bt, src, nullptr));
+
+    SliceMut<u8> out = SliceMut<u8>::init_dangling();
+    assert(AllocStatus::InvalidAlign ==
+           alloc.aligned_copy_from<u8>(err_bt, 3, src, &out));
+    assert(AllocStatus::InvalidAlign ==
+           alloc.aligned_copy_from<u8>(err_bt, 256, src, &out));
+
+    u32 const src32_buf[2] = {0x12345678, 0xabcdef01};
+    Slice<u32> const src32 = Slice<u32>::init_unsafe(src32_buf, 2);
+    SliceMut<u32> out32 = SliceMut<u32>::init_dangling();
+    assert(AllocStatus::InvalidAlign ==
+           alloc.aligned_copy_from<u32>(err_bt, 1, src32, &out32));
+
+    // Aligned copy succeeds and honors the requested alignment.
+    assert_with_trace(AllocStatus::Ok ==
+                          alloc.aligned_copy_from<u8>(err_bt, 64, src, &out),
+                      err_bt);
+    assert(out.len() == src.len());
+    assert(__builtin_is_aligned(out.ptr(), 64));
+    assert(out.as_const().memcmp_unsafe(src) == 0);
+
+    // copy_from uses the natural alignment of T.
+    assert_with_trace(
+        AllocStatus::Ok == alloc.copy_from<u32>(err_bt, src32, &out32), err_bt);
+    assert(out32.len() == 2);
+    assert(__builtin_is_aligned(out32.ptr(), alignof(u32)));
+    assert(out32.read_unsafe(0) == 0x12345678);
+    assert(out32.read_unsafe(1) == 0xabcdef01);
+
+    // Out of memory.
+    {
+        alignas(16) u8 small_mem[16];
+        Alloc small = Alloc::init(
+            SliceMut<u8>::init_unsafe(small_mem, sizeof(small_mem)));
+        SliceMut<u8> small_out = SliceMut<u8>::init_dangling();
+        assert(AllocStatus::OutOfMemory ==
+               small.aligned_copy_from<u8>(err_bt, 16, src, &small_out));
+    }
+
+    // Overlapping source and destination is rejected.
+    {
+        alignas(64) u8 overlap_mem[256];
+        __builtin_memset(overlap_mem, 0, sizeof(overlap_mem));
+        Alloc overlap_alloc = Alloc::init(
+            SliceMut<u8>::init_unsafe(overlap_mem, sizeof(overlap_mem)));
+        Slice<u8> const overlapping_src =
+            Slice<u8>::init_unsafe(&overlap_mem[8], 16);
+        SliceMut<u8> overlap_out = SliceMut<u8>::init_dangling();
+        assert(AllocStatus::Overlapping ==
+               overlap_alloc.aligned_copy_from<u8>(err_bt, 16, overlapping_src,
+                                                   &overlap_out));
+    }
+    {
+        alignas(64) u8 overlap_mem[256];
+        __builtin_memset(overlap_mem, 0, sizeof(overlap_mem));
+        Alloc overlap_alloc = Alloc::init(
+            SliceMut<u8>::init_unsafe(overlap_mem, sizeof(overlap_mem)));
+        Slice<u8> const overlapping_src =
+            Slice<u8>::init_unsafe(&overlap_mem[0], 16);
+        SliceMut<u8> overlap_out = SliceMut<u8>::init_dangling();
+        assert(
+            AllocStatus::Overlapping ==
+            overlap_alloc.copy_from<u8>(err_bt, overlapping_src, &overlap_out));
+    }
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
@@ -138,6 +218,7 @@ int main() {
     do_test(&err_bt, &alloc);
 
     do_test_resize(&err_bt, slice);
+    do_test_aligned_copy_from(&err_bt);
 
     assert_with_trace(page_alloc::FreeStatus::Ok ==
                           page_alloc::free(&err_bt, mem, MEMORY_SIZE),
