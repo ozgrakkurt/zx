@@ -165,6 +165,7 @@ static Status load_debug_line_(Backtrace *err_bt, Alloc *alloc,
 
 static Status print_stack_traces_(Backtrace *err_bt,
                                   Backtrace const *_Nullable err_trace,
+                                  Backtrace const *_Nullable save_err_trace,
                                   Backtrace const *panic_trace) {
     constexpr u64 MEM_CAP = u64{1} << 25;
     u8 *mem = nullptr;
@@ -183,6 +184,12 @@ static Status print_stack_traces_(Backtrace *err_bt,
     if (Status::Ok != load_debug_line_(err_bt, &alloc, &tmp_alloc, &dbg))
         [[unlikely]] {
         return Status::Fail;
+    }
+
+    if (save_err_trace != nullptr) {
+        io::eprint_lossy(
+            "Warning: Failed to save fuzz crashing input.\nTrace:\n");
+        print_trace_with_line_info_(save_err_trace, &dbg);
     }
 
     if (err_trace != nullptr) {
@@ -251,7 +258,12 @@ panic_handler(i32 const *_Nullable signum,
                          "This shouldn't happen.\n");
     }
 
-    fuzz::save_crashing_input_();
+    Backtrace save_err_trace = Backtrace::init();
+    fuzz_::SaveCrashingInputStatus const save_status =
+        fuzz::save_crashing_input_(&save_err_trace);
+    Backtrace const *_Nullable save_err_trace_ptr =
+        save_status == fuzz_::SaveCrashingInputStatus::Ok ? nullptr
+                                                          : &save_err_trace;
 
     i32 exit_code = 1;
     if (nullptr != signum) {
@@ -272,8 +284,8 @@ panic_handler(i32 const *_Nullable signum,
 #ifdef ZX_DEBUG_INFO
 
     Backtrace trace = Backtrace::init();
-    if (Status::Ok != print_stack_traces_(&trace, err_trace, &panic_trace))
-        [[unlikely]] {
+    if (Status::Ok != print_stack_traces_(&trace, err_trace, save_err_trace_ptr,
+                                          &panic_trace)) [[unlikely]] {
         io::eprint_lossy(
             "Failed to print proper stack traces. Will print raw "
             "traces instead. These addresses in these traces can be "
@@ -281,6 +293,12 @@ panic_handler(i32 const *_Nullable signum,
 
         io::eprint_lossy("Trace for printing failure:\n");
         print_raw_trace_(&trace);
+
+        if (save_err_trace_ptr != nullptr) {
+            io::eprint_lossy(
+                "Warning: Failed to save fuzz crashing input.\nTrace::\n");
+            print_raw_trace_(save_err_trace_ptr);
+        }
 
         if (err_trace != nullptr) {
             io::eprint_lossy("Trace for error:\n");
@@ -294,7 +312,13 @@ panic_handler(i32 const *_Nullable signum,
 #else // ifdef ZX_DEBUG_INFO
 
     (void)err_trace;
+    (void)save_err_trace_ptr;
     (void)panic_trace;
+
+    if (save_err_trace_ptr != nullptr) {
+        io::eprint_lossy("Warning: Failed to save fuzz crashing input to the "
+                         "crash directory.\n");
+    }
 
     io::eprint_lossy(
         "ZX_DEBUG_INFO is disabled, can't print any stack traces. Exiting.\n");
