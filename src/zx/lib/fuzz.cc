@@ -586,11 +586,18 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
     u64 const alloc_offset = state.alloc.offset();
     Slice<Slice<u8>> crashing_inputs = Slice<Slice<u8>>::init_dangling();
-    assert_with_trace(fuzz_::LoadCrashingInputsStatus::Ok ==
-                          fuzz_::load_crashing_inputs(&err_bt, &state.alloc,
-                                                      env.fuzz_path,
-                                                      &crashing_inputs),
-                      &err_bt);
+    fuzz_::LoadCrashingInputsStatus const load_crashing_status =
+        fuzz_::load_crashing_inputs(&err_bt, &state.alloc, env.fuzz_path,
+                                    &crashing_inputs);
+    if (fuzz_::LoadCrashingInputsStatus::Ok != load_crashing_status)
+        [[unlikely]] {
+        if (fuzz_::LoadCrashingInputsStatus::TooManyFiles ==
+            load_crashing_status) {
+            io::eprint_lossy("The crash directory of the fuzz target has too "
+                             "many files, run `zxbs clean`.\n");
+        }
+        panic_with_trace(&err_bt);
+    }
 
     init_heartbeat_timeout(&err_bt);
 
