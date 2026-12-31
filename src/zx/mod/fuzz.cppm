@@ -114,9 +114,7 @@ struct PersistedState {
 enum class [[nodiscard]] SerializeStateStatus : u8_c {
     Ok = 0,
     Nullptr,
-    UnexpectedErr,
     WriteFail,
-    OutOfMemory,
     AllocFail,
     InvalidState,
 };
@@ -209,7 +207,7 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
 
     if (WriteCursor::Status::Ok != out->write<u64>(err_bt, checksum))
         [[unlikely]] {
-        return SerializeStateStatus::UnexpectedErr;
+        return SerializeStateStatus::WriteFail;
     }
 
     return SerializeStateStatus::Ok;
@@ -219,7 +217,6 @@ enum class [[nodiscard]] DeserializeStateStatus : u8_c {
     Ok = 0,
     Nullptr,
     UnexpectedErr,
-    OutOfMemory,
     InvalidInput,
     InvalidChecksum,
 };
@@ -458,9 +455,6 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt,
     bool const fully_consumed = reader.is_finished();
 
     if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
-        if (deserialize_status == DeserializeStateStatus::OutOfMemory) {
-            return LoadStateStatus::OutOfMemory;
-        }
         return LoadStateStatus::BadFile;
     }
 

@@ -44,7 +44,12 @@ void fuzz::save_crashing_input_() {
         Slice<u8>::init_unsafe(fuzz_input_ptr, fuzz_::FUZZ_INPUT_SIZE);
     CString const fuzz_path = CString::init_unsafe((char const *)fuzz_path_ptr);
 
-    (void)fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, fuzz_input);
+    fuzz_::SaveCrashingInputStatus const save_status =
+        fuzz_::save_crashing_input_impl(&err_bt, fuzz_path, fuzz_input);
+    if (save_status != fuzz_::SaveCrashingInputStatus::Ok) [[unlikely]] {
+        io::eprint_lossy("Warning: Failed to save crashing input to the crash "
+                         "directory.\n");
+    }
 }
 
 #define FN_ATTR __attribute__((no_builtin, no_sanitize("coverage")))

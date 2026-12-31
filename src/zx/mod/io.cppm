@@ -560,6 +560,11 @@ struct DirIter {
                 return DirIterStatus::BadEntry;
             }
 
+            if (name_len == 0) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return DirIterStatus::BadEntry;
+            }
+
             u8 first_char = 0;
             if (SliceStatus::Ok != name_slice.read(err_bt, 0, &first_char))
                 [[unlikely]] {
