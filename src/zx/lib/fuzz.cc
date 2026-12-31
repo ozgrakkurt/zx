@@ -533,6 +533,7 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
         params.make_input(params.usr_ctx, &input);
         params.target(params.usr_ctx);
     }
+    __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
 }
 
 FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
