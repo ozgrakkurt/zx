@@ -846,17 +846,19 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
         return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
-    io::Dir dir;
-    io::ReadDirStatus const read_dir_status =
-        io::read_dir(err_bt, crash_dir_path, &dir);
-    if (io::ReadDirStatus::NotFound == read_dir_status) {
+    i32 dir_fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, crash_dir_path.ptr(),
+                  sys::O_RDONLY | sys::O_DIRECTORY, 0, &dir_fd);
+    if (sys::OpenStatus::ENoEnt == open_status) {
         // Nothing has crashed yet.
         return LoadCrashingInputsStatus::Ok;
     }
-    if (io::ReadDirStatus::Ok != read_dir_status) [[unlikely]] {
-        if (io::ReadDirStatus::OpenFail == read_dir_status) {
-            return LoadCrashingInputsStatus::OpenFail;
-        }
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        return LoadCrashingInputsStatus::OpenFail;
+    }
+    if (dir_fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
         return LoadCrashingInputsStatus::UnexpectedErr;
     }
 
@@ -866,7 +868,7 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
     AllocStatus const alloc_status =
         alloc->alloc<Slice<u8>>(err_bt, MAX_CRASHING_INPUTS, &list_mem);
     if (AllocStatus::Ok != alloc_status) [[unlikely]] {
-        load_crashing_inputs_cleanup_(dir.m_fd);
+        load_crashing_inputs_cleanup_(dir_fd);
         if (alloc_status == AllocStatus::OutOfMemory) {
             return LoadCrashingInputsStatus::OutOfMemory;
         }
@@ -874,32 +876,44 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
     }
     List<Slice<u8>> crashing_inputs = List<Slice<u8>>::init(list_mem);
 
+    alignas(alignof(sys::LinuxDirent64Header)) u8 dir_scratch_buf[4096];
+    SliceMut<u8> const dir_scratch =
+        SliceMut<u8>::init_unsafe(dir_scratch_buf, sizeof(dir_scratch_buf));
+    io::DirIter dir_iter;
+    io::ReadDirEntriesStatus const dir_iter_init_status =
+        io::DirIter::init(err_bt, dir_fd, dir_scratch, &dir_iter);
+    if (io::ReadDirEntriesStatus::Ok != dir_iter_init_status) [[unlikely]] {
+        load_crashing_inputs_cleanup_(dir_fd);
+        return LoadCrashingInputsStatus::UnexpectedErr;
+    }
+
     while (true) {
         io::DirEntry entry;
-        io::DirNextStatus const next_status = dir.next(err_bt, &entry);
-        if (io::DirNextStatus::End == next_status) {
+        io::ReadDirEntriesStatus const next_status =
+            dir_iter.next(err_bt, &entry);
+        if (io::ReadDirEntriesStatus::End == next_status) {
             break;
         }
-        if (io::DirNextStatus::Ok != next_status) [[unlikely]] {
-            load_crashing_inputs_cleanup_(dir.m_fd);
-            if (next_status == io::DirNextStatus::BadEntry) {
+        if (io::ReadDirEntriesStatus::Ok != next_status) [[unlikely]] {
+            load_crashing_inputs_cleanup_(dir_fd);
+            if (io::ReadDirEntriesStatus::BadEntry == next_status) {
                 return LoadCrashingInputsStatus::BadFile;
             }
-            if (next_status == io::DirNextStatus::Nullptr) {
-                return LoadCrashingInputsStatus::UnexpectedErr;
+            if (io::ReadDirEntriesStatus::ReadFail == next_status) {
+                return LoadCrashingInputsStatus::ReadFail;
             }
-            return LoadCrashingInputsStatus::ReadFail;
+            return LoadCrashingInputsStatus::UnexpectedErr;
         }
 
         LoadCrashingInputsStatus const input_status = load_crashing_input_(
             err_bt, alloc, crash_dir_path, &entry, &crashing_inputs);
         if (LoadCrashingInputsStatus::Ok != input_status) [[unlikely]] {
-            load_crashing_inputs_cleanup_(dir.m_fd);
+            load_crashing_inputs_cleanup_(dir_fd);
             return input_status;
         }
     }
 
-    sys::CloseStatus const close_status = dir.close(err_bt);
+    sys::CloseStatus const close_status = sys::close(err_bt, dir_fd);
     if (sys::CloseStatus::Ok != close_status) [[unlikely]] {
         return LoadCrashingInputsStatus::UnexpectedErr;
     }

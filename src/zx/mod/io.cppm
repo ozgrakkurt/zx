@@ -386,96 +386,180 @@ enum class [[nodiscard]] DirEntryType : u8_c {
 };
 
 struct DirEntry {
+    // We use an inline buffer here because we don't want to complicate lifetimes.
+    // Seems like, if we use a Slice here we will have to take an Alloc param or we will have to
+    //   invalidate the slice every time next is called. This seems dangerous since the caller might
+    //   miss this detail and call next after they have passed this name to some other part of the program
+    //   that doesn't expect it to get invalidated.
     u8 name[1024];
     u32 name_len;
     DirEntryType type;
 };
 
-enum class [[nodiscard]] ReadDirStatus : u8_c {
+enum class [[nodiscard]] ReadDirEntriesStatus : u8_c {
     Ok = 0,
     Nullptr,
-    NotFound,
-    OpenFail,
-    UnexpectedErr,
-};
-
-enum class [[nodiscard]] DirNextStatus : u8_c {
-    Ok = 0,
-    Nullptr,
-    End,
+    Finished,
     ReadFail,
     BadEntry,
+    OutOfCapacity,
+    InvalidInput,
 };
 
-struct Dir {
-    static constexpr u64 BUF_LEN = 4096;
-
+// Reads directory entries one at a time from a caller-provided fd using a
+// caller-provided scratch buffer.
+struct DirIter {
     i32 m_fd;
+    SliceMut<u8> m_buf;
     u64 m_n_read;
     u64 m_off;
-    alignas(alignof(sys::LinuxDirent64Header)) u8 m_buf[BUF_LEN];
+    bool m_is_finished;
 
-    inline DirNextStatus next(Backtrace *_Nullable err_bt, DirEntry *out) {
+    inline static ReadDirEntriesStatus init(Backtrace *_Nullable err_bt, i32 fd,
+                                            SliceMut<u8> scratch_buffer,
+                                            DirIter *out) {
         if (out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return DirNextStatus::Nullptr;
+            return ReadDirEntriesStatus::Nullptr;
+        }
+        if (fd <= -1)
+            [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ReadDirEntriesStatus::InvalidInput;
+        }
+
+        *out = DirIter{
+            .m_fd = fd,
+            .m_buf = scratch_buffer,
+            .m_n_read = 0,
+            .m_off = 0,
+            .m_is_finished = false;
+        };
+        return ReadDirEntriesStatus::Ok;
+    }
+
+    inline ReadDirEntriesStatus next(Backtrace *_Nullable err_bt,
+                                     DirEntry *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ReadDirEntriesStatus::Nullptr;
+        }
+
+        if (this->m_is_finished) {
+            return ReadirEntriesStatus::Finished;
         }
 
         while (true) {
-            if (this->m_off >= this->m_n_read) {
-                u64 n_read = 0;
-                sys::GetDents64Status const status = sys::getdents64(
-                    err_bt, this->m_fd, this->m_buf, BUF_LEN, &n_read);
-                if (sys::GetDents64Status::Ok != status) [[unlikely]] {
-                    return DirNextStatus::ReadFail;
+            assert_dev(this->m_off <= this->m_n_read);
+            if (this->m_off == this->m_n_read) {
+                // Get more data from the syscall.
+
+                u64 n_read_bytes = 0;
+                sys::GetDents64Status const getdents_status =
+                    sys::getdents64(err_bt, this->m_fd, this->m_buf.ptr(),
+                                    this->m_buf.len(), &n_read_bytes);
+                if (sys::GetDents64Status::Ok != getdents_status) [[unlikely]] {
+                    return ReadDirEntriesStatus::ReadFail;
                 }
-                if (n_read == 0) {
+                if (n_read_bytes == 0) {
                     this->m_n_read = 0;
                     this->m_off = 0;
-                    return DirNextStatus::End;
+                    this->m_is_finished = true;
+                    return ReadDirEntriesStatus::Finished;
                 }
-                if (n_read > BUF_LEN) [[unlikely]] {
+                if (n_read_bytes > this->m_buf.len()) [[unlikely]] {
                     Backtrace::collect(err_bt);
-                    return DirNextStatus::BadEntry;
+                    return ReadDirEntriesStatus::UnexpectedErr;
                 }
-                this->m_n_read = n_read;
+                this->m_n_read = n_read_bytes;
                 this->m_off = 0;
             }
 
-            sys::LinuxDirent64Header const *header =
-                (sys::LinuxDirent64Header const *)(this->m_buf + this->m_off);
-
-            u64 const reclen = header->d_reclen;
-            if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE ||
-                reclen > sub_unsafe_u64(this->m_n_read, this->m_off))
+            Slice<u8> raw;
+            if (SliceStatus::Ok !=
+                this->m_buf.as_const().slice(err_bt, 0, this->m_n_read, &raw))
                 [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
+
+            u64 const off = this->m_off;
+
+            u16 reclen_u16 = 0;
+            if (SliceStatus::Ok !=
+                raw.read_unaligned(
+                    err_bt,
+                    add_unsafe_u64(
+                        off,
+                        __builtin_offsetof(sys::LinuxDirent64Header, d_reclen)),
+                    &reclen_u16)) [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
+            u64 const reclen = reclen_u16;
+            if (reclen < sys::LINUX_DIRENT64_HEADER_SIZE ||
+                reclen > sub_unsafe_u64(raw.len(), off)) [[unlikely]] {
                 Backtrace::collect(err_bt);
-                return DirNextStatus::BadEntry;
+                return ReadDirEntriesStatus::BadEntry;
+            }
+
+            u8 d_type = 0;
+            if (SliceStatus::Ok !=
+                raw.read(
+                    err_bt,
+                    add_unsafe_u64(
+                        off,
+                        __builtin_offsetof(sys::LinuxDirent64Header, d_type)),
+                    &d_type)) [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
             }
 
             u64 const name_offset =
-                add_unsafe_u64(this->m_off, sys::LINUX_DIRENT64_HEADER_SIZE);
-
-            u8 const *name = &this->m_buf[name_offset];
-
+                add_unsafe_u64(off, sys::LINUX_DIRENT64_HEADER_SIZE);
             u64 const name_max =
                 sub_unsafe_u64(reclen, sys::LINUX_DIRENT64_HEADER_SIZE);
-            u64 name_len = 0;
-            if (CheckedStrlenStatus::Ok !=
-                checked_strlen(err_bt, name, name_max, &name_len))
+            Slice<u8> name_slice;
+            if (SliceStatus::Ok !=
+                raw.slice(err_bt, name_offset, name_max, &name_slice))
                 [[unlikely]] {
-                return DirNextStatus::BadEntry;
+                return ReadDirEntriesStatus::BadEntry;
             }
 
-            this->m_off = add_unsafe_u64(this->m_off, reclen);
+            u64 name_len = 0;
+            if (CheckedStrlenStatus::Ok !=
+                checked_strlen(err_bt, name_slice.ptr(), name_slice.len(),
+                               &name_len)) [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
 
-            if ((name_len == 1 && name[0] == '.') ||
-                (name_len == 2 && name[0] == '.' && name[1] == '.')) {
-                continue;
+            this->m_off = add_unsafe_u64(off, reclen);
+
+            u8 first_char = 0;
+            if (SliceStatus::Ok != name_slice.read(err_bt, 0, &first_char))
+                [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
+            if (first_char == '.') {
+                if (name_len == 1) {
+                    continue;
+                }
+                if (name_len == 2) {
+                    u8 second_char = 0;
+                    if (SliceStatus::Ok !=
+                        name_slice.read(err_bt, 1, &second_char)) [[unlikely]] {
+                        return ReadDirEntriesStatus::BadEntry;
+                    }
+                    if (second_char == '.') {
+                        continue;
+                    }
+                }
+            }
+
+            if (name_len > sizeof(DirEntry{}.name)) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ReadDirEntriesStatus::BadEntry;
             }
 
             DirEntryType type;
-            switch (header->d_type) {
+            switch (d_type) {
             case sys::DT_UNKNOWN: {
                 type = DirEntryType::Unknown;
                 break;
@@ -498,55 +582,32 @@ struct Dir {
             }
             }
 
-            if (name_len > sizeof(out->name)) [[unlikely]] {
-                Backtrace::collect(err_bt);
-                return DirNextStatus::BadEntry;
+            DirEntry entry{};
+            entry.name_len = u64_to_u32_unsafe(name_len);
+            entry.type = type;
+            SliceMut<u8> const entry_name =
+                SliceMut<u8>::init_unsafe(entry.name, sizeof(entry.name));
+            SliceMut<u8> entry_name_dst;
+            if (SliceStatus::Ok !=
+                entry_name.slice(err_bt, 0, name_len, &entry_name_dst))
+                [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
+            Slice<u8> name_src;
+            if (SliceStatus::Ok !=
+                name_slice.slice(err_bt, 0, name_len, &name_src)) [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
+            }
+            if (SliceMemcpyStatus::Ok !=
+                entry_name_dst.memcpy_from(err_bt, name_src)) [[unlikely]] {
+                return ReadDirEntriesStatus::BadEntry;
             }
 
-            __builtin_memcpy(out->name, name, name_len);
-            out->name_len = u64_to_u32_unsafe(name_len);
-            out->type = type;
-            return DirNextStatus::Ok;
+            *out = entry;
+            return ReadDirEntriesStatus::Ok;
         }
     }
-
-    inline sys::CloseStatus close(Backtrace *_Nullable err_bt) {
-        i32 const fd = this->m_fd;
-        this->m_fd = -1;
-        this->m_n_read = 0;
-        this->m_off = 0;
-        return sys::close(err_bt, fd);
-    }
 };
-
-inline ReadDirStatus read_dir(Backtrace *_Nullable err_bt, CString path,
-                              Dir *out) {
-    if (out == nullptr) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return ReadDirStatus::Nullptr;
-    }
-
-    out->m_fd = -1;
-    out->m_n_read = 0;
-    out->m_off = 0;
-
-    i32 fd = -1;
-    sys::OpenStatus const open_status =
-        sys::open(err_bt, path.ptr(), sys::O_RDONLY | sys::O_DIRECTORY, 0, &fd);
-    if (sys::OpenStatus::ENoEnt == open_status) {
-        return ReadDirStatus::NotFound;
-    }
-    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
-        return ReadDirStatus::OpenFail;
-    }
-    if (fd == -1) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return ReadDirStatus::UnexpectedErr;
-    }
-
-    out->m_fd = fd;
-    return ReadDirStatus::Ok;
-}
 
 } // namespace io
 
