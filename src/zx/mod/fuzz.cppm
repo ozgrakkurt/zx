@@ -121,11 +121,6 @@ enum class [[nodiscard]] SerializeStateStatus : u8_c {
     InvalidState,
 };
 
-inline void serialize_state_cleanup_(Alloc *alloc, u64 alloc_initial_offset) {
-    assert_dev(AllocResizeStatus::Ok ==
-               alloc->resize(nullptr, alloc_initial_offset));
-}
-
 inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
                                             PersistedState const *state,
                                             WriteCursor *out) {
@@ -345,7 +340,7 @@ inline DeserializeStateStatus deserialize_state(Backtrace *_Nullable err_bt,
     }
 
     *out = PersistedState{
-        .fuzz_input = fuzz_input,
+        .fuzz_input = out->fuzz_input,
         .current_knob_group = out->current_knob_group,
         .knob_groups = out->knob_groups,
         .global_hit_map = out->global_hit_map,
@@ -443,35 +438,22 @@ enum class [[nodiscard]] StoreStateStatus : u8_c {
     PathTooLong,
     SerializeFail,
     WriteFail,
-    OutOfMemory,
-    UnexpectedErr,
 };
 
-inline void store_state_cleanup_(Alloc *alloc, u64 alloc_initial_offset) {
-    assert_dev(AllocResizeStatus::Ok ==
-               alloc->resize(nullptr, alloc_initial_offset));
-}
-
-inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, Alloc *alloc,
+inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
                                     Xoshiro256 *rand, CString path,
-                                    PersistedState const *state) {
-    if (rand == nullptr || state == nullptr || alloc == nullptr) [[unlikely]] {
+                                    PersistedState const *state,
+                                    SliceMut<u8> scratch) {
+    if (rand == nullptr || state == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return StoreStateStatus::Nullptr;
     }
 
-    u64 const alloc_initial_offset = alloc->offset();
-
-    SliceMut<u8> buf;
+    WriteCursor cursor = WriteCursor::init(scratch);
     SerializeStateStatus const serialize_status =
-        serialize_state(err_bt, alloc, state, &buf);
+        serialize_state(err_bt, state, &cursor);
     if (serialize_status != SerializeStateStatus::Ok) [[unlikely]] {
-        store_state_cleanup_(alloc, alloc_initial_offset);
-        if (serialize_status == SerializeStateStatus::OutOfMemory) {
-            return StoreStateStatus::OutOfMemory;
-        } else {
-            return StoreStateStatus::SerializeFail;
-        }
+        return StoreStateStatus::SerializeFail;
     }
 
     u8 temp_path_buf[4096];
@@ -487,7 +469,6 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, Alloc *alloc,
     temp_path_fmt.push_cstr_unsafe(".tmp", &path_overflow);
     temp_path_fmt.push_char('\0', &path_overflow);
     if (path_overflow) [[unlikely]] {
-        store_state_cleanup_(alloc, alloc_initial_offset);
         Backtrace::collect(err_bt);
         return StoreStateStatus::PathTooLong;
     }
@@ -497,13 +478,12 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, Alloc *alloc,
     assert(temp_path.len() == sub_unsafe_u64(temp_path_fmt.n_written(), 1));
 
     io::WriteFileStatus const write_status =
-        io::write_file(err_bt, temp_path, buf.as_const());
+        io::write_file(err_bt, temp_path, cursor.written());
     if (write_status != io::WriteFileStatus::Ok) [[unlikely]] {
         sys::UnlinkAtStatus const unlink_status =
             sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
         assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
                    unlink_status == sys::UnlinkAtStatus::ENoEnt);
-        store_state_cleanup_(alloc, alloc_initial_offset);
         return StoreStateStatus::WriteFail;
     }
 
@@ -514,11 +494,9 @@ inline StoreStateStatus store_state(Backtrace *_Nullable err_bt, Alloc *alloc,
             sys::unlinkat(nullptr, sys::AT_FDCWD, temp_path.ptr(), 0);
         assert_dev(unlink_status == sys::UnlinkAtStatus::Ok ||
                    unlink_status == sys::UnlinkAtStatus::ENoEnt);
-        store_state_cleanup_(alloc, alloc_initial_offset);
         return StoreStateStatus::WriteFail;
     }
 
-    store_state_cleanup_(alloc, alloc_initial_offset);
     return StoreStateStatus::Ok;
 }
 
