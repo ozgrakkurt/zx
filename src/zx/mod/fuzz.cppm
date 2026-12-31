@@ -361,9 +361,8 @@ enum class [[nodiscard]] StoreStateStatus : u8_c {
 };
 
 inline StoreStateStatus store_state(Backtrace *_Nullable err_bt,
-                                    Xoshiro256 *rand, CString path,
-                                    PersistedState const *state,
-                                    SliceMut<u8> scratch) {
+                                    SliceMut<u8> scratch, Xoshiro256 *rand,
+                                    CString path, PersistedState const *state) {
     if (rand == nullptr || state == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return StoreStateStatus::Nullptr;
@@ -426,48 +425,24 @@ enum class [[nodiscard]] LoadStateStatus : u8_c {
     UnexpectedErr,
     NotFound,
     ReadFail,
-    Corrupt,
-    AllocAlias,
+    BadFile,
     OutOfMemory,
 };
 
-struct LoadStateParams {
-    Alloc *alloc;
-    Alloc *tmp_alloc;
-    Alloc *group_alloc;
-    CString path;
-    PersistedState *out;
-    SliceMut<u64> *group_alloc_offsets;
-};
-
 inline LoadStateStatus load_state(Backtrace *_Nullable err_bt,
-                                  LoadStateParams params) {
-    if (params.alloc == nullptr || params.out == nullptr ||
-        params.group_alloc == nullptr ||
-        params.group_alloc_offsets == nullptr || params.tmp_alloc == nullptr)
-        [[unlikely]] {
+                                  SliceMut<u8> scratch, CString path,
+                                  PersistedState *out) {
+    if (out == nullptr) [[unlikely]] {
         Backtrace::collect(err_bt);
         return LoadStateStatus::Nullptr;
     }
 
-    {
-        bool const alloc_alias = params.alloc == params.group_alloc ||
-                                 params.alloc == params.tmp_alloc ||
-                                 params.group_alloc == params.tmp_alloc;
-        if (alloc_alias) [[unlikely]] {
-            Backtrace::collect(err_bt);
-            return LoadStateStatus::AllocAlias;
-        }
-    }
-
-    u64 const tmp_alloc_initial_offset = params.tmp_alloc->offset();
+    Alloc scratch_alloc = Alloc::init(scratch);
 
     SliceMut<u8> file_contents;
-    io::ReadFileStatus const read_status = io::read_file(
-        err_bt, params.path, 16, params.tmp_alloc, &file_contents);
+    io::ReadFileStatus const read_status =
+        io::read_file(err_bt, path, 16, &scratch_alloc, &file_contents);
     if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
-        assert_dev(AllocResizeStatus::Ok ==
-                   params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
         if (read_status == io::ReadFileStatus::NotFound) {
             return LoadStateStatus::NotFound;
         }
@@ -477,25 +452,22 @@ inline LoadStateStatus load_state(Backtrace *_Nullable err_bt,
         return LoadStateStatus::ReadFail;
     }
 
-    DeserializeStateStatus const deserialize_status = deserialize_state(
-        err_bt, file_contents.as_const(), params.alloc, params.group_alloc,
-        params.out, params.group_alloc_offsets);
-    if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
-        assert_dev(AllocResizeStatus::Ok ==
-                   params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
+    Cursor reader = Cursor::init(file_contents.as_const());
+    DeserializeStateStatus const deserialize_status =
+        deserialize_state(err_bt, &reader, out);
+    bool const fully_consumed = reader.is_finished();
 
-        if (DeserializeStateStatus::OutOfMemory == deserialize_status) {
+    if (deserialize_status != DeserializeStateStatus::Ok) [[unlikely]] {
+        if (deserialize_status == DeserializeStateStatus::OutOfMemory) {
             return LoadStateStatus::OutOfMemory;
         }
-
-        return LoadStateStatus::Corrupt;
+        return LoadStateStatus::BadFile;
     }
 
-    // If we change this to returning error than returning that error would leak
-    // the allocations that deserialize_state did, so just use assert instead.
-    // It is obvious this should work.
-    assert_dev(AllocResizeStatus::Ok ==
-               params.tmp_alloc->resize(nullptr, tmp_alloc_initial_offset));
+    if (!fully_consumed) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return LoadStateStatus::BadFile;
+    }
 
     return LoadStateStatus::Ok;
 }
