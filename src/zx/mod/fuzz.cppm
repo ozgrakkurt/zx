@@ -891,7 +891,7 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
         io::DirEntry entry;
         io::ReadDirEntriesStatus const next_status =
             dir_iter.next(err_bt, &entry);
-        if (io::ReadDirEntriesStatus::End == next_status) {
+        if (io::ReadDirEntriesStatus::Finished == next_status) {
             break;
         }
         if (io::ReadDirEntriesStatus::Ok != next_status) [[unlikely]] {

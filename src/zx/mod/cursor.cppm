@@ -12,6 +12,7 @@ struct Cursor {
         Nullptr,
         IntegerOverflow,
         OutOfBounds,
+        Overlapping,
     };
 
     Slice<u8> m_buf;
@@ -79,6 +80,33 @@ struct Cursor {
         }
 
         *out = this->m_buf.slice_unsafe(this->m_offset, len);
+
+        this->m_offset = end;
+        return Status::Ok;
+    }
+
+    inline Status read_buf_into(Backtrace *_Nullable err_bt, SliceMut<u8> out) {
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, out.len(), &overflow);
+
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        Slice<u8> src = this->m_buf.slice_unsafe(this->m_offset, out.len());
+
+        if (src.is_overlapping(out.as_const())) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Overlapping;
+        }
+
+        out.memcpy_from_unsafe(src);
 
         this->m_offset = end;
         return Status::Ok;
