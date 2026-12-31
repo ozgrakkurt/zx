@@ -111,6 +111,22 @@ struct KnobGroups {
         return InitStatus::Ok;
     }
 
+    inline u32 n_levels() const {
+        // This is safe since we allocate m_ends using n_levels in the first
+        // place
+        //   and n_levels is a u32.
+        return u64_to_u32_unsafe(this->m_ends.len());
+    }
+
+    inline u32 n_finalized_levels() const { return this->m_n_levels; }
+
+    inline void reset() {
+        this->m_n_levels = 0;
+        if (this->m_ends.len() > 0) {
+            this->m_ends.write_unsafe(0, 0);
+        }
+    }
+
     enum class [[nodiscard]] PushGroupStatus : u8_c {
         Ok = 0,
         OutOfCapacity,
