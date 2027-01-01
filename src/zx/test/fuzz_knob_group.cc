@@ -2,12 +2,10 @@ import zx;
 
 using namespace zx;
 
-static fuzz_::KnobGroup make_group(u64 hash, u64 values_low,
-                                   u64 backtrack_low) {
+static fuzz_::KnobGroup make_group(u64 values_low, u64 backtrack_low) {
     return fuzz_::KnobGroup{
         .values_bitset = (u256)values_low,
         .backtrack_discovery_bitset = (u256)backtrack_low,
-        .hash = hash,
     };
 }
 
@@ -18,8 +16,7 @@ static Slice<fuzz_::KnobGroup> make_slice(fuzz_::KnobGroup const *groups,
 
 static bool groups_equal(fuzz_::KnobGroup const &a, fuzz_::KnobGroup const &b) {
     return a.values_bitset == b.values_bitset &&
-           a.backtrack_discovery_bitset == b.backtrack_discovery_bitset &&
-           a.hash == b.hash;
+           a.backtrack_discovery_bitset == b.backtrack_discovery_bitset;
 }
 
 static void test_init(Backtrace *err_bt) {
@@ -63,7 +60,7 @@ static void test_init(Backtrace *err_bt) {
     assert(kg.level_capacity() == 4);
     assert(alloc.offset() > 0);
 
-    fuzz_::KnobGroup const g = make_group(1, 2, 3);
+    fuzz_::KnobGroup const g = make_group(2, 3);
 
     // Pushing an empty level is rejected.
     assert(fuzz_::KnobGroups::PushStatus::EmptyInput ==
@@ -102,14 +99,14 @@ static void test_levels(Backtrace *err_bt) {
     assert(kg.level_capacity() == 4);
     assert(kg.len() == 0);
 
-    fuzz_::KnobGroup const g0 = make_group(10, 0b101, 0b110);
+    fuzz_::KnobGroup const g0 = make_group(0b101, 0b110);
     fuzz_::KnobGroup const g1[2] = {
-        make_group(20, 0b1, 0b10),
-        make_group(30, 0b100, 0b1000),
+        make_group(0b1, 0b10),
+        make_group(0b100, 0b1000),
     };
-    fuzz_::KnobGroup const g2 = make_group(40, 0b111, 0);
-    fuzz_::KnobGroup const g3 = make_group(50, 0b10, 0b11);
-    fuzz_::KnobGroup const g3b = make_group(60, 0b100, 0b101);
+    fuzz_::KnobGroup const g2 = make_group(0b111, 0);
+    fuzz_::KnobGroup const g3 = make_group(0b10, 0b11);
+    fuzz_::KnobGroup const g3b = make_group(0b100, 0b101);
 
     // Level 0: one group.
     assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
@@ -191,8 +188,8 @@ static void test_pop_and_capacity(Backtrace *err_bt) {
 
     assert(fuzz_::KnobGroups::PopStatus::Empty == kg.pop(err_bt));
 
-    fuzz_::KnobGroup const g1 = make_group(1, 2, 3);
-    fuzz_::KnobGroup const g2 = make_group(4, 5, 6);
+    fuzz_::KnobGroup const g1 = make_group(2, 3);
+    fuzz_::KnobGroup const g2 = make_group(5, 6);
     assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
                           kg.push(err_bt, make_slice(&g1, 1)),
                       err_bt);
@@ -215,8 +212,8 @@ static void test_pop_and_capacity(Backtrace *err_bt) {
                 fuzz_::KnobGroups::init(err_bt, &alloc, 2, 4, &full),
             err_bt);
         fuzz_::KnobGroup const level0[2] = {
-            make_group(1, 1, 1),
-            make_group(2, 2, 2),
+            make_group(1, 1),
+            make_group(2, 2),
         };
         assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
                               full.push(err_bt, make_slice(level0, 2)),
@@ -259,8 +256,8 @@ static void test_pop_and_capacity(Backtrace *err_bt) {
                 fuzz_::KnobGroups::init(err_bt, &alloc, 4, 2, &overlap_kg),
             err_bt);
         fuzz_::KnobGroup const level0[2] = {
-            make_group(1, 1, 1),
-            make_group(2, 2, 2),
+            make_group(1, 1),
+            make_group(2, 2),
         };
         assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
                               overlap_kg.push(err_bt, make_slice(level0, 2)),
@@ -281,8 +278,8 @@ static void test_reset(Backtrace *err_bt) {
                           fuzz_::KnobGroups::init(err_bt, &alloc, 4, 3, &kg),
                       err_bt);
 
-    fuzz_::KnobGroup const g0 = make_group(1, 0b11, 0b1);
-    fuzz_::KnobGroup const g1 = make_group(2, 0b101, 0b10);
+    fuzz_::KnobGroup const g0 = make_group(0b11, 0b1);
+    fuzz_::KnobGroup const g1 = make_group(0b101, 0b10);
     assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
                           kg.push(err_bt, make_slice(&g0, 1)),
                       err_bt);
@@ -296,7 +293,7 @@ static void test_reset(Backtrace *err_bt) {
     assert(kg.len() == 0);
 
     // New groups start from level 0 again.
-    fuzz_::KnobGroup const g2 = make_group(3, 0b111, 0b11);
+    fuzz_::KnobGroup const g2 = make_group(0b111, 0b11);
     assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
                           kg.push(err_bt, make_slice(&g2, 1)),
                       err_bt);
@@ -310,6 +307,123 @@ static void test_reset(Backtrace *err_bt) {
     assert(groups_equal(level.read_unsafe(0), g2));
 }
 
+static void test_knob_groups_builder(Backtrace *err_bt) {
+    alignas(64) u8 mem[4096];
+    Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, sizeof(mem)));
+
+    fuzz_::KnobGroupsBuilder builder;
+    assert(fuzz_::KnobGroupsBuilder::InitStatus::Nullptr ==
+           fuzz_::KnobGroupsBuilder::init(err_bt, nullptr, 1, &builder));
+    assert(fuzz_::KnobGroupsBuilder::InitStatus::Nullptr ==
+           fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 1, nullptr));
+
+    // Groups allocation fails.
+    {
+        alignas(64) u8 small_mem[16];
+        Alloc small = Alloc::init(
+            SliceMut<u8>::init_unsafe(small_mem, sizeof(small_mem)));
+        assert(fuzz_::KnobGroupsBuilder::InitStatus::OutOfMemory ==
+               fuzz_::KnobGroupsBuilder::init(err_bt, &small, 1, &builder));
+        assert(small.offset() == 0);
+    }
+
+    // Groups allocation fits, hashtable allocation fails; offset is rolled
+    // back.
+    {
+        alignas(64) u8 exact_mem[sizeof(fuzz_::KnobGroup)];
+        Alloc exact = Alloc::init(
+            SliceMut<u8>::init_unsafe(exact_mem, sizeof(exact_mem)));
+        assert(fuzz_::KnobGroupsBuilder::InitStatus::OutOfMemory ==
+               fuzz_::KnobGroupsBuilder::init(err_bt, &exact, 1, &builder));
+        assert(exact.offset() == 0);
+    }
+
+    assert_with_trace(
+        fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+            fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 8, &builder),
+        err_bt);
+    assert(builder.len() == 0);
+    assert(builder.groups().len() == 0);
+
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 0));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 5));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 3));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 255));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(300, 7));
+    // Adding the same input again is idempotent.
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 3));
+    assert(builder.len() == 3);
+
+    Slice<fuzz_::KnobGroup> groups = builder.groups();
+    assert(groups.len() == 3);
+
+    assert(groups.read_unsafe(0).values_bitset ==
+           (((u256)1 << 0) | ((u256)1 << 3)));
+    assert(groups.read_unsafe(0).backtrack_discovery_bitset == 0);
+
+    assert(groups.read_unsafe(1).values_bitset ==
+           (((u256)1 << 5) | ((u256)1 << 255)));
+    assert(groups.read_unsafe(1).backtrack_discovery_bitset == 0);
+
+    assert(groups.read_unsafe(2).values_bitset == ((u256)1 << 7));
+    assert(groups.read_unsafe(2).backtrack_discovery_bitset == 0);
+
+    builder.reset();
+    assert(builder.len() == 0);
+    assert(builder.groups().len() == 0);
+
+    // After reset previously seen hashes create fresh groups.
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 2));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 4));
+    groups = builder.groups();
+    assert(groups.len() == 2);
+    assert(groups.read_unsafe(0).values_bitset == ((u256)1 << 2));
+    assert(groups.read_unsafe(0).backtrack_discovery_bitset == 0);
+    assert(groups.read_unsafe(1).values_bitset == ((u256)1 << 4));
+    assert(groups.read_unsafe(1).backtrack_discovery_bitset == 0);
+
+    // Capacity exhaustion.
+    {
+        fuzz_::KnobGroupsBuilder full;
+        assert_with_trace(
+            fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+                fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 2, &full),
+            err_bt);
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(1, 0));
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(2, 1));
+        // Existing hashes still update their groups when full.
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(1, 10));
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::OutOfCapacity ==
+               full.add(3, 2));
+        assert(full.len() == 2);
+
+        Slice<fuzz_::KnobGroup> full_groups = full.groups();
+        assert(full_groups.len() == 2);
+        assert(full_groups.read_unsafe(0).values_bitset ==
+               (((u256)1 << 0) | ((u256)1 << 10)));
+        assert(full_groups.read_unsafe(1).values_bitset == ((u256)1 << 1));
+    }
+
+    // Zero capacity is allowed but cannot accept any groups.
+    {
+        alignas(64) u8 empty_mem[1024];
+        Alloc empty = Alloc::init(
+            SliceMut<u8>::init_unsafe(empty_mem, sizeof(empty_mem)));
+        fuzz_::KnobGroupsBuilder empty_builder;
+        assert_with_trace(fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+                              fuzz_::KnobGroupsBuilder::init(err_bt, &empty, 0,
+                                                             &empty_builder),
+                          err_bt);
+        assert(empty_builder.len() == 0);
+        assert(empty_builder.groups().len() == 0);
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::OutOfCapacity ==
+               empty_builder.add(1, 0));
+        assert(empty_builder.groups().len() == 0);
+        empty_builder.reset();
+        assert(empty_builder.groups().len() == 0);
+    }
+}
+
 static void test_serialize_deserialize(Backtrace *err_bt) {
     alignas(64) u8 mem[4096];
     Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, sizeof(mem)));
@@ -318,10 +432,10 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
                           fuzz_::KnobGroups::init(err_bt, &alloc, 4, 3, &kg),
                       err_bt);
 
-    fuzz_::KnobGroup const g0a = make_group(1, 0b11, 0b1);
-    fuzz_::KnobGroup const g0b = make_group(2, 0b100, 0b10);
-    fuzz_::KnobGroup const g1 = make_group(3, 0b10101, 0b1001);
-    fuzz_::KnobGroup const g2 = make_group(4, 0b111, 0b11);
+    fuzz_::KnobGroup const g0a = make_group(0b11, 0b1);
+    fuzz_::KnobGroup const g0b = make_group(0b100, 0b10);
+    fuzz_::KnobGroup const g1 = make_group(0b10101, 0b1001);
+    fuzz_::KnobGroup const g2 = make_group(0b111, 0b11);
 
     fuzz_::KnobGroup const level0[2] = {g0a, g0b};
     assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
@@ -590,6 +704,7 @@ int main() {
     test_levels(&err_bt);
     test_pop_and_capacity(&err_bt);
     test_reset(&err_bt);
+    test_knob_groups_builder(&err_bt);
     test_serialize_deserialize(&err_bt);
     return 0;
 }
