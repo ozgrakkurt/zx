@@ -88,6 +88,8 @@ module zx;
 
 using namespace zx;
 
+#define FN_ATTR __attribute__((no_sanitize("coverage")))
+
 // We use atomics for reading/writing the globals because some of them are
 // accessed inside signal handlers.
 
@@ -154,21 +156,23 @@ static u32 *GLOBAL_HIT_MAP = nullptr;
 // guard calls are generated, which means it might mess up our reads/writes to
 // globals. So we wrap access to those globals with this barrier to avoid such
 // issues.
-__attribute__((always_inline, no_sanitize("coverage"))) static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
+__attribute__((always_inline)) FN_ATTR static void compiler_barrier() {
+    __asm__ volatile("" ::: "memory");
+}
 
-__attribute__((always_inline, no_sanitize("coverage"))) static void enable_coverage() {
+__attribute__((always_inline)) FN_ATTR static void enable_coverage() {
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
     compiler_barrier();
 }
 
-__attribute__((always_inline, no_sanitize("coverage"))) static void disable_coverage() {
+__attribute__((always_inline)) FN_ATTR static void disable_coverage() {
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
     compiler_barrier();
 }
 
-__attribute__((always_inline, no_sanitize("coverage"))) static bool is_coverage_enabled() {
+__attribute__((always_inline)) FN_ATTR static bool is_coverage_enabled() {
     compiler_barrier();
     bool const ret = __atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE);
     compiler_barrier();
@@ -180,7 +184,8 @@ __attribute__((always_inline, no_sanitize("coverage"))) static bool is_coverage_
 // documented in the clang documentation. Compiler generates calls to these
 // functions.
 
-__attribute__((always_inline, no_sanitize("coverage"))) static void coverage_guard_assert_(bool cond) {
+__attribute__((always_inline)) FN_ATTR static void
+coverage_guard_assert_(bool cond) {
     // Disable coverage before panicking so the panic path's instrumented code
     // does not re-enter a coverage callback.
     if (!cond) [[unlikely]] {
@@ -189,7 +194,8 @@ __attribute__((always_inline, no_sanitize("coverage"))) static void coverage_gua
     }
 }
 
-extern "C" void __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard_init(u32_c *start,
+                                                            u32_c *stop) {
     coverage_guard_assert_(HIT_MAP == nullptr);
 
     coverage_guard_assert_(start != nullptr);
@@ -203,7 +209,7 @@ extern "C" void __sanitizer_cov_trace_pc_guard_init(u32_c *start, u32_c *stop) {
     }
 }
 
-extern "C" void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
+extern "C" FN_ATTR void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
     if (!is_coverage_enabled()) {
         return;
     }
@@ -229,7 +235,7 @@ extern "C" void __sanitizer_cov_trace_pc_guard(u32_c *guard) {
 
 // Used by panic_handler to save a crashing input to disk so it can be retried
 // on next fuzz runs.
-fuzz::SaveCrashingInputStatus
+FN_ATTR fuzz::SaveCrashingInputStatus
 fuzz::save_crashing_input_(Backtrace *_Nullable err_bt) {
     u8 const *fuzz_input_ptr = __atomic_load_n(&FUZZ_INPUT, __ATOMIC_ACQUIRE);
     u8 const *fuzz_path_ptr = __atomic_load_n(&FUZZ_PATH, __ATOMIC_ACQUIRE);
@@ -253,8 +259,8 @@ fuzz::save_crashing_input_(Backtrace *_Nullable err_bt) {
     return fuzz::SaveCrashingInputStatus::Ok;
 }
 
-static void timeout_handler(i32_c signum, signal::SigInfo *info,
-                            void *ucontext) {
+FN_ATTR static void timeout_handler(i32_c signum, signal::SigInfo *info,
+                                    void *ucontext) {
     (void)info;
 
     if (!__atomic_exchange_n(&TIMEOUT_HEARTBEAT, false, __ATOMIC_ACQ_REL)) {
@@ -275,13 +281,13 @@ static void timeout_handler(i32_c signum, signal::SigInfo *info,
     }
 }
 
-__attribute__((always_inline)) static void set_timeout_heartbeat() {
+__attribute__((always_inline)) FN_ATTR static void set_timeout_heartbeat() {
     compiler_barrier();
     __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
     compiler_barrier();
 }
 
-static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
+FN_ATTR static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
     signal::SigAction act = signal::SigAction{
         .sigaction = timeout_handler,
         .flags = signal::SA_SIGINFO,
@@ -309,7 +315,7 @@ static void init_heartbeat_timeout(Backtrace *_Nullable err_bt) {
         err_bt);
 }
 
-static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
+FN_ATTR static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
     sys::ITimerVal const zero_timer = {
         .it_interval = {.tv_sec = 0, .tv_usec = 0},
         .it_value = {.tv_sec = 0, .tv_usec = 0},
@@ -322,7 +328,8 @@ static void deinit_heartbeat_timeout(Backtrace *_Nullable err_bt) {
 
 // Locks `<fuzz_path>/lock`. The descriptor is intentionally left open so the
 // lock is held until process exit and released by the kernel.
-static void lock_fuzz_path(Backtrace *_Nullable err_bt, Slice<u8> fuzz_path) {
+FN_ATTR static void lock_fuzz_path(Backtrace *_Nullable err_bt,
+                                   Slice<u8> fuzz_path) {
     assert(fuzz_path.len() > 0);
     // Has to be an absolute path.
     assert(fuzz_path.read_unsafe(0) == '/');
@@ -355,7 +362,8 @@ struct Env {
     CString fuzz_path;
 };
 
-static Env load_env(Backtrace *_Nullable err_bt, i8_c const *const *envp) {
+FN_ATTR static Env load_env(Backtrace *_Nullable err_bt,
+                            i8_c const *const *envp) {
     CString fuzz_str;
     assert_with_trace(
         env::GetStatus::Ok ==
@@ -416,8 +424,9 @@ struct State {
     CString state_path;
 };
 
-static CString make_state_path(Backtrace *_Nullable err_bt, Alloc *alloc,
-                               Slice<u8> fuzz_path, u64 self_exe_hash) {
+FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
+                                       Alloc *alloc, Slice<u8> fuzz_path,
+                                       u64 self_exe_hash) {
     assert(fuzz_path.len() > 0);
     // Has to be an absolute path.
     assert(fuzz_path.read_unsafe(0) == '/');
@@ -455,7 +464,7 @@ static CString make_state_path(Backtrace *_Nullable err_bt, Alloc *alloc,
     return out;
 }
 
-static State load_state(Backtrace *_Nullable err_bt, Env const env) {
+FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     constexpr u64 MEMORY_BUDGET = u64{1} << 24;
 
     u8 *mem = nullptr;
@@ -602,7 +611,7 @@ static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     };
 }
 
-static fuzz_::CoverageResult process_coverage() {
+FN_ATTR static fuzz_::CoverageResult process_coverage() {
     assert(!is_coverage_enabled());
 
     return fuzz_::process_coverage_unsafe(
@@ -610,9 +619,9 @@ static fuzz_::CoverageResult process_coverage() {
         SliceMut<u32>::init_unsafe(GLOBAL_HIT_MAP, NUM_GUARDS));
 }
 
-static void re_run_crashing_inputs(fuzz::Params params,
-                                   SliceMut<u8> dummy_limits,
-                                   Slice<Slice<u8>> crashing_inputs) {
+FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
+                                           SliceMut<u8> dummy_limits,
+                                           Slice<Slice<u8>> crashing_inputs) {
     // Iterate the previous crashing inputs and run them one-by-one.
     //
     // We don't need to update the state or collect coverage for this. We will
@@ -640,8 +649,9 @@ static void re_run_crashing_inputs(fuzz::Params params,
     set_timeout_heartbeat();
 }
 
-static void on_exit(Backtrace *_Nullable err_bt, Env const env, State *state,
-                    fuzz_::Stats const *stats, Xoshiro256 *rand) {
+FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
+                            State *state, fuzz_::Stats const *stats,
+                            Xoshiro256 *rand) {
     // Don't save crashing input past this point since a crash after this point
     // is not related to the fuzz target.
     //
@@ -675,7 +685,7 @@ static void on_exit(Backtrace *_Nullable err_bt, Env const env, State *state,
                       err_bt);
 }
 
-static void entry_impl(fuzz::Params params) {
+FN_ATTR static void entry_impl(fuzz::Params params) {
     Backtrace err_bt = Backtrace::init();
 
     Env const env = load_env(&err_bt, params.envp);
