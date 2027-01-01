@@ -147,11 +147,6 @@ inline SerializeStateStatus serialize_state(Backtrace *_Nullable err_bt,
         return SerializeStateStatus::InvalidState;
     }
 
-    if (state->knob_groups.has_unfinalized_level()) [[unlikely]] {
-        Backtrace::collect(err_bt);
-        return SerializeStateStatus::InvalidState;
-    }
-
     bool overflow = false;
     u32 const global_hit_map_len =
         u64_to_u32(state->global_hit_map.len(), &overflow);

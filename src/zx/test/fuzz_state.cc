@@ -16,7 +16,7 @@ static fuzz_::PersistedState make_state(StateBacking *backing) {
         .m_storage =
             SliceMut<fuzz_::KnobGroup>::init_unsafe(backing->knob_storage, 4),
         .m_ends = SliceMut<u32>::init_unsafe(backing->knob_ends, 4),
-        .m_n_levels = 0,
+        .m_offset = 0,
     };
     return fuzz_::PersistedState{
         .fuzz_input = SliceMut<u8>::init_unsafe(backing->fuzz_input,
@@ -167,20 +167,17 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     fuzz_::KnobGroup const g0a = make_group(101, 0b11, 0b1);
     fuzz_::KnobGroup const g0b = make_group(102, 0b100, 0b10);
     fuzz_::KnobGroup const g1 = make_group(103, 0b1010, 0b111);
-    assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
-           state.knob_groups.push_group(err_bt, g0a));
-    assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
-           state.knob_groups.push_group(err_bt, g0b));
-    assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
-           state.knob_groups.finish_level(err_bt));
-    assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
-           state.knob_groups.push_group(err_bt, g1));
-    assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
-           state.knob_groups.finish_level(err_bt));
+    fuzz_::KnobGroup const level0[2] = {g0a, g0b};
+    assert(fuzz_::KnobGroups::PushStatus::Ok ==
+           state.knob_groups.push(
+               err_bt, Slice<fuzz_::KnobGroup>::init_unsafe(level0, 2)));
+    assert(fuzz_::KnobGroups::PushStatus::Ok ==
+           state.knob_groups.push(
+               err_bt, Slice<fuzz_::KnobGroup>::init_unsafe(&g1, 1)));
 
-    // The engine requires current_level to equal the number of finalized
-    // levels; serialize/deserialize themselves do not check this invariant.
-    state.current_level = state.knob_groups.n_finalized_levels();
+    // The engine requires current_level to equal the number of levels;
+    // serialize/deserialize themselves do not check this invariant.
+    state.current_level = state.knob_groups.len();
     assert(state.current_level == 2);
 
     alignas(64) u8 ser_buf[16384];
@@ -217,17 +214,17 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     assert(out.current_level == state.current_level);
 
     SliceMut<fuzz_::KnobGroup> level;
-    assert(fuzz_::KnobGroups::GetLevelStatus::Ok ==
-           out.knob_groups.get_level_mut(err_bt, 0, &level));
+    assert(fuzz_::KnobGroups::GetMutStatus::Ok ==
+           out.knob_groups.get_mut(err_bt, 0, &level));
     assert(level.len() == 2);
     assert(groups_equal(level.read_unsafe(0), g0a));
     assert(groups_equal(level.read_unsafe(1), g0b));
-    assert(fuzz_::KnobGroups::GetLevelStatus::Ok ==
-           out.knob_groups.get_level_mut(err_bt, 1, &level));
+    assert(fuzz_::KnobGroups::GetMutStatus::Ok ==
+           out.knob_groups.get_mut(err_bt, 1, &level));
     assert(level.len() == 1);
     assert(groups_equal(level.read_unsafe(0), g1));
-    assert(fuzz_::KnobGroups::GetLevelStatus::NotFound ==
-           out.knob_groups.get_level_mut(err_bt, 2, &level));
+    assert(fuzz_::KnobGroups::GetMutStatus::OutOfBounds ==
+           out.knob_groups.get_mut(err_bt, 2, &level));
 
     // Null pointer arguments.
     assert(fuzz_::SerializeStateStatus::Nullptr ==
@@ -260,14 +257,6 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
 
         bad = make_state(&bad_backing);
         bad.current_level = (u32)fuzz_::FUZZ_INPUT_SIZE;
-        bad_wc = WriteCursor::init(
-            SliceMut<u8>::init_unsafe(ser_buf, sizeof(ser_buf)));
-        assert(fuzz_::SerializeStateStatus::InvalidState ==
-               fuzz_::serialize_state(err_bt, &bad, &bad_wc));
-
-        bad = make_state(&bad_backing);
-        assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
-               bad.knob_groups.push_group(err_bt, g0a));
         bad_wc = WriteCursor::init(
             SliceMut<u8>::init_unsafe(ser_buf, sizeof(ser_buf)));
         assert(fuzz_::SerializeStateStatus::InvalidState ==
@@ -452,7 +441,7 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
                                              2 * fuzz_::FUZZ_INPUT_SIZE),
                         4),
                     .m_ends = SliceMut<u32>::init_unsafe(ends, 4),
-                    .m_n_levels = 0,
+                    .m_offset = 0,
                 },
             .global_hit_map = SliceMut<u32>::init_unsafe(
                 overlap_backing.global_hit_map,
@@ -536,13 +525,12 @@ static void test_store_load(Backtrace *err_bt) {
     state.discovery_bitset = ((u256)1 << 200) | (u256)123;
     state.n_resets = 9;
 
-    // Keep the engine invariant: current_level == number of finalized levels.
+    // Keep the engine invariant: current_level == number of levels.
     fuzz_::KnobGroup const g = make_group(7, 0b11, 0b1);
-    assert(fuzz_::KnobGroups::PushGroupStatus::Ok ==
-           state.knob_groups.push_group(err_bt, g));
-    assert(fuzz_::KnobGroups::FinishLevelStatus::Ok ==
-           state.knob_groups.finish_level(err_bt));
-    state.current_level = state.knob_groups.n_finalized_levels();
+    assert(fuzz_::KnobGroups::PushStatus::Ok ==
+           state.knob_groups.push(err_bt,
+                                  Slice<fuzz_::KnobGroup>::init_unsafe(&g, 1)));
+    state.current_level = state.knob_groups.len();
     assert(state.current_level == 1);
 
     // Nullptr arguments.
