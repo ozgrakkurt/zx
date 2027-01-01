@@ -500,12 +500,13 @@ struct DirIter {
                 if (SliceStatus::Ok !=
                     this->m_buf.as_const().slice(err_bt, 0, n_read_bytes, &raw))
                     [[unlikely]] {
-                    return DirIterStatus::BadEntry;
+                    return DirIterStatus::UnexpectedErr;
                 }
                 this->m_cursor = Cursor::init(raw);
             }
 
             sys::LinuxDirent64Header header;
+            static_assert(sizeof(header) >= sys::LINUX_DIRENT64_HEADER_SIZE);
             SliceMut<u8> const header_buf = SliceMut<u8>::init_unsafe(
                 (u8 *)&header, sys::LINUX_DIRENT64_HEADER_SIZE);
             if (Cursor::Status::Ok !=
