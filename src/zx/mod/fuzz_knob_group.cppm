@@ -45,16 +45,6 @@ static_assert(alignof(KnobGroup) == 8);
 // ends[-1] is implicitly mapped to 0.
 //
 // Levels aren't allowed to be empty.
-//
-// Caller first pushes the groups that will be in current level by calling
-// push_group, then the caller can call finish_level to finalize the current
-// open level.
-//
-// get_level_mut can be used to get a mutable slice pointing to a finalized
-// level.
-//
-// pop_level deletes the last finalized level. it is an error to call pop_level
-// while there is an unfinalized level at the tip.
 struct KnobGroups {
     SliceMut<KnobGroup> m_storage;
     SliceMut<u32> m_ends;
@@ -114,7 +104,7 @@ struct KnobGroups {
     inline u32 len() const { return this->m_offset; }
 
     inline u32 level_capacity() const {
-        // Safe since we construct n_ends based on a u32 value in init.
+        // Safe since we construct m_ends based on a u32 value in init.
         return u64_to_u32_unsafe(this->m_ends.len());
     }
 
@@ -122,13 +112,15 @@ struct KnobGroups {
 
     enum class [[nodiscard]] PushStatus : u8_c {
         Ok = 0,
-        OutOfCapacity,
+        OutOfLevelCapacity,
+        OutOfStorageCapacity,
         IntegerOverflow,
         EmptyInput,
+        Overlapping,
     };
 
-    inline PushStatus push_group(Backtrace *_Nullable err_bt,
-                                 Slice<KnobGroup> groups) {
+    inline PushStatus push(Backtrace *_Nullable err_bt,
+                           Slice<KnobGroup> groups) {
         if (groups.len() == 0) [[unlikely]] {
             Backtrace::collect(err_bt);
             return PushStatus::EmptyInput;
@@ -137,7 +129,7 @@ struct KnobGroups {
         assert_dev(this->m_offset <= this->m_ends.len());
         if (this->m_offset == this->m_ends.len()) [[unlikely]] {
             Backtrace::collect(err_bt);
-            return PushStatus::OutOfCapacity;
+            return PushStatus::OutOfLevelCapacity;
         }
 
         u32 current_end = 0;
@@ -154,6 +146,19 @@ struct KnobGroups {
             return PushStatus::IntegerOverflow;
         }
 
+        if (new_end > this->m_storage.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return PushStatus::OutOfStorageCapacity;
+        }
+
+        SliceMut<KnobGroup> storage =
+            this->m_storage.slice_unsafe(current_end, groups.len());
+        if (storage.as_const().is_overlapping(groups)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return PushStatus::Overlapping;
+        }
+
+        storage.memcpy_from_unsafe(groups);
         this->m_ends.write_unsafe(this->m_offset, new_end);
         this->m_offset++;
         return PushStatus::Ok;
@@ -192,10 +197,12 @@ struct KnobGroups {
         }
 
         u32 start = 0;
-        if (level > 1) {
+        if (level > 0) {
             start = this->m_ends.read_unsafe(level - 1);
         }
         u32 const end = this->m_ends.read_unsafe(level);
+
+        assert_dev(end > start);
 
         u32 const len = sub_unsafe_u32(end, start);
 
@@ -208,7 +215,6 @@ struct KnobGroups {
         Ok = 0,
         Nullptr,
         WriteFail,
-        UnfinalizedLevel,
     };
 
     inline SerializeStatus serialize(Backtrace *_Nullable err_bt,
@@ -315,10 +321,6 @@ struct KnobGroups {
                 Backtrace::collect(err_bt);
                 return DeserializeStatus::InvalidInput;
             }
-        }
-
-        if (n_levels < num_levels) {
-            out->m_ends.write_unsafe(n_levels, n_groups);
         }
 
         if (n_groups > 0) {
