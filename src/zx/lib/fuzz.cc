@@ -867,7 +867,25 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         }
 
         if (state.persisted.discovery_bitset > 0) {
-            // TODO: grouping backtrack
+            // Backtrack
+
+            // Read value
+            // safe since we know the highest bit of the u256 can't be set.
+            // We know whis because value < U8_MAX always.
+            // limit <= U8_MAX so value < U8_MAX.
+            u8 const val = i32_to_u8_unsafe(
+                __builtin_ctzg(state.persisted.discovery_bitset));
+            assert(val < U8_MAX);
+
+            // Clear the bit
+            state.persisted.discovery_bitset &=
+                state.persisted.discovery_bitset - u256{1};
+
+            // Prep the input and do backtracking
+            state.persisted.fuzz_input.write_unsafe(
+                state.persisted.current_level, val);
+            // TODO: backtrack()
+
             continue;
         }
 
@@ -884,6 +902,21 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 state.persisted.current_level);
         fuzz_::KnobGroup *current_knob_group =
             knob_groups.offset_mut_unsafe(current_knob_group_idx);
+
+        // Do a run with a random value from current group.
+
+        assert(current_knob_group->values_bitset > 0);
+
+        // find set-bit count of group
+        // pick random value N that is [0, num_set_bits)
+        // find the Nth set bit
+        // set fuzz_input[current_level] = position_of_Nth_set_bit
+
+        // Then do a run like so
+        // RunTargetResult const run_result =
+        //     run_target(params, env.time_limit_nanos, &state);
+        // assert(run_result.n_read >= state.persisted.current_level);
+
         if (current_knob_group->backtrack_discovery_bitset > 0) {
             // Explore value from bitset
 
@@ -920,6 +953,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         assert_dev(knob_groups.len() >= next_knob_group_idx);
         if (knob_groups.len() == next_knob_group_idx) {
+            // We processed all knob groups on the current level
             if (state.persisted.current_level == 0) {
                 // Randomize everything to start fresh run.
                 rand.fill(state.persisted.fuzz_input);
@@ -946,8 +980,6 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // Move to next group
         state.persisted.current_knob_group.write_unsafe(
             state.persisted.current_level, next_knob_group_idx);
-        // TODO: select new value from other group, do a run, maybe backtrack,
-        // and then descend if we can.
     }
 
     on_exit(&err_bt, env, &state, &rand);
