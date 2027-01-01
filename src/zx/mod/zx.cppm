@@ -36,3 +36,4 @@ export import :hex;
 export import :checked_strlen;
 export import :hashtable;
 export import :murmur2_64;
+export import :fuzz_knob_group;

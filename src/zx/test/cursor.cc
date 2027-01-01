@@ -163,9 +163,21 @@ void test_cursor(Backtrace *err_bt) {
     assert_with_trace(Cursor::Status::Ok == cur.skip(err_bt, 5), err_bt);
     assert(cur.offset() == 22);
 
+    // OutOfBounds on skip leaves the cursor unchanged.
+    assert(Cursor::Status::OutOfBounds == cur.skip(err_bt, 100));
+    assert(cur.offset() == 22);
+
     // OutOfBounds on read
     u64 dummy;
     assert(Cursor::Status::OutOfBounds == cur.read(err_bt, &dummy));
+
+    // IntegerOverflow on read.
+    Cursor cur_read_overflow = Cursor::init(written);
+    cur_read_overflow.m_offset = ~u64{0} - 2;
+    u32 dummy32 = 0;
+    assert(Cursor::Status::IntegerOverflow ==
+           cur_read_overflow.read(err_bt, &dummy32));
+    assert(cur_read_overflow.offset() == ~u64{0} - 2);
 
     // seek
     assert_with_trace(Cursor::Status::Ok == cur.seek(err_bt, 10), err_bt);
@@ -184,6 +196,151 @@ void test_cursor(Backtrace *err_bt) {
     assert(cur3.is_finished());
 }
 
+static void test_read_buf(Backtrace *err_bt) {
+    u8 buf[16];
+    for (u64 i = 0; i < sizeof(buf); i++) {
+        buf[i] = (u8)i;
+    }
+    Cursor cur = Cursor::init(Slice<u8>::init_unsafe(buf, sizeof(buf)));
+
+    assert(Cursor::Status::Nullptr == cur.read_buf(err_bt, 4, nullptr));
+    assert(cur.offset() == 0);
+
+    Slice<u8> out = Slice<u8>::init_dangling();
+    assert_with_trace(Cursor::Status::Ok == cur.read_buf(err_bt, 4, &out),
+                      err_bt);
+    assert(out.len() == 4);
+    assert(out.ptr() == buf);
+    assert(out.read_unsafe(0) == 0);
+    assert(out.read_unsafe(3) == 3);
+    assert(cur.offset() == 4);
+
+    // Zero length read succeeds without advancing.
+    assert_with_trace(Cursor::Status::Ok == cur.read_buf(err_bt, 0, &out),
+                      err_bt);
+    assert(out.len() == 0);
+    assert(cur.offset() == 4);
+
+    // Out of bounds leaves the cursor unchanged.
+    assert(Cursor::Status::OutOfBounds == cur.read_buf(err_bt, 13, &out));
+    assert(cur.offset() == 4);
+
+    // Reading up to the exact end works.
+    assert_with_trace(Cursor::Status::Ok == cur.read_buf(err_bt, 12, &out),
+                      err_bt);
+    assert(out.len() == 12);
+    assert(out.ptr() == &buf[4]);
+    assert(cur.is_finished());
+
+    // Integer overflow.
+    Cursor overflow = Cursor::init(Slice<u8>::init_unsafe(buf, sizeof(buf)));
+    overflow.m_offset = ~u64{0} - 2;
+    assert(Cursor::Status::IntegerOverflow ==
+           overflow.read_buf(err_bt, 4, &out));
+    assert(overflow.offset() == ~u64{0} - 2);
+}
+
+static void test_read_buf_into(Backtrace *err_bt) {
+    u8 buf[16];
+    for (u64 i = 0; i < sizeof(buf); i++) {
+        buf[i] = (u8)(i + 1);
+    }
+    Cursor cur = Cursor::init(Slice<u8>::init_unsafe(buf, sizeof(buf)));
+
+    // Overlapping destination is rejected and does not advance.
+    SliceMut<u8> overlapping = SliceMut<u8>::init_unsafe(&buf[2], 4);
+    assert(Cursor::Status::Overlapping ==
+           cur.read_buf_into(err_bt, overlapping));
+    assert(cur.offset() == 0);
+    assert(buf[2] == 3);
+
+    u8 dst[4] = {0, 0, 0, 0};
+    SliceMut<u8> dst_slice = SliceMut<u8>::init_unsafe(dst, sizeof(dst));
+    assert_with_trace(
+        Cursor::Status::Ok == cur.read_buf_into(err_bt, dst_slice), err_bt);
+    assert(cur.offset() == 4);
+    for (u64 i = 0; i < sizeof(dst); i++) {
+        assert(dst[i] == (u8)(i + 1));
+    }
+
+    // Zero length destination succeeds without advancing.
+    assert_with_trace(
+        Cursor::Status::Ok ==
+            cur.read_buf_into(err_bt, SliceMut<u8>::init_dangling()),
+        err_bt);
+    assert(cur.offset() == 4);
+
+    // Out of bounds leaves the cursor unchanged.
+    assert(Cursor::Status::OutOfBounds ==
+           cur.read_buf_into(err_bt, SliceMut<u8>::init_unsafe(buf, 13)));
+    assert(cur.offset() == 4);
+
+    Cursor overflow = Cursor::init(Slice<u8>::init_unsafe(buf, sizeof(buf)));
+    overflow.m_offset = ~u64{0} - 2;
+    assert(Cursor::Status::IntegerOverflow ==
+           overflow.read_buf_into(err_bt, dst_slice));
+}
+
+static void test_write_buf_and_seek(Backtrace *err_bt) {
+    u8 buf[16];
+    __builtin_memset(buf, 0, sizeof(buf));
+    WriteCursor wc =
+        WriteCursor::init(SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
+
+    u8 const src[] = {1, 2, 3, 4};
+    assert_with_trace(
+        WriteCursor::Status::Ok ==
+            wc.write_buf(err_bt, Slice<u8>::init_unsafe(src, sizeof(src))),
+        err_bt);
+    assert(wc.offset() == 4);
+    assert(buf[0] == 1);
+    assert(buf[3] == 4);
+
+    // Zero length write succeeds without advancing.
+    assert_with_trace(WriteCursor::Status::Ok ==
+                          wc.write_buf(err_bt, Slice<u8>::init_dangling()),
+                      err_bt);
+    assert(wc.offset() == 4);
+
+    // Overlapping source is rejected without changing output or offset.
+    u8 const before = buf[0];
+    assert(WriteCursor::Status::Overlapping ==
+           wc.write_buf(err_bt, Slice<u8>::init_unsafe(buf, 4)));
+    assert(wc.offset() == 4);
+    assert(buf[0] == before);
+
+    // Out of bounds leaves offset unchanged.
+    u8 const big[13] = {};
+    assert(WriteCursor::Status::OutOfBounds ==
+           wc.write_buf(err_bt, Slice<u8>::init_unsafe(big, sizeof(big))));
+    assert(wc.offset() == 4);
+
+    // Integer overflow.
+    WriteCursor overflow =
+        WriteCursor::init(SliceMut<u8>::init_unsafe(buf, sizeof(buf)));
+    overflow.m_offset = ~u64{0} - 2;
+    assert(
+        WriteCursor::Status::IntegerOverflow ==
+        overflow.write_buf(err_bt, Slice<u8>::init_unsafe(src, sizeof(src))));
+
+    // seek within bounds, to end, and out of bounds.
+    assert_with_trace(WriteCursor::Status::Ok == wc.seek(err_bt, 8), err_bt);
+    assert(wc.offset() == 8);
+    assert(!wc.is_finished());
+    assert_with_trace(
+        WriteCursor::Status::Ok ==
+            wc.write_buf(err_bt, Slice<u8>::init_unsafe(src, sizeof(src))),
+        err_bt);
+    assert(buf[8] == 1);
+    assert(buf[11] == 4);
+    assert(wc.offset() == 12);
+
+    assert(WriteCursor::Status::Ok == wc.seek(err_bt, 16));
+    assert(wc.is_finished());
+    assert(WriteCursor::Status::OutOfBounds == wc.seek(err_bt, 17));
+    assert(wc.offset() == 16);
+}
+
 int main() {
     Backtrace err_bt = Backtrace::init();
 
@@ -191,5 +348,8 @@ int main() {
     test_cursor(&err_bt);
     test_empty(&err_bt);
     test_empty_write(&err_bt);
+    test_read_buf(&err_bt);
+    test_read_buf_into(&err_bt);
+    test_write_buf_and_seek(&err_bt);
     return 0;
 }

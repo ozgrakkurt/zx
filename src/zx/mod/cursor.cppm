@@ -12,6 +12,7 @@ struct Cursor {
         Nullptr,
         IntegerOverflow,
         OutOfBounds,
+        Overlapping,
     };
 
     Slice<u8> m_buf;
@@ -58,6 +59,59 @@ struct Cursor {
         return Status::Ok;
     }
 
+    inline Status read_buf(Backtrace *_Nullable err_bt, u64 len,
+                           Slice<u8> *out) {
+        if (out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Nullptr;
+        }
+
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, len, &overflow);
+
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        *out = this->m_buf.slice_unsafe(this->m_offset, len);
+
+        this->m_offset = end;
+        return Status::Ok;
+    }
+
+    inline Status read_buf_into(Backtrace *_Nullable err_bt, SliceMut<u8> out) {
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, out.len(), &overflow);
+
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        Slice<u8> src = this->m_buf.slice_unsafe(this->m_offset, out.len());
+
+        if (src.is_overlapping(out.as_const())) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Overlapping;
+        }
+
+        out.memcpy_from_unsafe(src);
+
+        this->m_offset = end;
+        return Status::Ok;
+    }
+
     inline Status skip(Backtrace *_Nullable err_bt, u64 len) {
         bool overflow = false;
         u64 const end = add_u64(this->m_offset, len, &overflow);
@@ -89,6 +143,7 @@ struct WriteCursor {
         Ok = 0,
         IntegerOverflow,
         OutOfBounds,
+        Overlapping,
     };
 
     SliceMut<u8> m_buf;
@@ -130,6 +185,40 @@ struct WriteCursor {
         __builtin_memcpy(this->m_buf.offset_mut_unsafe(this->m_offset), &val,
                          sizeof(T));
         this->m_offset = end;
+        return Status::Ok;
+    }
+
+    inline Status write_buf(Backtrace *_Nullable err_bt, Slice<u8> buf) {
+        bool overflow = false;
+        u64 const end = add_u64(this->m_offset, buf.len(), &overflow);
+        if (overflow) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::IntegerOverflow;
+        }
+
+        if (end > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+
+        if (this->m_buf.as_const().is_overlapping(buf)) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::Overlapping;
+        }
+
+        this->m_buf.slice_unsafe(this->m_offset, buf.len())
+            .memcpy_from_unsafe(buf);
+        this->m_offset = end;
+
+        return Status::Ok;
+    }
+
+    inline Status seek(Backtrace *_Nullable err_bt, u64 offset) {
+        if (offset > this->m_buf.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return Status::OutOfBounds;
+        }
+        this->m_offset = offset;
         return Status::Ok;
     }
 };
