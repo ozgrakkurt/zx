@@ -422,6 +422,7 @@ struct State {
     Timer timer;
     Alloc alloc;
     CString state_path;
+    fuzz_::Stats stats;
 };
 
 FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
@@ -601,6 +602,9 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
     assert_with_trace(
         AllocResizeStatus::Ok == alloc.resize(err_bt, alloc_offset), err_bt);
 
+    fuzz_::Stats stats;
+    __builtin_memset(&stats, 0, sizeof(stats));
+
     return State{
         .fuzz_input = fuzz_input,
         .fuzz_input_limits = fuzz_input_limits,
@@ -608,6 +612,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env) {
         .timer = timer,
         .alloc = alloc,
         .state_path = state_path,
+        .stats = stats,
     };
 }
 
@@ -650,8 +655,7 @@ FN_ATTR static void re_run_crashing_inputs(fuzz::Params params,
 }
 
 FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
-                            State *state, fuzz_::Stats const *stats,
-                            Xoshiro256 *rand) {
+                            State *state, Xoshiro256 *rand) {
     // Don't save crashing input past this point since a crash after this point
     // is not related to the fuzz target.
     //
@@ -662,7 +666,8 @@ FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
 
     assert_with_trace(fuzz_::WriteStatsStatus::Ok ==
                           fuzz_::write_stats(err_bt, env.fuzz_path.as_slice(),
-                                             stats, state->persisted.n_resets,
+                                             &state->stats,
+                                             state->persisted.n_resets,
                                              state->timer.elapsed()),
                       err_bt);
 
@@ -683,6 +688,63 @@ FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
     assert_with_trace(AllocResizeStatus::Ok ==
                           state->alloc.resize(err_bt, alloc_offset),
                       err_bt);
+}
+
+struct RunTargetResult {
+    u64 n_read;
+    u64 hash;
+    u64 make_input_time_ns;
+    u64 target_time_ns;
+    bool discovery;
+};
+
+FN_ATTR static RunTargetResult run_target(fuzz::Params params,
+                                          u64 time_limit_ns, State *state) {
+    assert(state != nullptr);
+
+    set_timeout_heartbeat();
+
+    fuzz::Input input = fuzz::Input::init_(state->fuzz_input.as_const(),
+                                           state->fuzz_input_limits);
+
+    Timer timer = Timer::init(state->timer.info());
+    params.make_input(params.usr_ctx, &input);
+    u64 const make_input_time_ns = timer.lap();
+
+    enable_coverage();
+    params.target(params.usr_ctx);
+    disable_coverage();
+
+    u64 const target_time_ns = timer.lap();
+
+    fuzz_::CoverageResult const cov_res = process_coverage();
+
+    u64 const n_read = input.n_read_();
+
+    state->stats.max_knob_depth = max_u64(state->stats.max_knob_depth, n_read);
+
+    assert(n_read > 0);
+
+    u64 const hash = murmur2_64::hash_u64_with_seed(n_read, cov_res.hash);
+
+    u64 const elapsed_ns = state->timer.elapsed();
+    if (elapsed_ns > time_limit_ns &&
+        sub_unsafe_u64(elapsed_ns, time_limit_ns) > time_limit_ns)
+        [[unlikely]] {
+        io::eprint_lossy(
+            "Fuzz target overshot the time limit by too much time. "
+            "It should be designed so it runs faster.\n");
+        panic();
+    }
+
+    set_timeout_heartbeat();
+    return RunTargetResult{
+        .n_read = n_read,
+        .hash = hash,
+        .discovery = cov_res.discovery,
+        .make_input_time_ns = make_input_time_ns,
+        .target_time_ns = target_time_ns,
+    };
 }
 
 FN_ATTR static void entry_impl(fuzz::Params params) {
@@ -733,48 +795,22 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                      __ATOMIC_RELEASE);
     compiler_barrier();
 
-    fuzz_::Stats stats;
-    __builtin_memset(&stats, 0, sizeof(stats));
-
-    Timer lap_timer = Timer::init(state.timer.info());
-
     // Reset the timer since the budget only applies to new fuzz runs.
     state.timer.lap();
     // Main loop
     while (state.timer.elapsed() < env.time_limit_nanos) {
-        set_timeout_heartbeat();
+        RunTargetResult const res =
+            run_target(params, env.time_limit_nanos, &state);
 
-        fuzz::Input input = fuzz::Input::init_(state.fuzz_input.as_const(),
-                                               state.fuzz_input_limits);
-        lap_timer.lap();
-        // CALL TARGET MAKE_INPUT
-        params.make_input(params.usr_ctx, &input);
-        stats.make_input_ns =
-            saturating_add_u64(stats.make_input_ns, lap_timer.lap());
-
-        // CALL TARGET
-        enable_coverage();
-        params.target(params.usr_ctx);
-        disable_coverage();
-
-        process_coverage();
-
-        stats.target_ns = saturating_add_u64(stats.target_ns, lap_timer.lap());
-
-        assert(input.n_read_() > 0);
-
-        stats.max_knob_depth = max_u64(stats.max_knob_depth, input.n_read_());
-
-        u64 const mut_idx = rand_mulshift_mod_u64(rand.next(), input.n_read_());
+        u64 const mut_idx = rand_mulshift_mod_u64(rand.next(), res.n_read);
         u8 const mut_val = (u8)rand.next();
 
         state.fuzz_input.write_unsafe(mut_idx, mut_val);
 
-        stats.num_iters = saturating_add_u64(stats.num_iters, 1);
+        state.stats.num_iters = saturating_add_u64(state.stats.num_iters, 1);
     }
-    set_timeout_heartbeat();
 
-    on_exit(&err_bt, env, &state, &stats, &rand);
+    on_exit(&err_bt, env, &state, &rand);
 }
 
 [[noreturn]] void fuzz::entry(fuzz::Params params) {
