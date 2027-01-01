@@ -6,6 +6,7 @@ import :backtrace;
 import :assert;
 import :alloc;
 import :cursor;
+import :hashtable;
 
 export namespace zx {
 
@@ -22,17 +23,7 @@ struct KnobGroup {
     // lower levels, we will descend back again using a value from this bitset
     // if there is one.
     u256 backtrack_discovery_bitset;
-    // The coverage hash of the group as returned by process_coverage().
-    u64 hash;
 };
-// Check that Slice<KnobGroup> isn't wasting huge amount of memory because of
-// alignment.
-static_assert(sizeof(u256) == 32);
-// This is the crucial part, if this is 32 then we will waste space.
-static_assert(alignof(u256) == 8);
-static_assert(sizeof(KnobGroup) == sizeof(u64) + 2 * sizeof(u256));
-static_assert(sizeof(KnobGroup) == 72);
-static_assert(alignof(KnobGroup) == 8);
 
 // This is flattened SliceMut<SliceMut<KnobGroup>>.
 //
@@ -349,6 +340,130 @@ struct KnobGroups {
 
         out->m_offset = n_levels;
         return DeserializeStatus::Ok;
+    }
+};
+
+struct KnobGroupHashEntry_ {
+    u64 hash;
+    u32 group_index;
+};
+
+inline bool knob_group_hash_entry_eq(void const *, KnobGroupHashEntry_ const *a,
+                                     KnobGroupHashEntry_ const *b) {
+    return a->hash == b->hash;
+}
+
+using KnobGroupHashTable_ =
+    Hashtable<KnobGroupHashEntry_, void const *, knob_group_hash_entry_eq>;
+
+struct GroupsBuilder {
+    SliceMut<KnobGroup> m_groups;
+    KnobGroupHashTable_ m_table;
+    u32 m_len;
+
+    enum class [[nodiscard]] InitStatus : u8_c {
+        Ok = 0,
+        Nullptr,
+        OutOfMemory,
+        IntegerOverflow,
+        UnexpectedErr,
+    };
+
+    inline static InitStatus init(Backtrace *_Nullable err_bt, Alloc *alloc,
+                                  u32 capacity, GroupsBuilder *out) {
+        if (alloc == nullptr || out == nullptr) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return InitStatus::Nullptr;
+        }
+
+        u64 const initial_alloc_pos = alloc->offset();
+
+        SliceMut<KnobGroup> groups;
+        AllocStatus const alloc_status =
+            alloc->alloc<KnobGroup>(err_bt, capacity, &groups);
+        if (AllocStatus::Ok != alloc_status) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, initial_alloc_pos));
+            if (AllocStatus::OutOfMemory == alloc_status) {
+                return InitStatus::OutOfMemory;
+            } else {
+                return InitStatus::UnexpectedErr;
+            }
+        }
+
+        KnobGroupHashTable_ table;
+        HashtableInitStatus const table_status =
+            KnobGroupHashTable_::init(err_bt, alloc, capacity, &table);
+        if (HashtableInitStatus::Ok != table_status) [[unlikely]] {
+            assert_dev(AllocResizeStatus::Ok ==
+                       alloc->resize(nullptr, initial_alloc_pos));
+            if (HashtableInitStatus::OutOfMemory == table_status) {
+                return InitStatus::OutOfMemory;
+            } else {
+                return InitStatus::UnexpectedErr;
+            }
+        }
+
+        *out = GroupsBuilder{
+            .m_groups = groups,
+            .m_table = table,
+            .m_len = 0,
+        };
+        return InitStatus::Ok;
+    }
+
+    inline u32 len() const { return this->m_len; }
+
+    inline void reset() {
+        this->m_groups.memset(0);
+        this->m_table.reset();
+        this->m_len = 0;
+    }
+
+    inline Slice<KnobGroup> groups() const {
+        return this->m_groups.slice_unsafe(0, this->m_len).as_const();
+    }
+
+    enum class AddStatus : u8_c {
+        Ok = 0,
+        OutOfCapacity,
+    };
+
+    inline AddStatus add(u64 hash, u8 input) {
+        KnobGroupHashEntry_ probe{
+            .hash = hash,
+            .group_index = this->m_len,
+        };
+
+        KnobGroupHashEntry_ const *entry = nullptr;
+        HashtableGetOrInsertStatus const status =
+            this->m_table.get_or_insert(hash, &probe, nullptr, &entry);
+        if (HashtableGetOrInsertStatus::OutOfCapacity == status) [[unlikely]] {
+            return AddStatus::OutOfCapacity;
+        }
+        assert_dev(entry != nullptr);
+
+        u32 const group_index = entry->group_index;
+        u256 const bit = u256{1} << input;
+
+        if (HashtableGetOrInsertStatus::CreatedNewEntry == status) {
+            assert_dev(group_index == this->m_len);
+            assert_dev(group_index < this->m_groups.len());
+
+            this->m_groups.write_unsafe(group_index,
+                                        KnobGroup{
+                                            .values_bitset = bit,
+                                            .backtrack_discovery_bitset = 0,
+                                        });
+            this->m_len = add_unsafe_u32(this->m_len, 1);
+        } else {
+            assert_dev(HashtableGetOrInsertStatus::FoundExistingEntry ==
+                       status);
+            KnobGroup *group = this->m_groups.offset_mut_unsafe(group_index);
+            group->values_bitset |= bit;
+        }
+
+        return AddStatus::Ok;
     }
 };
 

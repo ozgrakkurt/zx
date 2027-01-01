@@ -954,12 +954,10 @@ int main() {
         fuzz_::KnobGroup const g0 = {
             .values_bitset = (u256)0b11,
             .backtrack_discovery_bitset = (u256)1,
-            .hash = 11,
         };
         fuzz_::KnobGroup const g1 = {
             .values_bitset = (u256)0b101,
             .backtrack_discovery_bitset = (u256)2,
-            .hash = 12,
         };
         assert(fuzz_::KnobGroups::PushStatus::Ok ==
                populated.knob_groups.push(

@@ -32,19 +32,16 @@ static fuzz_::PersistedState make_state(StateBacking *backing) {
     };
 }
 
-static fuzz_::KnobGroup make_group(u64 hash, u64 values_low,
-                                   u64 backtrack_low) {
+static fuzz_::KnobGroup make_group(u64 values_low, u64 backtrack_low) {
     return fuzz_::KnobGroup{
         .values_bitset = (u256)values_low,
         .backtrack_discovery_bitset = (u256)backtrack_low,
-        .hash = hash,
     };
 }
 
 static bool groups_equal(fuzz_::KnobGroup const &a, fuzz_::KnobGroup const &b) {
     return a.values_bitset == b.values_bitset &&
-           a.backtrack_discovery_bitset == b.backtrack_discovery_bitset &&
-           a.hash == b.hash;
+           a.backtrack_discovery_bitset == b.backtrack_discovery_bitset;
 }
 
 static void make_unique_path(Backtrace *err_bt, u8 *buf, u64 buf_len,
@@ -164,9 +161,9 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     state.discovery_bitset = ((u256)1 << 130) | (u256)7;
     state.n_resets = 0x123456789abcdef0;
 
-    fuzz_::KnobGroup const g0a = make_group(101, 0b11, 0b1);
-    fuzz_::KnobGroup const g0b = make_group(102, 0b100, 0b10);
-    fuzz_::KnobGroup const g1 = make_group(103, 0b1010, 0b111);
+    fuzz_::KnobGroup const g0a = make_group(0b11, 0b1);
+    fuzz_::KnobGroup const g0b = make_group(0b100, 0b10);
+    fuzz_::KnobGroup const g1 = make_group(0b1010, 0b111);
     fuzz_::KnobGroup const level0[2] = {g0a, g0b};
     assert(fuzz_::KnobGroups::PushStatus::Ok ==
            state.knob_groups.push(
@@ -526,7 +523,7 @@ static void test_store_load(Backtrace *err_bt) {
     state.n_resets = 9;
 
     // Keep the engine invariant: current_level == number of levels.
-    fuzz_::KnobGroup const g = make_group(7, 0b11, 0b1);
+    fuzz_::KnobGroup const g = make_group(0b11, 0b1);
     assert(fuzz_::KnobGroups::PushStatus::Ok ==
            state.knob_groups.push(err_bt,
                                   Slice<fuzz_::KnobGroup>::init_unsafe(&g, 1)));
