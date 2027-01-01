@@ -422,6 +422,7 @@ struct State {
     Alloc alloc;
     CString state_path;
     fuzz_::Stats stats;
+    fuzz_::KnobGroupsBuilder kg_builder;
 };
 
 FN_ATTR static CString make_state_path(Backtrace *_Nullable err_bt,
@@ -518,6 +519,12 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
                                     fuzz_::FUZZ_INPUT_SIZE, &knob_groups),
         err_bt);
 
+    fuzz_::KnobGroupsBuilder kg_builder;
+    assert_with_trace(fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+                          fuzz_::KnobGroupsBuilder::init(err_bt, &alloc,
+                                                         &kg_builder),
+                      err_bt);
+
     SliceMut<u32> global_hit_map;
     assert_with_trace(AllocStatus::Ok ==
                           alloc.alloc<u32>(err_bt, NUM_GUARDS, &global_hit_map),
@@ -613,6 +620,7 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         .alloc = alloc,
         .state_path = state_path,
         .stats = stats,
+        .kg_builder = kg_builder,
     };
 }
 
