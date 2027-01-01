@@ -356,7 +356,7 @@ inline bool knob_group_hash_entry_eq(void const *, KnobGroupHashEntry_ const *a,
 using KnobGroupHashTable_ =
     Hashtable<KnobGroupHashEntry_, void const *, knob_group_hash_entry_eq>;
 
-struct GroupsBuilder {
+struct KnobGroupsBuilder {
     SliceMut<KnobGroup> m_groups;
     KnobGroupHashTable_ m_table;
     u32 m_len;
@@ -370,7 +370,7 @@ struct GroupsBuilder {
     };
 
     inline static InitStatus init(Backtrace *_Nullable err_bt, Alloc *alloc,
-                                  u32 capacity, GroupsBuilder *out) {
+                                  u32 capacity, KnobGroupsBuilder *out) {
         if (alloc == nullptr || out == nullptr) [[unlikely]] {
             Backtrace::collect(err_bt);
             return InitStatus::Nullptr;
@@ -404,7 +404,7 @@ struct GroupsBuilder {
             }
         }
 
-        *out = GroupsBuilder{
+        *out = KnobGroupsBuilder{
             .m_groups = groups,
             .m_table = table,
             .m_len = 0,
