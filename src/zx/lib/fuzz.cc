@@ -154,21 +154,21 @@ static u32 *GLOBAL_HIT_MAP = nullptr;
 // guard calls are generated, which means it might mess up our reads/writes to
 // globals. So we wrap access to those globals with this barrier to avoid such
 // issues.
-static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
+__attribute__((always_inline, no_sanitize("coverage"))) static void compiler_barrier() { __asm__ volatile("" ::: "memory"); }
 
-static void enable_coverage() {
+__attribute__((always_inline, no_sanitize("coverage"))) static void enable_coverage() {
+    compiler_barrier();
+    __atomic_store_n(&ENABLE_COVERAGE, true, __ATOMIC_RELEASE);
+    compiler_barrier();
+}
+
+__attribute__((always_inline, no_sanitize("coverage"))) static void disable_coverage() {
     compiler_barrier();
     __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
     compiler_barrier();
 }
 
-static void disable_coverage() {
-    compiler_barrier();
-    __atomic_store_n(&ENABLE_COVERAGE, false, __ATOMIC_RELEASE);
-    compiler_barrier();
-}
-
-static bool is_coverage_enabled() {
+__attribute__((always_inline, no_sanitize("coverage"))) static bool is_coverage_enabled() {
     compiler_barrier();
     bool const ret = __atomic_load_n(&ENABLE_COVERAGE, __ATOMIC_ACQUIRE);
     compiler_barrier();
@@ -180,7 +180,7 @@ static bool is_coverage_enabled() {
 // documented in the clang documentation. Compiler generates calls to these
 // functions.
 
-static void coverage_guard_assert_(bool cond) {
+__attribute__((always_inline, no_sanitize("coverage"))) static void coverage_guard_assert_(bool cond) {
     // Disable coverage before panicking so the panic path's instrumented code
     // does not re-enter a coverage callback.
     if (!cond) [[unlikely]] {
@@ -275,7 +275,7 @@ static void timeout_handler(i32_c signum, signal::SigInfo *info,
     }
 }
 
-static void set_timeout_heartbeat() {
+__attribute__((always_inline)) static void set_timeout_heartbeat() {
     compiler_barrier();
     __atomic_store_n(&TIMEOUT_HEARTBEAT, true, __ATOMIC_RELEASE);
     compiler_barrier();
