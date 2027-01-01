@@ -520,10 +520,10 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         err_bt);
 
     fuzz_::KnobGroupsBuilder kg_builder;
-    assert_with_trace(fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
-                          fuzz_::KnobGroupsBuilder::init(err_bt, &alloc,
-                                                         &kg_builder),
-                      err_bt);
+    assert_with_trace(
+        fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+            fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, &kg_builder),
+        err_bt);
 
     SliceMut<u32> global_hit_map;
     assert_with_trace(AllocStatus::Ok ==
@@ -812,20 +812,52 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
         if (state.persisted.knob_groups.len() ==
             state.persisted.current_level) {
-            // Group
+            // Do grouping
+
+            assert(state.persisted.discovery_bitset == 0);
+
+            state.kg_builder.reset();
 
             // do a zero run to discover the limit
             state.persisted.fuzz_input.write_unsafe(
                 state.persisted.current_level, 0);
-            RunTargetResult const run_result =
+            RunTargetResult const zero_run_result =
                 run_target(params, env.time_limit_nanos, &state);
-            assert(run_result.n_read >= state.persisted.current_level);
+            assert(zero_run_result.n_read >= state.persisted.current_level);
+
+            // handle
+            state.kg_builder.add(zero_run_result.hash, 0);
+            if (zero_run_result.discovery) {
+                state.persisted.discovery_bitset |= u256{1};
+            }
 
             u8 const limit = state.fuzz_input_limits.read_unsafe(
                 state.persisted.current_level);
+
+            // Run the rest of the range.
             for (u8 i = 0; i < limit; i++) {
-                // run all
+                state.persisted.fuzz_input.write_unsafe(
+                    state.persisted.current_level, i);
+                RunTargetResult const run_result =
+                    run_target(params, env.time_limit_nanos, &state);
+                assert(run_result.n_read >= state.persisted.current_level);
+
+                // handle
+                state.kg_builder.add(run_result.hash, 0);
+                if (run_result.discovery) {
+                    u256 const bit = u256{1} << i;
+                    state.persisted.discovery_bitset |= bit;
+                }
             }
+
+            // Failing this likely means the fuzz target is creating too many
+            // knob groups. It should probably be fixed to reduce input
+            // explosion or maybe the knob group capacity should be raised, or
+            // maybe there is some other bug.
+            assert_with_trace(fuzz_::KnobGroups::PushStatus::Ok ==
+                                  state.persisted.knob_groups.push(
+                                      &err_bt, state.kg_builder.groups()),
+                              &err_bt);
 
             continue;
         } else {

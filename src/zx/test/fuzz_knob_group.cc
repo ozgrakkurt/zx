@@ -332,8 +332,7 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
     // back.
     {
         constexpr u64 EXACT_MEM_SIZE =
-            sizeof(fuzz_::KnobGroup) *
-            (u64)fuzz_::KnobGroupsBuilder::CAPACITY_;
+            sizeof(fuzz_::KnobGroup) * (u64)fuzz_::KnobGroupsBuilder::CAPACITY_;
         alignas(64) u8 exact_mem[EXACT_MEM_SIZE];
         Alloc exact = Alloc::init(
             SliceMut<u8>::init_unsafe(exact_mem, sizeof(exact_mem)));
@@ -342,10 +341,10 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
         assert(exact.offset() == 0);
     }
 
-    assert_with_trace(fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
-                          fuzz_::KnobGroupsBuilder::init(err_bt, &alloc,
-                                                         &builder),
-                      err_bt);
+    assert_with_trace(
+        fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+            fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, &builder),
+        err_bt);
     assert(builder.len() == 0);
     assert(builder.groups().len() == 0);
 
@@ -389,8 +388,8 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
     // Capacity exhaustion.
     {
         alignas(64) u8 full_mem[MEM_SIZE];
-        Alloc full_alloc = Alloc::init(
-            SliceMut<u8>::init_unsafe(full_mem, sizeof(full_mem)));
+        Alloc full_alloc =
+            Alloc::init(SliceMut<u8>::init_unsafe(full_mem, sizeof(full_mem)));
         fuzz_::KnobGroupsBuilder full;
         assert_with_trace(
             fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
