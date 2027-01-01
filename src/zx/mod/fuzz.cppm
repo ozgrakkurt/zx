@@ -16,6 +16,7 @@ import :panic;
 import :xoshiro256;
 import :cursor;
 import :fuzz_knob_group;
+import :murmur2_64;
 
 export namespace zx {
 
@@ -995,6 +996,64 @@ load_crashing_inputs(Backtrace *_Nullable err_bt, Alloc *alloc,
 
     *out = crashing_inputs.written();
     return LoadCrashingInputsStatus::Ok;
+}
+
+struct CoverageResult {
+    // Kind-of-unique hash per run, used to deduplicate and group runs on a
+    // level.
+    u64 hash;
+    // Indicates a new global coverage discovery. Means we hit something we
+    // never hit before.
+    bool discovery;
+};
+
+inline CoverageResult process_coverage_unsafe(SliceMut<u32> hit_map,
+                                              SliceMut<u32> global_hit_map) {
+    assert_dev(hit_map.len() == global_hit_map.len());
+
+    u64 const len = hit_map.len();
+
+    bool discovery = false;
+    u64 hash = 0;
+    for (u64 i = 1; i < len; i++) {
+        u32 const count = hit_map.read_unsafe(i);
+
+        if (count == 0) {
+            continue;
+        }
+
+        // Doing this implements log2 bucketing on number of hits.
+        // So hitting an edge 200 or 220 times means the same thing, but hitting
+        // it 200 or 100 times are different.
+        //
+        // This is safe because we know count > 0.
+        u32 const mask = shl_unsafe_u32(1, log2_u32(count));
+
+        u32 const global = global_hit_map.read_unsafe(i);
+        discovery |= ((global & mask) == 0);
+        global_hit_map.write_unsafe(i, global | mask);
+
+        // We update hash using the index of hit counter slot. This means this
+        // hash isn't sensitive to different hit counts, it is only sensitive to
+        // HIT/NO_HIT condition.
+        //
+        // We don't just mix in a 0/1 value because that would ignore the 0
+        // counters in-between the non-zero ones. Mixing in the index makes the
+        // hash more reliable.
+        //
+        // We could mix the mask in here in some way but that seems like it
+        // would make the grouping of knob values more sensitive
+        //   than we would like.
+        hash = murmur2_64::hash_u64_with_seed(i, hash);
+
+        // clear the counter for the next run
+        hit_map.write_unsafe(i, 0);
+    }
+
+    return CoverageResult{
+        .hash = hash,
+        .discovery = discovery,
+    };
 }
 
 } // namespace fuzz_
