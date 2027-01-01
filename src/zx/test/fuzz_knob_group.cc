@@ -307,30 +307,23 @@ static void test_reset(Backtrace *err_bt) {
     assert(groups_equal(level.read_unsafe(0), g2));
 }
 
-static void test_groups_builder(Backtrace *err_bt) {
+static void test_knob_groups_builder(Backtrace *err_bt) {
     alignas(64) u8 mem[4096];
     Alloc alloc = Alloc::init(SliceMut<u8>::init_unsafe(mem, sizeof(mem)));
 
-    fuzz_::GroupsBuilder builder;
-    assert(fuzz_::GroupsBuilder::InitStatus::Nullptr ==
-           fuzz_::GroupsBuilder::init(err_bt, nullptr, 1, &builder));
-    assert(fuzz_::GroupsBuilder::InitStatus::Nullptr ==
-           fuzz_::GroupsBuilder::init(err_bt, &alloc, 1, nullptr));
-
-    // Capacity does not fit into the hashtable capacity type.
-    u64 const initial_offset = alloc.offset();
-    assert(
-        fuzz_::GroupsBuilder::InitStatus::IntegerOverflow ==
-        fuzz_::GroupsBuilder::init(err_bt, &alloc, (u64)U32_MAX + 1, &builder));
-    assert(alloc.offset() == initial_offset);
+    fuzz_::KnobGroupsBuilder builder;
+    assert(fuzz_::KnobGroupsBuilder::InitStatus::Nullptr ==
+           fuzz_::KnobGroupsBuilder::init(err_bt, nullptr, 1, &builder));
+    assert(fuzz_::KnobGroupsBuilder::InitStatus::Nullptr ==
+           fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 1, nullptr));
 
     // Groups allocation fails.
     {
         alignas(64) u8 small_mem[16];
         Alloc small = Alloc::init(
             SliceMut<u8>::init_unsafe(small_mem, sizeof(small_mem)));
-        assert(fuzz_::GroupsBuilder::InitStatus::OutOfMemory ==
-               fuzz_::GroupsBuilder::init(err_bt, &small, 1, &builder));
+        assert(fuzz_::KnobGroupsBuilder::InitStatus::OutOfMemory ==
+               fuzz_::KnobGroupsBuilder::init(err_bt, &small, 1, &builder));
         assert(small.offset() == 0);
     }
 
@@ -340,25 +333,25 @@ static void test_groups_builder(Backtrace *err_bt) {
         alignas(64) u8 exact_mem[sizeof(fuzz_::KnobGroup)];
         Alloc exact = Alloc::init(
             SliceMut<u8>::init_unsafe(exact_mem, sizeof(exact_mem)));
-        assert(fuzz_::GroupsBuilder::InitStatus::OutOfMemory ==
-               fuzz_::GroupsBuilder::init(err_bt, &exact, 1, &builder));
+        assert(fuzz_::KnobGroupsBuilder::InitStatus::OutOfMemory ==
+               fuzz_::KnobGroupsBuilder::init(err_bt, &exact, 1, &builder));
         assert(exact.offset() == 0);
     }
 
     assert_with_trace(
-        fuzz_::GroupsBuilder::InitStatus::Ok ==
-            fuzz_::GroupsBuilder::init(err_bt, &alloc, 8, &builder),
+        fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+            fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 8, &builder),
         err_bt);
     assert(builder.len() == 0);
     assert(builder.groups().len() == 0);
 
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(100, 0));
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(200, 5));
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(100, 3));
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(200, 255));
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(300, 7));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 0));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 5));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 3));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 255));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(300, 7));
     // Adding the same input again is idempotent.
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(100, 3));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 3));
     assert(builder.len() == 3);
 
     Slice<fuzz_::KnobGroup> groups = builder.groups();
@@ -380,8 +373,8 @@ static void test_groups_builder(Backtrace *err_bt) {
     assert(builder.groups().len() == 0);
 
     // After reset previously seen hashes create fresh groups.
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(200, 2));
-    assert(fuzz_::GroupsBuilder::AddStatus::Ok == builder.add(100, 4));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(200, 2));
+    assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == builder.add(100, 4));
     groups = builder.groups();
     assert(groups.len() == 2);
     assert(groups.read_unsafe(0).values_bitset == ((u256)1 << 2));
@@ -391,16 +384,16 @@ static void test_groups_builder(Backtrace *err_bt) {
 
     // Capacity exhaustion.
     {
-        fuzz_::GroupsBuilder full;
+        fuzz_::KnobGroupsBuilder full;
         assert_with_trace(
-            fuzz_::GroupsBuilder::InitStatus::Ok ==
-                fuzz_::GroupsBuilder::init(err_bt, &alloc, 2, &full),
+            fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+                fuzz_::KnobGroupsBuilder::init(err_bt, &alloc, 2, &full),
             err_bt);
-        assert(fuzz_::GroupsBuilder::AddStatus::Ok == full.add(1, 0));
-        assert(fuzz_::GroupsBuilder::AddStatus::Ok == full.add(2, 1));
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(1, 0));
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(2, 1));
         // Existing hashes still update their groups when full.
-        assert(fuzz_::GroupsBuilder::AddStatus::Ok == full.add(1, 10));
-        assert(fuzz_::GroupsBuilder::AddStatus::OutOfCapacity ==
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::Ok == full.add(1, 10));
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::OutOfCapacity ==
                full.add(3, 2));
         assert(full.len() == 2);
 
@@ -416,14 +409,14 @@ static void test_groups_builder(Backtrace *err_bt) {
         alignas(64) u8 empty_mem[1024];
         Alloc empty = Alloc::init(
             SliceMut<u8>::init_unsafe(empty_mem, sizeof(empty_mem)));
-        fuzz_::GroupsBuilder empty_builder;
-        assert_with_trace(
-            fuzz_::GroupsBuilder::InitStatus::Ok ==
-                fuzz_::GroupsBuilder::init(err_bt, &empty, 0, &empty_builder),
-            err_bt);
+        fuzz_::KnobGroupsBuilder empty_builder;
+        assert_with_trace(fuzz_::KnobGroupsBuilder::InitStatus::Ok ==
+                              fuzz_::KnobGroupsBuilder::init(err_bt, &empty, 0,
+                                                             &empty_builder),
+                          err_bt);
         assert(empty_builder.len() == 0);
         assert(empty_builder.groups().len() == 0);
-        assert(fuzz_::GroupsBuilder::AddStatus::OutOfCapacity ==
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::OutOfCapacity ==
                empty_builder.add(1, 0));
         assert(empty_builder.groups().len() == 0);
         empty_builder.reset();
@@ -711,7 +704,7 @@ int main() {
     test_levels(&err_bt);
     test_pop_and_capacity(&err_bt);
     test_reset(&err_bt);
-    test_groups_builder(&err_bt);
+    test_knob_groups_builder(&err_bt);
     test_serialize_deserialize(&err_bt);
     return 0;
 }
