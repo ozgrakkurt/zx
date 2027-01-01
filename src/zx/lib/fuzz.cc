@@ -720,10 +720,9 @@ FN_ATTR static RunTargetResult run_target(fuzz::Params params,
     fuzz_::CoverageResult const cov_res = process_coverage();
 
     u64 const n_read = input.n_read_();
+    assert(n_read > 0);
 
     state->stats.max_knob_depth = max_u64(state->stats.max_knob_depth, n_read);
-
-    assert(n_read > 0);
 
     u64 const hash = murmur2_64::hash_u64_with_seed(n_read, cov_res.hash);
 
