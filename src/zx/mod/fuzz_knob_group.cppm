@@ -406,7 +406,7 @@ struct KnobGroups {
             out->m_ends.write_unsafe(n_levels, n_groups);
         }
 
-        if (n_levels > 0) {
+        if (n_groups > 0) {
             bool overflow = false;
             u64 const groups_size =
                 mul_u64(n_groups, sizeof(KnobGroup), &overflow);
