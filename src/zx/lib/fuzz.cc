@@ -843,7 +843,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 assert(run_result.n_read >= state.persisted.current_level);
 
                 // handle
-                state.kg_builder.add(run_result.hash, 0);
+                state.kg_builder.add(run_result.hash, i);
                 if (run_result.discovery) {
                     u256 const bit = u256{1} << i;
                     state.persisted.discovery_bitset |= bit;
@@ -903,19 +903,35 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         fuzz_::KnobGroup *current_knob_group =
             knob_groups.offset_mut_unsafe(current_knob_group_idx);
 
-        // Do a run with a random value from current group.
+        {
+            // Do a run with a random value from current group.
 
-        assert(current_knob_group->values_bitset > 0);
+            assert(current_knob_group->values_bitset > 0);
 
-        // find set-bit count of group
-        // pick random value N that is [0, num_set_bits)
-        // find the Nth set bit
-        // set fuzz_input[current_level] = position_of_Nth_set_bit
+            u256 const values_bitset = current_knob_group->values_bitset;
+            u32 const num_set_bits = (u32)__builtin_popcountg(values_bitset);
+            assert(num_set_bits > 0);
+            u32 const n = (u32)rand_mulshift_mod_u64(rand.next(), num_set_bits);
 
-        // Then do a run like so
-        // RunTargetResult const run_result =
-        //     run_target(params, env.time_limit_nanos, &state);
-        // assert(run_result.n_read >= state.persisted.current_level);
+            u256 bits = values_bitset;
+            for (u32 k = 0; k < n; k++) {
+                bits &= bits - u256{1};
+            }
+            assert(bits > 0);
+            u8 const value = i32_to_u8_unsafe(__builtin_ctzg(bits));
+            assert(value < U8_MAX);
+
+            state.persisted.fuzz_input.write_unsafe(
+                state.persisted.current_level, value);
+
+            RunTargetResult const run_result =
+                run_target(params, env.time_limit_nanos, &state);
+            assert(run_result.n_read >= state.persisted.current_level);
+
+            if (run_result.discovery) {
+                // TODO: backtrack()
+            }
+        }
 
         if (current_knob_group->backtrack_discovery_bitset > 0) {
             // Explore value from bitset
