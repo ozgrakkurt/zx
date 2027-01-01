@@ -570,10 +570,9 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
 
         assert(persisted.fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
         assert(persisted.current_knob_group.len() == fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.knob_groups.n_level_capacity() ==
+        assert(persisted.knob_groups.level_capacity() ==
                fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.knob_groups.n_finalized_levels() ==
-               persisted.current_level);
+        assert(persisted.knob_groups.len() == persisted.current_level);
 
         // TODO: check this equals real hit map size
         // assert(persisted.global_hit_map.len() == );
@@ -803,10 +802,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // This is a state machine. We go back to the start of the loop to
         // re-enter and we chose a branch to execute.
 
-        // We don't pause during grouping.
-        assert(!state.persisted.knob_groups.has_unfinalized_level());
-
-        if (state.persisted.knob_groups.n_finalized_levels() ==
+        if (state.persisted.knob_groups.len() ==
             state.persisted.current_level) {
             // Group
 
@@ -826,7 +822,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             continue;
         } else {
             // Grouping is already done.
-            assert(state.persisted.knob_groups.n_finalized_levels() ==
+            assert(state.persisted.knob_groups.len() ==
                    add_unsafe_u32(state.persisted.current_level, 1));
         }
 
@@ -838,8 +834,8 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // Explore
         SliceMut<fuzz_::KnobGroup> knob_groups;
         assert_with_trace(
-            fuzz_::KnobGroups::GetLevelStatus::Ok ==
-                state.persisted.knob_groups.get_level_mut(
+            fuzz_::KnobGroups::GetMutStatus::Ok ==
+                state.persisted.knob_groups.get_mut(
                     &err_bt, state.persisted.current_level, &knob_groups),
             &err_bt);
 

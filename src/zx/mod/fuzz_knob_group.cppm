@@ -113,6 +113,11 @@ struct KnobGroups {
 
     inline u32 len() const { return this->m_offset; }
 
+    inline u32 level_capacity() const {
+        // Safe since we construct n_ends based on a u32 value in init.
+        return u64_to_u32_unsafe(this->m_ends.len());
+    }
+
     inline void reset() { this->m_offset = 0; }
 
     enum class [[nodiscard]] PushStatus : u8_c {
