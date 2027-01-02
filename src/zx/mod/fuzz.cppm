@@ -349,6 +349,151 @@ inline DeserializeStateStatus deserialize_state(Backtrace *_Nullable err_bt,
     return DeserializeStateStatus::Ok;
 }
 
+enum class [[nodiscard]] ValidateStateStatus : u8_c {
+    Ok = 0,
+    Nullptr,
+    InvalidState,
+};
+
+inline ValidateStateStatus
+validate_persisted_state(Backtrace *_Nullable err_bt,
+                         PersistedState const *state) {
+    if (state == nullptr) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ValidateStateStatus::Nullptr;
+    }
+
+    if (state->fuzz_input.len() != FUZZ_INPUT_SIZE ||
+        state->current_knob_group.len() != FUZZ_INPUT_SIZE ||
+        state->current_level >= FUZZ_INPUT_SIZE ||
+        state->knob_groups.level_capacity() != FUZZ_INPUT_SIZE) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ValidateStateStatus::InvalidState;
+    }
+
+    u32 const n_levels = state->knob_groups.len();
+    if (n_levels != state->current_level &&
+        n_levels != add_unsafe_u32(state->current_level, 1)) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ValidateStateStatus::InvalidState;
+    }
+    if (n_levels > state->knob_groups.m_ends.len()) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ValidateStateStatus::InvalidState;
+    }
+
+    u32 prev_end = 0;
+    for (u32 level = 0; level < n_levels; level++) {
+        u32 const end = state->knob_groups.m_ends.read_unsafe(level);
+        if (end <= prev_end ||
+            end > state->knob_groups.m_storage.len()) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+
+        u32 const n_groups = sub_unsafe_u32(end, prev_end);
+        if (n_groups > U8_MAX) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+
+        u256 values_union = 0;
+        for (u32 group_idx = prev_end; group_idx < end; group_idx++) {
+            KnobGroup const group =
+                state->knob_groups.m_storage.read_unsafe(group_idx);
+
+            u256 const values = group.values_bitset;
+            if (values == 0 ||
+                (values & (u256{1} << U8_MAX)) != 0) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ValidateStateStatus::InvalidState;
+            }
+
+            if ((group.backtrack_discovery_bitset & ~values) != 0)
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ValidateStateStatus::InvalidState;
+            }
+
+            if ((values_union & values) != 0) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ValidateStateStatus::InvalidState;
+            }
+            values_union |= values;
+        }
+
+        if (values_union == 0 ||
+            (values_union & (values_union + u256{1})) != 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+
+        prev_end = end;
+    }
+
+    for (u32 level = 0; level < n_levels; level++) {
+        u32 const start =
+            (level == 0) ? u32{0}
+                         : state->knob_groups.m_ends.read_unsafe(level - 1);
+        u32 const end = state->knob_groups.m_ends.read_unsafe(level);
+        u32 const n_groups = sub_unsafe_u32(end, start);
+
+        u8 const group_idx =
+            state->current_knob_group.read_unsafe(level);
+        if (group_idx >= n_groups) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+
+        if (level < state->current_level) {
+            KnobGroup const group =
+                state->knob_groups.m_storage.read_unsafe(
+                    add_unsafe_u32(start, (u32)group_idx));
+            u8 const value = state->fuzz_input.read_unsafe(level);
+            if ((group.values_bitset & (u256{1} << value)) == 0)
+                [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return ValidateStateStatus::InvalidState;
+            }
+        }
+    }
+
+    u256 const invalid_value_bit = u256{1} << U8_MAX;
+    if ((state->discovery_bitset & invalid_value_bit) != 0) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return ValidateStateStatus::InvalidState;
+    }
+
+    if (n_levels == state->current_level) {
+        if (state->discovery_bitset != 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+    } else {
+        u32 const start =
+            (state->current_level == 0)
+                ? u32{0}
+                : state->knob_groups.m_ends.read_unsafe(
+                      state->current_level - 1);
+        u32 const end =
+            state->knob_groups.m_ends.read_unsafe(state->current_level);
+
+        u256 values_union = 0;
+        for (u32 group_idx = start; group_idx < end; group_idx++) {
+            values_union |=
+                state->knob_groups.m_storage.read_unsafe(group_idx)
+                    .values_bitset;
+        }
+
+        if ((state->discovery_bitset & ~values_union) != 0) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            return ValidateStateStatus::InvalidState;
+        }
+    }
+
+    return ValidateStateStatus::Ok;
+}
+
 enum class [[nodiscard]] StoreStateStatus : u8_c {
     Ok = 0,
     Nullptr,

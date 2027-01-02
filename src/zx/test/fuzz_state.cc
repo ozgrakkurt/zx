@@ -454,6 +454,232 @@ static void test_serialize_deserialize(Backtrace *err_bt) {
     }
 }
 
+struct ValidateStateBacking {
+    u8 fuzz_input[fuzz_::FUZZ_INPUT_SIZE];
+    u8 current_knob_group[fuzz_::FUZZ_INPUT_SIZE];
+    fuzz_::KnobGroup knob_storage[256];
+    u32 knob_ends[fuzz_::FUZZ_INPUT_SIZE];
+    u32 global_hit_map[4];
+};
+
+static fuzz_::PersistedState
+make_validate_state(ValidateStateBacking *backing) {
+    __builtin_memset(backing, 0, sizeof(*backing));
+    fuzz_::KnobGroups const knob_groups = {
+        .m_storage = SliceMut<fuzz_::KnobGroup>::init_unsafe(
+            backing->knob_storage,
+            sizeof(backing->knob_storage) / sizeof(fuzz_::KnobGroup)),
+        .m_ends = SliceMut<u32>::init_unsafe(
+            backing->knob_ends,
+            sizeof(backing->knob_ends) / sizeof(u32)),
+        .m_offset = 0,
+    };
+    return fuzz_::PersistedState{
+        .fuzz_input = SliceMut<u8>::init_unsafe(backing->fuzz_input,
+                                                sizeof(backing->fuzz_input)),
+        .current_knob_group = SliceMut<u8>::init_unsafe(
+            backing->current_knob_group, sizeof(backing->current_knob_group)),
+        .knob_groups = knob_groups,
+        .global_hit_map = SliceMut<u32>::init_unsafe(
+            backing->global_hit_map, sizeof(backing->global_hit_map) /
+                                         sizeof(u32)),
+        .discovery_bitset = 0,
+        .n_resets = 0,
+        .current_level = 0,
+    };
+}
+
+static fuzz_::PersistedState
+make_valid_validate_state(Backtrace *err_bt, ValidateStateBacking *backing) {
+    fuzz_::PersistedState state = make_validate_state(backing);
+
+    fuzz_::KnobGroup const level0[2] = {
+        make_group(0b11, 0b10),
+        make_group(0b1100, 0b0100),
+    };
+    assert_with_trace(
+        fuzz_::KnobGroups::PushStatus::Ok ==
+            state.knob_groups.push(
+                err_bt,
+                Slice<fuzz_::KnobGroup>::init_unsafe(level0, 2)),
+        err_bt);
+
+    fuzz_::KnobGroup const level1[1] = {
+        make_group(0b1111, 0b0100),
+    };
+    assert_with_trace(
+        fuzz_::KnobGroups::PushStatus::Ok ==
+            state.knob_groups.push(
+                err_bt,
+                Slice<fuzz_::KnobGroup>::init_unsafe(level1, 1)),
+        err_bt);
+
+    state.current_level = 1;
+    state.current_knob_group.write_unsafe(0, 1);
+    state.current_knob_group.write_unsafe(1, 0);
+    state.fuzz_input.write_unsafe(0, 2);
+    state.fuzz_input.write_unsafe(1, 255);
+    state.discovery_bitset = (u256{1} << 2) | (u256{1} << 3);
+    return state;
+}
+
+static void test_validate_persisted_state(Backtrace *err_bt) {
+    using Status = fuzz_::ValidateStateStatus;
+
+    assert(Status::Nullptr ==
+           fuzz_::validate_persisted_state(err_bt, nullptr));
+
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        assert(Status::Ok == fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        assert(Status::Ok == fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    // Invalid slice lengths and current level.
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.fuzz_input =
+            SliceMut<u8>::init_unsafe(backing.fuzz_input, 10);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.current_knob_group =
+            SliceMut<u8>::init_unsafe(backing.current_knob_group, 10);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.current_level = (u32)fuzz_::FUZZ_INPUT_SIZE;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.knob_groups.m_ends =
+            SliceMut<u32>::init_unsafe(backing.knob_ends, 4);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    // KnobGroups length must be current_level or current_level + 1.
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        state.current_level = 0;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    // Level layout and group contents.
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.knob_groups.m_offset = 1;
+        state.knob_groups.m_ends.write_unsafe(0, 256);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        backing.knob_storage[0].values_bitset = 0;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        backing.knob_storage[0].values_bitset = u256{1} << U8_MAX;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        backing.knob_storage[0].backtrack_discovery_bitset = u256{1} << 5;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        backing.knob_storage[0].values_bitset = 0b111;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        backing.knob_storage[1].values_bitset = 0b1000;
+        backing.knob_storage[1].backtrack_discovery_bitset = 0;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    // Current group indices and active ancestor input membership.
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        state.current_knob_group.write_unsafe(0, 2);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        state.fuzz_input.write_unsafe(0, 0);
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+
+    // Discovery bitset constraints.
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state = make_validate_state(&backing);
+        state.discovery_bitset = 1;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        state.discovery_bitset = u256{1} << U8_MAX;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+    {
+        ValidateStateBacking backing;
+        fuzz_::PersistedState state =
+            make_valid_validate_state(err_bt, &backing);
+        state.discovery_bitset = u256{1} << 8;
+        assert(Status::InvalidState ==
+               fuzz_::validate_persisted_state(err_bt, &state));
+    }
+}
+
 static u64 count_dir_entries(Backtrace *err_bt, CString dir) {
     i32 fd = -1;
     assert_with_trace(sys::OpenStatus::Ok ==
@@ -1086,6 +1312,7 @@ int main() {
 
     test_input();
     test_serialize_deserialize(&err_bt);
+    test_validate_persisted_state(&err_bt);
     test_store_load(&err_bt);
     test_save_load_crashing_inputs(&err_bt);
     return 0;

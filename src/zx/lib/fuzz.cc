@@ -574,18 +574,10 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         fuzz_::load_state(err_bt, scratch_buf, state_path, &persisted);
     switch (load_status) {
     case fuzz_::LoadStateStatus::Ok: {
-
-        assert(persisted.fuzz_input.len() == fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.current_knob_group.len() == fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.knob_groups.level_capacity() ==
-               fuzz_::FUZZ_INPUT_SIZE);
-
-        assert(persisted.knob_groups.len() == persisted.current_level ||
-               persisted.knob_groups.len() ==
-                   add_unsafe_u32(persisted.current_level, 1));
-
-        assert(persisted.current_level < fuzz_::FUZZ_INPUT_SIZE);
-
+        assert_with_trace(
+            fuzz_::ValidateStateStatus::Ok ==
+                fuzz_::validate_persisted_state(err_bt, &persisted),
+            err_bt);
         break;
     }
     case fuzz_::LoadStateStatus::NotFound: {
