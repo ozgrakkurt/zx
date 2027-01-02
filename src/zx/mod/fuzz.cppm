@@ -470,6 +470,7 @@ enum class [[nodiscard]] HashFileStatus : u8_c {
     Ok = 0,
     Nullptr,
     NotFound,
+    OutOfMemory,
     ReadFail,
     UnexpectedErr,
 };
@@ -518,7 +519,7 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
     if (AllocStatus::Ok != alloc_status) [[unlikely]] {
         assert_dev(sys::CloseStatus::Ok == sys::close(nullptr, fd));
         if (alloc_status == AllocStatus::OutOfMemory) {
-            return HashFileStatus::ReadFail;
+            return HashFileStatus::OutOfMemory;
         }
         return HashFileStatus::UnexpectedErr;
     }
@@ -845,7 +846,7 @@ load_crashing_input_(Backtrace *_Nullable err_bt, Alloc *alloc,
 
     u64 const name_len = entry->name_len;
 
-    // The saved filename is the lowercase hex encoding of the hash.
+    // The filename is the hex encoding of the hash.
     if (name_len != 16) {
         return LoadCrashingInputsStatus::Ok;
     }

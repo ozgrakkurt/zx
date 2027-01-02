@@ -675,6 +675,15 @@ int main() {
     assert_with_trace(io::WriteFileStatus::Ok ==
                           io::write_file(&err_bt, hash_path, short_input),
                       &err_bt);
+    {
+        u8 tiny_mem[16];
+        Alloc tiny_alloc =
+            Alloc::init(SliceMut<u8>::init_unsafe(tiny_mem, sizeof(tiny_mem)));
+        assert(fuzz_::HashFileStatus::OutOfMemory ==
+               fuzz_::hash_file(&err_bt, &tiny_alloc, hash_path, &file_hash));
+        assert(file_hash == U64_MAX);
+        assert(tiny_alloc.offset() == 0);
+    }
     assert(fuzz_::HashFileStatus::Ok ==
            fuzz_::hash_file(&err_bt, &tmp_alloc, hash_path, &file_hash));
     u64 const short_file_chunk_hashes[1] = {short_hash};
