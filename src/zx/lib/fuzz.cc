@@ -788,7 +788,12 @@ FN_ATTR static void backtrack(Backtrace *_Nullable err_bt, fuzz::Params params,
             state->persisted.fuzz_input.write_unsafe(parent, v);
             RunTargetResult const result =
                 run_target(params, time_limit_nanos, state);
-            if (result.discovery) {
+            // A bit in backtrack_discovery_bitset makes the exploration path
+            // descend to parent + 1, so only record it if an additional knob
+            // was actually consumed. Whether the target reads knob parent + 1
+            // depends only on knobs 0..parent, so this remains true when the
+            // deeper suffix is replaced during exploration.
+            if (result.discovery && result.n_read > add_unsafe_u32(parent, 1)) {
                 group->backtrack_discovery_bitset |= bit;
             }
         }
