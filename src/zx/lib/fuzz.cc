@@ -579,11 +579,10 @@ FN_ATTR static State load_state(Backtrace *_Nullable err_bt, Env const env,
         assert(persisted.current_knob_group.len() == fuzz_::FUZZ_INPUT_SIZE);
         assert(persisted.knob_groups.level_capacity() ==
                fuzz_::FUZZ_INPUT_SIZE);
-        assert(persisted.knob_groups.len() == persisted.current_level);
 
-        // TODO: check this equals real hit map size
-        // assert(persisted.global_hit_map.len() == );
-        //
+        assert(persisted.knob_groups.len() == persisted.current_level ||
+               persisted.knob_groups.len() ==
+                   add_unsafe_u32(persisted.current_level, 1));
 
         assert(persisted.current_level < fuzz_::FUZZ_INPUT_SIZE);
 
@@ -810,6 +809,12 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // This is a state machine. We go back to the start of the loop to
         // re-enter and we chose a branch to execute.
 
+        assert(state.persisted.current_level < fuzz_::FUZZ_INPUT_SIZE);
+        assert(state.persisted.knob_groups.len() ==
+                   state.persisted.current_level ||
+               state.persisted.knob_groups.len() ==
+                   add_unsafe_u32(state.persisted.current_level, 1));
+
         if (state.persisted.knob_groups.len() ==
             state.persisted.current_level) {
             // Do grouping
@@ -823,7 +828,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 state.persisted.current_level, 0);
             RunTargetResult const zero_run_result =
                 run_target(params, env.time_limit_nanos, &state);
-            assert(zero_run_result.n_read >= state.persisted.current_level);
+            assert(zero_run_result.n_read > state.persisted.current_level);
 
             // handle
             state.kg_builder.add(zero_run_result.hash, 0);
@@ -835,15 +840,15 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 state.persisted.current_level);
 
             // Run the rest of the range.
-            for (u8 i = 0; i < limit; i++) {
+            for (u8 i = 1; i < limit; i++) {
                 state.persisted.fuzz_input.write_unsafe(
                     state.persisted.current_level, i);
                 RunTargetResult const run_result =
                     run_target(params, env.time_limit_nanos, &state);
-                assert(run_result.n_read >= state.persisted.current_level);
+                assert(run_result.n_read > state.persisted.current_level);
 
                 // handle
-                state.kg_builder.add(run_result.hash, 0);
+                state.kg_builder.add(run_result.hash, i);
                 if (run_result.discovery) {
                     u256 const bit = u256{1} << i;
                     state.persisted.discovery_bitset |= bit;
@@ -859,6 +864,9 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                                       &err_bt, state.kg_builder.groups()),
                               &err_bt);
 
+            state.persisted.current_knob_group.write_unsafe(
+                state.persisted.current_level, 0);
+
             continue;
         } else {
             // Grouping is already done.
@@ -867,11 +875,36 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         }
 
         if (state.persisted.discovery_bitset > 0) {
-            // TODO: grouping backtrack
+            // Backtrack
+
+            u256 bitset = state.persisted.discovery_bitset;
+
+            while (bitset > 0 && state.timer.elapsed() < env.time_limit_nanos) {
+                // Read value
+                // safe since we know the highest bit of the u256 can't be set.
+                // We know whis because value < U8_MAX always.
+                // limit <= U8_MAX so value < U8_MAX.
+                u8 const val = i32_to_u8_unsafe(__builtin_ctzg(bitset));
+                assert(val < U8_MAX);
+
+                // Clear the bit
+                bitset &= bitset - u256{1};
+
+                // Prep the input and do backtracking
+                state.persisted.fuzz_input.write_unsafe(
+                    state.persisted.current_level, val);
+                // TODO: backtrack()
+            }
+
+            state.persisted.discovery_bitset = bitset;
+
             continue;
         }
 
         // Explore
+        assert(state.persisted.knob_groups.len() ==
+               add_unsafe_u32(state.persisted.current_level, 1));
+
         SliceMut<fuzz_::KnobGroup> knob_groups;
         assert_with_trace(
             fuzz_::KnobGroups::GetMutStatus::Ok ==
@@ -882,8 +915,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         u8 const current_knob_group_idx =
             state.persisted.current_knob_group.read_unsafe(
                 state.persisted.current_level);
+        assert(current_knob_group_idx < knob_groups.len());
         fuzz_::KnobGroup *current_knob_group =
             knob_groups.offset_mut_unsafe(current_knob_group_idx);
+
         if (current_knob_group->backtrack_discovery_bitset > 0) {
             // Explore value from bitset
 
@@ -914,12 +949,59 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             continue;
         }
 
+        {
+            // Do a run with a random value from current group.
+
+            assert(current_knob_group->values_bitset > 0);
+
+            u256 const values_bitset = current_knob_group->values_bitset;
+            u32 const num_set_bits = (u32)__builtin_popcountg(values_bitset);
+            assert(num_set_bits > 0);
+            u32 const n = (u32)rand_mulshift_mod_u64(rand.next(), num_set_bits);
+
+            u256 bits = values_bitset;
+            for (u32 k = 0; k < n; k++) {
+                bits &= bits - u256{1};
+            }
+            assert(bits > 0);
+            u8 const value = i32_to_u8_unsafe(__builtin_ctzg(bits));
+            assert(value < U8_MAX);
+
+            state.persisted.fuzz_input.write_unsafe(
+                state.persisted.current_level, value);
+
+            RunTargetResult const run_result =
+                run_target(params, env.time_limit_nanos, &state);
+            assert(run_result.n_read > state.persisted.current_level);
+
+            if (run_result.discovery) {
+                // TODO: backtrack()
+            }
+
+            // Go to the next level if target consumed more
+            if (run_result.n_read >
+                add_unsafe_u32(state.persisted.current_level, 1)) {
+                state.persisted.current_level++;
+                continue;
+            }
+        }
+
         // Safe since we can't have more knob groups than the number of
         // knob values. And knob values are always < U8_MAX.
         u8 const next_knob_group_idx = add_unsafe_u8(current_knob_group_idx, 1);
 
-        assert_dev(knob_groups.len() >= next_knob_group_idx);
-        if (knob_groups.len() == next_knob_group_idx) {
+        assert_dev(next_knob_group_idx <= knob_groups.len());
+        if (next_knob_group_idx < knob_groups.len()) {
+            // Move to next group
+            state.persisted.current_knob_group.write_unsafe(
+                state.persisted.current_level, next_knob_group_idx);
+            continue;
+        }
+
+        // We processed all knob groups on the current level. Unwind to
+        // the first ancestor with pending backtrack discoveries or more
+        // groups to explore.
+        while (true) {
             if (state.persisted.current_level == 0) {
                 // Randomize everything to start fresh run.
                 rand.fill(state.persisted.fuzz_input);
@@ -930,24 +1012,47 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                     add_unsafe_u64(state.persisted.n_resets, 1);
                 state.persisted.current_level = 0;
                 state.persisted.knob_groups.reset();
-            } else {
-                // Go back to previous level
-                state.persisted.fuzz_input.write_unsafe(
-                    state.persisted.current_level, (u8)rand.next());
-                state.persisted.current_knob_group.write_unsafe(
-                    state.persisted.current_level, 0);
-                state.persisted.current_level =
-                    sub_unsafe_u32(state.persisted.current_level, 1);
+                break;
             }
 
-            continue;
-        }
+            // Pop the exhausted level.
+            assert_with_trace(fuzz_::KnobGroups::PopStatus::Ok ==
+                                  state.persisted.knob_groups.pop(&err_bt),
+                              &err_bt);
+            state.persisted.current_knob_group.write_unsafe(
+                state.persisted.current_level, 0);
+            state.persisted.current_level =
+                sub_unsafe_u32(state.persisted.current_level, 1);
 
-        // Move to next group
-        state.persisted.current_knob_group.write_unsafe(
-            state.persisted.current_level, next_knob_group_idx);
-        // TODO: select new value from other group, do a run, maybe backtrack,
-        // and then descend if we can.
+            assert_with_trace(
+                fuzz_::KnobGroups::GetMutStatus::Ok ==
+                    state.persisted.knob_groups.get_mut(
+                        &err_bt, state.persisted.current_level, &knob_groups),
+                &err_bt);
+
+            u8 const parent_knob_group_idx =
+                state.persisted.current_knob_group.read_unsafe(
+                    state.persisted.current_level);
+            assert_dev(parent_knob_group_idx < knob_groups.len());
+            fuzz_::KnobGroup const *parent_knob_group =
+                knob_groups.offset_unsafe(parent_knob_group_idx);
+
+            if (parent_knob_group->backtrack_discovery_bitset > 0) {
+                // Stay on this group so its backtrack discoveries are
+                // explored before moving to the next group.
+                break;
+            }
+
+            u8 const next_parent_knob_group_idx =
+                add_unsafe_u8(parent_knob_group_idx, 1);
+            assert_dev(knob_groups.len() >= next_parent_knob_group_idx);
+            if (next_parent_knob_group_idx < knob_groups.len()) {
+                state.persisted.current_knob_group.write_unsafe(
+                    state.persisted.current_level, next_parent_knob_group_idx);
+                break;
+            }
+            // Parent level is also exhausted, continue unwinding.
+        }
     }
 
     on_exit(&err_bt, env, &state, &rand);
