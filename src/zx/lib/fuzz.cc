@@ -1051,10 +1051,9 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // groups to explore.
         while (true) {
             if (state.persisted.current_level == 0) {
-                // Randomize everything to start fresh run.
+                // Randomize input to start a fresh run.
                 rand.fill(state.persisted.fuzz_input);
                 state.persisted.current_knob_group.memset(0);
-                state.persisted.global_hit_map.memset(0);
                 assert(state.persisted.discovery_bitset == 0);
                 state.persisted.n_resets =
                     add_unsafe_u64(state.persisted.n_resets, 1);

@@ -474,6 +474,11 @@ enum class [[nodiscard]] HashFileStatus : u8_c {
     UnexpectedErr,
 };
 
+inline void hash_file_cleanup_(i32 fd, Alloc *alloc, u64 alloc_offset) {
+    assert_dev(sys::CloseStatus::Ok == sys::close(nullptr, fd));
+    assert_dev(AllocResizeStatus::Ok == alloc->resize(nullptr, alloc_offset));
+}
+
 inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
                                 CString path, u64 *out) {
     if (out == nullptr) [[unlikely]] {
@@ -490,27 +495,79 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
         return HashFileStatus::Nullptr;
     }
 
-    u64 const initial_offset = alloc->offset();
-
-    SliceMut<u8> file_contents;
-    io::ReadFileStatus const read_status =
-        io::read_file(err_bt, path, 16, alloc, &file_contents);
-    if (read_status != io::ReadFileStatus::Ok) [[unlikely]] {
-        if (read_status == io::ReadFileStatus::NotFound) {
+    i32 fd = -1;
+    sys::OpenStatus const open_status =
+        sys::open(err_bt, path.ptr(), sys::O_RDONLY, 0, &fd);
+    if (sys::OpenStatus::Ok != open_status) [[unlikely]] {
+        if (open_status == sys::OpenStatus::ENoEnt) {
             return HashFileStatus::NotFound;
         }
         return HashFileStatus::ReadFail;
     }
+    if (fd == -1) [[unlikely]] {
+        Backtrace::collect(err_bt);
+        return HashFileStatus::UnexpectedErr;
+    }
 
-    u64 const hash = rapidhash_v3::hash(file_contents.as_const(), 0);
+    constexpr u64 BUFFER_CAP = u64{1} << 20;
 
+    u64 const initial_offset = alloc->offset();
+    SliceMut<u8> buffer;
+    AllocStatus const alloc_status =
+        alloc->alloc<u8>(err_bt, BUFFER_CAP, &buffer);
+    if (AllocStatus::Ok != alloc_status) [[unlikely]] {
+        assert_dev(sys::CloseStatus::Ok == sys::close(nullptr, fd));
+        if (alloc_status == AllocStatus::OutOfMemory) {
+            return HashFileStatus::ReadFail;
+        }
+        return HashFileStatus::UnexpectedErr;
+    }
+
+    constexpr u64 MAX_CHUNKS = 1024;
+    u64 chunk_hashes[MAX_CHUNKS];
+    u64 n_chunk_hashes = 0;
+
+    while (true) {
+        u64 n_read = 0;
+        sys::ReadStatus const read_status =
+            sys::read(err_bt, fd, buffer.ptr(), BUFFER_CAP, &n_read);
+        if (read_status != sys::ReadStatus::Ok) [[unlikely]] {
+            hash_file_cleanup_(fd, alloc, initial_offset);
+            return HashFileStatus::ReadFail;
+        }
+        if (n_read == 0) {
+            break;
+        }
+        if (n_read > BUFFER_CAP) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            hash_file_cleanup_(fd, alloc, initial_offset);
+            return HashFileStatus::UnexpectedErr;
+        }
+        if (n_chunk_hashes == MAX_CHUNKS) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            hash_file_cleanup_(fd, alloc, initial_offset);
+            return HashFileStatus::UnexpectedErr;
+        }
+
+        chunk_hashes[n_chunk_hashes] =
+            rapidhash_v3::hash(buffer.as_const().slice_unsafe(0, n_read), 0);
+        n_chunk_hashes = add_unsafe_u64(n_chunk_hashes, 1);
+    }
+
+    sys::CloseStatus const close_status = sys::close(err_bt, fd);
     AllocResizeStatus const resize_status =
         alloc->resize(err_bt, initial_offset);
     if (resize_status != AllocResizeStatus::Ok) [[unlikely]] {
         return HashFileStatus::UnexpectedErr;
     }
+    if (close_status != sys::CloseStatus::Ok) [[unlikely]] {
+        return HashFileStatus::ReadFail;
+    }
 
-    *out = hash;
+    Slice<u64> const all_chunk_hashes =
+        Slice<u64>::init_unsafe(chunk_hashes, MAX_CHUNKS);
+    *out = rapidhash_v3::hash(
+        all_chunk_hashes.slice_unsafe(0, n_chunk_hashes).cast_static<u8>(), 0);
     return HashFileStatus::Ok;
 }
 

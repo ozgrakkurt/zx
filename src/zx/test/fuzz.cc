@@ -449,7 +449,7 @@ int main() {
     rmdir_if_exists(crash_dir);
     rmdir_if_exists(base_dir);
 
-    constexpr u64 ARENA_CAP = u64{1} << 20;
+    constexpr u64 ARENA_CAP = u64{1} << 22;
     u8 *arena = nullptr;
     assert_with_trace(sys::MMapStatus::Ok ==
                           sys::mmap(&err_bt, nullptr, ARENA_CAP,
@@ -666,8 +666,7 @@ int main() {
     assert(file_hash == U64_MAX);
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
-    // Reading a directory allocates before the read fails; the allocator must
-    // still be restored on error.
+    // Reading a directory fails after allocating the hash buffer.
     assert(fuzz_::HashFileStatus::ReadFail ==
            fuzz_::hash_file(&err_bt, &tmp_alloc, base_dir, &file_hash));
     assert(file_hash == U64_MAX);
@@ -678,7 +677,12 @@ int main() {
                       &err_bt);
     assert(fuzz_::HashFileStatus::Ok ==
            fuzz_::hash_file(&err_bt, &tmp_alloc, hash_path, &file_hash));
-    assert(file_hash == short_hash);
+    u64 const short_file_chunk_hashes[1] = {short_hash};
+    assert(file_hash ==
+           rapidhash_v3::hash(
+               Slice<u8>::init_unsafe((u8 const *)short_file_chunk_hashes,
+                                      sizeof(short_file_chunk_hashes)),
+               0));
     assert(tmp_alloc.offset() == tmp_initial_offset);
 
     constexpr u64 SERIALIZED_BUF_CAP = 16384;
