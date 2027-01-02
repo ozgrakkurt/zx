@@ -700,8 +700,7 @@ FN_ATTR static void on_exit(Backtrace *_Nullable err_bt, Env const env,
 struct RunTargetResult {
     u64 n_read;
     u64 hash;
-    u64 make_input_time_ns;
-    u64 target_time_ns;
+    u64 time_ns;
     bool discovery;
 };
 
@@ -714,6 +713,7 @@ run_target(fuzz::Params params, u64 global_time_limit_ns, State *state) {
     fuzz::Input input = fuzz::Input::init_(
         state->persisted.fuzz_input.as_const(), state->fuzz_input_limits);
 
+    u64 const time_start_ns = state->timer.elapsed();
     Timer timer = Timer::init(state->timer.info());
     params.make_input(params.usr_ctx, &input);
     u64 const make_input_time_ns = timer.lap();
@@ -725,11 +725,20 @@ run_target(fuzz::Params params, u64 global_time_limit_ns, State *state) {
     u64 const target_time_ns = timer.lap();
 
     fuzz_::CoverageResult const cov_res = process_coverage();
+    u64 const process_coverage_time_ns = timer.lap();
+    u64 const time_ns = sub_unsafe_u64(state->timer.elapsed(), time_start_ns);
 
     u64 const n_read = input.n_read_();
     assert(n_read > 0);
 
+    state->stats.num_iters = add_unsafe_u64(state->stats.num_iters, 1);
     state->stats.max_knob_depth = max_u64(state->stats.max_knob_depth, n_read);
+    state->stats.make_input_ns =
+        add_unsafe_u64(state->stats.make_input_ns, make_input_time_ns);
+    state->stats.target_ns =
+        add_unsafe_u64(state->stats.target_ns, target_time_ns);
+    state->stats.process_coverage_ns = add_unsafe_u64(
+        state->stats.process_coverage_ns, process_coverage_time_ns);
 
     u64 const hash = murmur2_64::hash_u64_with_seed(n_read, cov_res.hash);
 
@@ -747,9 +756,8 @@ run_target(fuzz::Params params, u64 global_time_limit_ns, State *state) {
     return RunTargetResult{
         .n_read = n_read,
         .hash = hash,
+        .time_ns = time_ns,
         .discovery = cov_res.discovery,
-        .make_input_time_ns = make_input_time_ns,
-        .target_time_ns = target_time_ns,
     };
 }
 
@@ -788,6 +796,10 @@ FN_ATTR static void backtrack(Backtrace *_Nullable err_bt, fuzz::Params params,
             state->persisted.fuzz_input.write_unsafe(parent, v);
             RunTargetResult const result =
                 run_target(params, time_limit_nanos, state);
+            state->stats.backtracking_iters =
+                add_unsafe_u64(state->stats.backtracking_iters, 1);
+            state->stats.backtracking_ns =
+                add_unsafe_u64(state->stats.backtracking_ns, result.time_ns);
             // A bit in backtrack_discovery_bitset makes the exploration path
             // descend to parent + 1, so only record it if an additional knob
             // was actually consumed. Whether the target reads knob parent + 1
@@ -876,6 +888,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 state.persisted.current_level, 0);
             RunTargetResult const zero_run_result =
                 run_target(params, env.time_limit_nanos, &state);
+            state.stats.grouping_iters =
+                add_unsafe_u64(state.stats.grouping_iters, 1);
+            state.stats.grouping_ns = add_unsafe_u64(state.stats.grouping_ns,
+                                                     zero_run_result.time_ns);
             assert(zero_run_result.n_read > state.persisted.current_level);
 
             // handle
@@ -893,6 +909,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                     state.persisted.current_level, i);
                 RunTargetResult const run_result =
                     run_target(params, env.time_limit_nanos, &state);
+                state.stats.grouping_iters =
+                    add_unsafe_u64(state.stats.grouping_iters, 1);
+                state.stats.grouping_ns =
+                    add_unsafe_u64(state.stats.grouping_ns, run_result.time_ns);
                 assert(run_result.n_read > state.persisted.current_level);
 
                 // handle
@@ -1020,6 +1040,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
 
             RunTargetResult const run_result =
                 run_target(params, env.time_limit_nanos, &state);
+            state.stats.exploration_iters =
+                add_unsafe_u64(state.stats.exploration_iters, 1);
+            state.stats.exploration_ns =
+                add_unsafe_u64(state.stats.exploration_ns, run_result.time_ns);
             assert(run_result.n_read > state.persisted.current_level);
 
             if (run_result.discovery) {
