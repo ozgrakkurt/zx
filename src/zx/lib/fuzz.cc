@@ -895,7 +895,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             assert(zero_run_result.n_read > state.persisted.current_level);
 
             // handle
-            state.kg_builder.add(zero_run_result.hash, 0);
+            assert_with_trace(
+                fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                    state.kg_builder.add(&err_bt, zero_run_result.hash, 0),
+                &err_bt);
             if (zero_run_result.discovery) {
                 state.persisted.discovery_bitset |= u256{1};
             }
@@ -916,7 +919,10 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 assert(run_result.n_read > state.persisted.current_level);
 
                 // handle
-                state.kg_builder.add(run_result.hash, i);
+                assert_with_trace(
+                    fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                        state.kg_builder.add(&err_bt, run_result.hash, i),
+                    &err_bt);
                 if (run_result.discovery) {
                     u256 const bit = u256{1} << i;
                     state.persisted.discovery_bitset |= bit;

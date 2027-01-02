@@ -348,13 +348,25 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
     assert(builder.len() == 0);
     assert(builder.groups().len() == 0);
 
-    builder.add(100, 0);
-    builder.add(200, 5);
-    builder.add(100, 3);
-    builder.add(200, 255);
-    builder.add(300, 7);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 100, 0),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 200, 5),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 100, 3),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 200, 255),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 300, 7),
+                      err_bt);
     // Adding the same input again is idempotent.
-    builder.add(100, 3);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 100, 3),
+                      err_bt);
     assert(builder.len() == 3);
 
     Slice<fuzz_::KnobGroup> groups = builder.groups();
@@ -376,8 +388,12 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
     assert(builder.groups().len() == 0);
 
     // After reset previously seen hashes create fresh groups.
-    builder.add(200, 2);
-    builder.add(100, 4);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 200, 2),
+                      err_bt);
+    assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                          builder.add(err_bt, 100, 4),
+                      err_bt);
     groups = builder.groups();
     assert(groups.len() == 2);
     assert(groups.read_unsafe(0).values_bitset == ((u256)1 << 2));
@@ -398,12 +414,21 @@ static void test_knob_groups_builder(Backtrace *err_bt) {
 
         u32 const capacity = fuzz_::KnobGroupsBuilder::CAPACITY_;
         for (u32 i = 0; i < capacity; i++) {
-            full.add((u64)i + 1, (u8)i);
+            assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                                  full.add(err_bt, (u64)i + 1, (u8)i),
+                              err_bt);
         }
         assert(full.len() == capacity);
 
+        // A new hash cannot be added when full.
+        assert(fuzz_::KnobGroupsBuilder::AddStatus::OutOfCapacity ==
+               full.add(err_bt, (u64)capacity + 1, 0));
+        assert(full.len() == capacity);
+
         // Existing hashes still update their groups when full.
-        full.add(1, 255);
+        assert_with_trace(fuzz_::KnobGroupsBuilder::AddStatus::Ok ==
+                              full.add(err_bt, 1, 255),
+                          err_bt);
         assert(full.len() == capacity);
 
         Slice<fuzz_::KnobGroup> full_groups = full.groups();

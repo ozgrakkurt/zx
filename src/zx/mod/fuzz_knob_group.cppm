@@ -425,7 +425,13 @@ struct KnobGroupsBuilder {
         return this->m_groups.slice_unsafe(0, this->m_len).as_const();
     }
 
-    inline void add(u64 hash, u8 input) {
+    enum class [[nodiscard]] AddStatus : u8_c {
+        Ok = 0,
+        OutOfCapacity,
+        UnexpectedErr,
+    };
+
+    inline AddStatus add(Backtrace *_Nullable err_bt, u64 hash, u8 input) {
         KnobGroupHashEntry_ probe{
             .hash = hash,
             .group_index = this->m_len,
@@ -434,8 +440,25 @@ struct KnobGroupsBuilder {
         KnobGroupHashEntry_ const *entry = nullptr;
         HashtableGetOrInsertStatus const status =
             this->m_table.get_or_insert(hash, &probe, nullptr, &entry);
-        assert_dev(HashtableGetOrInsertStatus::OutOfCapacity != status);
-        assert_dev(entry != nullptr);
+
+        switch (status) {
+        case HashtableGetOrInsertStatus::OutOfCapacity: {
+            Backtrace::collect(err_bt);
+            return AddStatus::OutOfCapacity;
+        }
+        case HashtableGetOrInsertStatus::CreatedNewEntry:
+        case HashtableGetOrInsertStatus::FoundExistingEntry: {
+            if (entry == nullptr) [[unlikely]] {
+                Backtrace::collect(err_bt);
+                return AddStatus::UnexpectedErr;
+            }
+            break;
+        }
+        default: {
+            Backtrace::collect(err_bt);
+            return AddStatus::UnexpectedErr;
+        }
+        }
 
         u32 const group_index = entry->group_index;
         u256 const bit = u256{1} << input;
@@ -453,9 +476,12 @@ struct KnobGroupsBuilder {
         } else {
             assert_dev(HashtableGetOrInsertStatus::FoundExistingEntry ==
                        status);
+            assert_dev(group_index < this->m_len);
             KnobGroup *group = this->m_groups.offset_mut_unsafe(group_index);
             group->values_bitset |= bit;
         }
+
+        return AddStatus::Ok;
     }
 };
 
