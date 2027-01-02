@@ -990,9 +990,18 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         // knob values. And knob values are always < U8_MAX.
         u8 const next_knob_group_idx = add_unsafe_u8(current_knob_group_idx, 1);
 
-        assert_dev(knob_groups.len() >= next_knob_group_idx);
-        if (knob_groups.len() == next_knob_group_idx) {
-            // We processed all knob groups on the current level
+        assert_dev(next_knob_group_idx <= knob_groups.len());
+        if (next_knob_group_idx < knob_groups.len()) {
+            // Move to next group
+            state.persisted.current_knob_group.write_unsafe(
+                state.persisted.current_level, next_knob_group_idx);
+            continue;
+        }
+
+        // We processed all knob groups on the current level. Unwind to
+        // the first ancestor with pending backtrack discoveries or more
+        // groups to explore.
+        while (true) {
             if (state.persisted.current_level == 0) {
                 // Randomize everything to start fresh run.
                 rand.fill(state.persisted.fuzz_input);
@@ -1003,25 +1012,47 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                     add_unsafe_u64(state.persisted.n_resets, 1);
                 state.persisted.current_level = 0;
                 state.persisted.knob_groups.reset();
-            } else {
-                // Go back to previous level
-                state.persisted.fuzz_input.write_unsafe(
-                    state.persisted.current_level, (u8)rand.next());
-                state.persisted.current_knob_group.write_unsafe(
-                    state.persisted.current_level, 0);
-                state.persisted.current_level =
-                    sub_unsafe_u32(state.persisted.current_level, 1);
-                assert_with_trace(fuzz_::KnobGroups::PopStatus::Ok ==
-                                      state.persisted.knob_groups.pop(&err_bt),
-                                  &err_bt);
+                break;
             }
 
-            continue;
-        }
+            // Pop the exhausted level.
+            assert_with_trace(fuzz_::KnobGroups::PopStatus::Ok ==
+                                  state.persisted.knob_groups.pop(&err_bt),
+                              &err_bt);
+            state.persisted.current_knob_group.write_unsafe(
+                state.persisted.current_level, 0);
+            state.persisted.current_level =
+                sub_unsafe_u32(state.persisted.current_level, 1);
 
-        // Move to next group
-        state.persisted.current_knob_group.write_unsafe(
-            state.persisted.current_level, next_knob_group_idx);
+            assert_with_trace(
+                fuzz_::KnobGroups::GetMutStatus::Ok ==
+                    state.persisted.knob_groups.get_mut(
+                        &err_bt, state.persisted.current_level, &knob_groups),
+                &err_bt);
+
+            u8 const parent_knob_group_idx =
+                state.persisted.current_knob_group.read_unsafe(
+                    state.persisted.current_level);
+            assert_dev(parent_knob_group_idx < knob_groups.len());
+            fuzz_::KnobGroup const *parent_knob_group =
+                knob_groups.offset_unsafe(parent_knob_group_idx);
+
+            if (parent_knob_group->backtrack_discovery_bitset > 0) {
+                // Stay on this group so its backtrack discoveries are
+                // explored before moving to the next group.
+                break;
+            }
+
+            u8 const next_parent_knob_group_idx =
+                add_unsafe_u8(parent_knob_group_idx, 1);
+            assert_dev(knob_groups.len() >= next_parent_knob_group_idx);
+            if (next_parent_knob_group_idx < knob_groups.len()) {
+                state.persisted.current_knob_group.write_unsafe(
+                    state.persisted.current_level, next_parent_knob_group_idx);
+                break;
+            }
+            // Parent level is also exhausted, continue unwinding.
+        }
     }
 
     on_exit(&err_bt, env, &state, &rand);
