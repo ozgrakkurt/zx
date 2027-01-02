@@ -753,6 +753,49 @@ run_target(fuzz::Params params, u64 global_time_limit_ns, State *state) {
     };
 }
 
+FN_ATTR static void backtrack(Backtrace *_Nullable err_bt, fuzz::Params params,
+                              State *state, u64 time_limit_nanos) {
+    u32 const current_level = state->persisted.current_level;
+    if (current_level == 0) {
+        return;
+    }
+
+    for (u32 j = current_level; j > 0; j--) {
+        u32 const parent = sub_unsafe_u32(j, 1);
+
+        SliceMut<fuzz_::KnobGroup> parent_groups;
+        assert_with_trace(fuzz_::KnobGroups::GetMutStatus::Ok ==
+                              state->persisted.knob_groups.get_mut(
+                                  err_bt, parent, &parent_groups),
+                          err_bt);
+
+        u8 const group_idx =
+            state->persisted.current_knob_group.read_unsafe(parent);
+        assert_dev(group_idx < parent_groups.len());
+        fuzz_::KnobGroup *group = parent_groups.offset_mut_unsafe(group_idx);
+
+        u8 const current_val = state->persisted.fuzz_input.read_unsafe(parent);
+        u256 const current_val_bit = u256{1} << current_val;
+        assert((group->values_bitset & current_val_bit) != 0);
+
+        u256 bitset = group->values_bitset & ~current_val_bit;
+        while (bitset > 0) {
+            u8 const v = i32_to_u8_unsafe(__builtin_ctzg(bitset));
+            assert(v < U8_MAX);
+            u256 const bit = u256{1} << v;
+            bitset &= bitset - u256{1};
+
+            state->persisted.fuzz_input.write_unsafe(parent, v);
+            RunTargetResult const result =
+                run_target(params, time_limit_nanos, state);
+            if (result.discovery) {
+                group->backtrack_discovery_bitset |= bit;
+            }
+        }
+        state->persisted.fuzz_input.write_unsafe(parent, current_val);
+    }
+}
+
 FN_ATTR static void entry_impl(fuzz::Params params) {
     Backtrace err_bt = Backtrace::init();
 
@@ -893,7 +936,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                 // Prep the input and do backtracking
                 state.persisted.fuzz_input.write_unsafe(
                     state.persisted.current_level, val);
-                // TODO: backtrack()
+                backtrack(&err_bt, params, &state, env.time_limit_nanos);
             }
 
             state.persisted.discovery_bitset = bitset;
@@ -975,7 +1018,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             assert(run_result.n_read > state.persisted.current_level);
 
             if (run_result.discovery) {
-                // TODO: backtrack()
+                backtrack(&err_bt, params, &state, env.time_limit_nanos);
             }
 
             // Go to the next level if target consumed more
