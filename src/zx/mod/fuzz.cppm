@@ -526,6 +526,7 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
     constexpr u64 MAX_CHUNKS = 1024;
     u64 chunk_hashes[MAX_CHUNKS];
     u64 n_chunk_hashes = 0;
+    u64 prev_n_read = BUFFER_CAP;
 
     while (true) {
         u64 n_read = 0;
@@ -543,6 +544,14 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
             hash_file_cleanup_(fd, alloc, initial_offset);
             return HashFileStatus::UnexpectedErr;
         }
+        // A short read is only valid at EOF. If we got more data after a
+        // previous read returned less than BUFFER_CAP, our chunk boundaries
+        // would depend on read() behavior rather than only on file contents.
+        if (prev_n_read != BUFFER_CAP) [[unlikely]] {
+            Backtrace::collect(err_bt);
+            hash_file_cleanup_(fd, alloc, initial_offset);
+            return HashFileStatus::UnexpectedErr;
+        }
         if (n_chunk_hashes == MAX_CHUNKS) [[unlikely]] {
             Backtrace::collect(err_bt);
             hash_file_cleanup_(fd, alloc, initial_offset);
@@ -552,6 +561,7 @@ inline HashFileStatus hash_file(Backtrace *_Nullable err_bt, Alloc *alloc,
         chunk_hashes[n_chunk_hashes] =
             rapidhash_v3::hash(buffer.as_const().slice_unsafe(0, n_read), 0);
         n_chunk_hashes = add_unsafe_u64(n_chunk_hashes, 1);
+        prev_n_read = n_read;
     }
 
     sys::CloseStatus const close_status = sys::close(err_bt, fd);
