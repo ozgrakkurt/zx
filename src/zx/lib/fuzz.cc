@@ -877,22 +877,26 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
         if (state.persisted.discovery_bitset > 0) {
             // Backtrack
 
-            // Read value
-            // safe since we know the highest bit of the u256 can't be set.
-            // We know whis because value < U8_MAX always.
-            // limit <= U8_MAX so value < U8_MAX.
-            u8 const val = i32_to_u8_unsafe(
-                __builtin_ctzg(state.persisted.discovery_bitset));
-            assert(val < U8_MAX);
+            u256 bitset = state.persisted.discovery_bitset;
 
-            // Clear the bit
-            state.persisted.discovery_bitset &=
-                state.persisted.discovery_bitset - u256{1};
+            while (bitset > 0 && state.timer.elapsed() < env.time_limit_nanos) {
+                // Read value
+                // safe since we know the highest bit of the u256 can't be set.
+                // We know whis because value < U8_MAX always.
+                // limit <= U8_MAX so value < U8_MAX.
+                u8 const val = i32_to_u8_unsafe(__builtin_ctzg(bitset));
+                assert(val < U8_MAX);
 
-            // Prep the input and do backtracking
-            state.persisted.fuzz_input.write_unsafe(
-                state.persisted.current_level, val);
-            // TODO: backtrack()
+                // Clear the bit
+                bitset &= bitset - u256{1};
+
+                // Prep the input and do backtracking
+                state.persisted.fuzz_input.write_unsafe(
+                    state.persisted.current_level, val);
+                // TODO: backtrack()
+            }
+
+            state.persisted.discovery_bitset = bitset;
 
             continue;
         }
@@ -978,6 +982,7 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
             if (run_result.n_read >
                 add_unsafe_u32(state.persisted.current_level, 1)) {
                 state.persisted.current_level++;
+                continue;
             }
         }
 
@@ -1006,6 +1011,9 @@ FN_ATTR static void entry_impl(fuzz::Params params) {
                     state.persisted.current_level, 0);
                 state.persisted.current_level =
                     sub_unsafe_u32(state.persisted.current_level, 1);
+                assert_with_trace(fuzz_::KnobGroups::PopStatus::Ok ==
+                                      state.persisted.knob_groups.pop(&err_bt),
+                                  &err_bt);
             }
 
             continue;
